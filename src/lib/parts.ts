@@ -59,10 +59,6 @@ export function overlapFraction(part: BuildingElement, building: BuildingElement
   return overlapArea(part, building) / partArea;
 }
 
-export function belongsToBuilding(part: BuildingElement, building: BuildingElement): boolean {
-  return overlapFraction(part, building) >= PART_OVERLAP_MIN;
-}
-
 /**
  * Fraction of the building footprint its parts cover. Parts are summed rather
  * than unioned, so overlapping parts can push this above 1; callers only

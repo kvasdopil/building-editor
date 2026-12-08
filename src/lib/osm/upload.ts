@@ -28,12 +28,13 @@ export interface UploadResult {
 }
 
 export class UploadError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly kind: "conflict" | "auth" | "upstream",
-  ) {
+  readonly status: number;
+  readonly kind: "conflict" | "auth" | "upstream";
+
+  constructor(message: string, status: number, kind: UploadError["kind"]) {
     super(message);
+    this.status = status;
+    this.kind = kind;
   }
 }
 

@@ -28,10 +28,12 @@ const EDITABLE_LABELS: Record<(typeof EDITABLE_DIMENSION_KEYS)[number], string> 
   "roof:height": "roof_height",
 };
 
+function isEditableDimensionKey(key: string): key is (typeof EDITABLE_DIMENSION_KEYS)[number] {
+  return (EDITABLE_DIMENSION_KEYS as readonly string[]).includes(key);
+}
+
 function editableLabel(key: string): string | null {
-  return EDITABLE_DIMENSION_KEYS.includes(key as (typeof EDITABLE_DIMENSION_KEYS)[number])
-    ? EDITABLE_LABELS[key as (typeof EDITABLE_DIMENSION_KEYS)[number]]
-    : null;
+  return isEditableDimensionKey(key) ? EDITABLE_LABELS[key] : null;
 }
 
 /**

@@ -417,9 +417,10 @@ function roofDirectionImage(size: number) {
 function localRoofOutlines(element: BuildingElement, origin: LngLat): Point2[][] {
   const cosLat = Math.max(Math.cos((origin[1] * Math.PI) / 180), 0.01);
   return element.polygons.map((footprint) =>
-    openRing(footprint.outer).map(
-      ([lon, lat]): Point2 => [(lon - origin[0]) * cosLat, origin[1] - lat],
-    ),
+    openRing(footprint.outer).map(([lon, lat]): Point2 => [
+      (lon - origin[0]) * cosLat,
+      origin[1] - lat,
+    ]),
   );
 }
 
@@ -3823,8 +3824,8 @@ export function MapView() {
       const offset = east * normalEast + north * normalNorth;
       const offsetLng = (offset * normalEast) / (METERS_PER_DEG_LAT * cosLat);
       const offsetLat = (offset * normalNorth) / METERS_PER_DEG_LAT;
-      const coordinates = active.originalCoordinates.map(
-        (node): LngLat => roundToOsmGrid([node[0] + offsetLng, node[1] + offsetLat]),
+      const coordinates = active.originalCoordinates.map((node): LngLat =>
+        roundToOsmGrid([node[0] + offsetLng, node[1] + offsetLat]),
       );
       const moves = new Map(
         active.originalCoordinates.map((node, index) => [coordinateKey(node), coordinates[index]]),

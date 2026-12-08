@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "nextjs"],
+  "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "nextjs", "import"],
   "categories": {
     "correctness": "error"
   },
@@ -10,6 +10,117 @@
     "builtin": true,
     "node": true
   },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false,
+        "minimumDescriptionLength": 10
+      }
+    ],
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "import/no-cycle": "error",
+    "eslint/no-warning-comments": [
+      "error",
+      {
+        "terms": ["todo", "fixme", "hack", "xxx"],
+        "location": "anywhere"
+      }
+    ],
+    "unicorn/no-abusive-eslint-disable": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-unsafe-assignment": "off"
+      }
+    },
+    {
+      "files": ["**/*.mjs"],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    {
+      "files": [
+        "src/app/api/osm/element/\\[type\\]/\\[id\\]/route.ts",
+        "src/app/api/osm/tile/\\[z\\]/\\[x\\]/\\[y\\]/route.ts",
+        "src/app/oauth/callback/page.tsx",
+        "src/components/Building3D.tsx",
+        "src/components/BuildingPanel.tsx",
+        "src/components/ChangesSidebar.tsx",
+        "src/components/MapView.tsx",
+        "src/components/SubmitDialog.tsx",
+        "src/components/TagRows.tsx",
+        "src/lib/add-part.ts",
+        "src/lib/edits.ts",
+        "src/lib/extrude.ts",
+        "src/lib/geometry-edits.ts",
+        "src/lib/idb.ts",
+        "src/lib/ign/upstream.ts",
+        "src/lib/json-request.ts",
+        "src/lib/osm/cache.ts",
+        "src/lib/osm/changeset.ts",
+        "src/lib/osm/client.ts",
+        "src/lib/osm/containment-repair.ts",
+        "src/lib/osm/member-way.ts",
+        "src/lib/osm/nodes.ts",
+        "src/lib/osm/oauth.ts",
+        "src/lib/osm/parse.ts",
+        "src/lib/osm/upload.ts",
+        "src/lib/osm/use-osm-auth.ts",
+        "src/lib/osm/validate.ts",
+        "src/lib/part-tags.ts",
+        "src/lib/roof-advice.ts",
+        "src/lib/roofs.ts",
+        "src/lib/skog/upstream.ts",
+        "src/lib/slice.ts",
+        "src/lib/straight-cut.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    {
+      "files": [
+        "src/app/oauth/callback/page.tsx",
+        "src/components/Building3D.tsx",
+        "src/components/MapView.tsx",
+        "src/components/Photoreal3D.tsx",
+        "src/components/SubmitDialog.tsx",
+        "src/lib/edit-history.ts",
+        "src/lib/osm/use-osm-auth.ts",
+        "src/lib/use-selection-hash.ts"
+      ],
+      "rules": {
+        "react/set-state-in-effect": "off",
+        "react/refs": "off",
+        "react/immutability": "off",
+        "react/preserve-manual-memoization": "off"
+      }
+    }
+  ],
   "options": {
     "denyWarnings": true,
     "typeAware": true,

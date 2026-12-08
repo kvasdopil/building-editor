@@ -68,7 +68,7 @@ export interface RawTile {
 }
 
 /** An empty tile, for everywhere a producer has no points. */
-export function emptyTile(): Uint8Array {
+export function emptyTile(): Uint8Array<ArrayBuffer> {
   const empty = new Uint8Array(HEADER_BYTES);
   empty.set(MAGIC);
   return empty;

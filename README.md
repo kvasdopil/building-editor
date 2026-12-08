@@ -408,8 +408,10 @@ Turbopack fails every build with `FileSystemPath("").join("../../../data") leave
 root`.
 
 ```bash
+yarn typecheck   # tsc --noEmit (TypeScript 7)
 yarn lint        # oxlint (type-aware)
-yarn lint:full   # lint + format check + knip + jscpd
+yarn lint:source # every lint directive says why (scripts/check-source.ts)
+yarn lint:full   # lint + format check + knip + jscpd + lint:source
 yarn format      # oxfmt --write
 yarn test        # node --test over the offline unit tests
 yarn test:lidar  # the LiDAR reader tests, which reach upstream
@@ -418,7 +420,8 @@ yarn advice      # roof measurements for a building, from the terminal
 ```
 
 `yarn test` runs the app's own modules through `scripts/lib/ts-hooks.mjs`, the same loader
-`yarn advice` uses. `scripts/lib/roof-skeleton.test.mjs` defines `window` and `self` before
+`yarn advice` uses: Node 22.18 or newer strips the types, and the hooks only resolve the `@/` alias
+and extensionless imports ([ADR 0012](memory/adr/0012-typescript-7.md)). `scripts/lib/roof-skeleton.test.mjs` defines `window` and `self` before
 importing, because the straight-skeleton engine is a browser Wasm build and will not load under
 Node without them — which is also why the roof advice CLI never offers the skeleton shapes.
 
