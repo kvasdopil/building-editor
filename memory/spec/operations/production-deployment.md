@@ -1,6 +1,6 @@
 # Production deployment
 
-Status: Active (2026-08-28)
+Status: Active (2026-12-08)
 
 Normative rules for running this app in production. Read this before changing deployment
 configuration, adding a server-side secret, or writing anything to disk from a route handler.
@@ -8,6 +8,7 @@ configuration, adding a server-side secret, or writing anything to disk from a r
 Related documents:
 
 - [All upstream OSM traffic goes through a cached, rate-limited proxy](../../adr/0002-cached-rate-limited-osm-proxy.md): The caching and throttling policy whose persistence guarantees this environment cannot meet on its own. Read it to see which promises need a shared store before they can be claimed.
+- [Assembled laser tiles are cached in a private Vercel Blob store](../../adr/0014-point-tiles-cached-in-vercel-blob.md): The shared durable store the point tiles now have, and why failures are never cached. Read it before changing tile caching or the Blob store.
 - [Submitting changes to OpenStreetMap](../domain/osm-submission.md): The OAuth configuration the deployment has to supply, and why the client id and OAuth host are server-only. Read it before changing the sign-in environment variables.
 
 ## Where it runs
@@ -28,6 +29,9 @@ Every secret is a Vercel Production environment variable:
   (`https://buildings.sillygoose.se/oauth/callback`); the redirect URI is built from the origin the
   user arrived on, so a deployment reached under any other host cannot complete a sign-in.
 - `GEOTORGET_LOGIN`, `GEOTORGET_PASSWORD` — server-only national laser-data credentials.
+- `BLOB_READ_WRITE_TOKEN` — server-only token of the project's **private** Vercel Blob store, which
+  Vercel sets when the store is connected to the project. Without it the point tiles fall back to
+  the disk cache, which production does not have.
 
 **`.gitignore` is not a secret boundary for deployments.** The Vercel CLI uploads the working
 directory as deployment source, so an untracked `.env` reached the build and Next.js loaded it there.
@@ -74,4 +78,18 @@ already succeeded upstream.
 What that costs is real and must not be papered over. The per-instance memory cache does not deliver
 ADR 0002's persistent store or its global hard budget across instances: each instance counts its own
 requests and remembers its own tiles. Those guarantees can only be claimed again behind a shared
-durable cache and a distributed limiter.
+durable cache and a distributed limiter. The OSM tile cache and limiter have neither yet.
+
+The laser point tiles (`/api/skog`, `/api/ign`) do have one: a private Vercel Blob store, keyed
+`point-tiles/<namespace>/<z>/<x>/<y>.bin`, shared by every instance and deployment and written after
+the response ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). Its disk fallback is
+for development only.
+
+## What the CDN may keep
+
+Vercel's CDN caches a function response when its headers allow it, separately per deployment, so a
+new deployment starts cold. A point tile is kept by the CDN for its remaining freshness through
+`Vercel-CDN-Cache-Control` and by browsers for at most a day. A failure — an empty tile answered
+because a credential is missing or upstream failed — is `no-store`, because a cached failure would
+hide the survey for as long as it was kept. Function responses are refused above 4.5 MB unless
+streamed, so the tile routes stream their bodies; the CDN caches responses up to 10 MB.

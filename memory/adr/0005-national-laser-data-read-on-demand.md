@@ -13,10 +13,10 @@ Related documents:
 ## Decision
 
 - The dataset is "Laserdata Nedladdning, skog" — open data, CC0, no fee, but reachable only with a Geotorget account. Points are classified ground, water and bridge; roofs are unclassified. Measured density over Stockholm is 1.4 points/m², flown 2021-03-23 leaf-off.
-- Files are found through Lantmäteriet's public STAC API and read by HTTP range request. **Nothing is imported.** `/api/skog/tile/[z]/[x]/[y]` assembles a tile the first time it is asked for and caches the bytes under `.cache/skog`.
+- Files are found through Lantmäteriet's public STAC API and read by HTTP range request. **Nothing is imported.** `/api/skog/tile/[z]/[x]/[y]` assembles a tile the first time it is asked for and caches the bytes: in a private Vercel Blob store in production, under `.cache/skog` in development ([ADR 0014](0014-point-tiles-cached-in-vercel-blob.md)).
 - The credential lives in `GEOTORGET_LOGIN` / `GEOTORGET_PASSWORD`, read only by the server. Nothing that reaches the browser can see it.
 - The 3D view reads both sources where available. Occupied one-meter municipal coverage cells suppress nearby national points, while Skog fills the rest of a partially covered tile.
-- Every failure — no credential, no product permission, upstream outage — answers an empty tile. The reason travels in `x-skog` and `x-skog-error` headers.
+- Every failure — no credential, no product permission, upstream outage — answers an empty tile. The reason travels in `x-skog` and `x-skog-error` headers, and the answer is `no-store` so the failure is cached nowhere.
 
 ## Why
 

@@ -8,7 +8,7 @@ const { appendHistory, describeEdit, historyStateAt, moveHistoryCursor } =
 
 const empty = { edits: {}, geometryEdits: {}, createdParts: {} };
 
-test("history labels identify geometry intent and reverts", () => {
+void test("history labels identify geometry intent and reverts", () => {
   const cut = {
     ...empty,
     geometryEdits: {
@@ -22,7 +22,7 @@ test("history labels identify geometry intent and reverts", () => {
   assert.equal(describeEdit(cut, empty), "Revert geometry");
 });
 
-test("history labels identify tag edits", () => {
+void test("history labels identify tag edits", () => {
   const tagged = {
     ...empty,
     edits: {
@@ -33,7 +33,7 @@ test("history labels identify tag edits", () => {
   assert.equal(describeEdit(tagged, empty), "Revert tags");
 });
 
-test("undo and redo restore a compound tag and geometry state", () => {
+void test("undo and redo restore a compound tag and geometry state", () => {
   const compound = {
     edits: {
       "way/-1": {
@@ -71,7 +71,7 @@ test("undo and redo restore a compound tag and geometry state", () => {
   assert.deepEqual(historyStateAt(redone, redone.cursor), compound);
 });
 
-test("editing after undo truncates the redo branch", () => {
+void test("editing after undo truncates the redo branch", () => {
   const first = {
     ...empty,
     edits: {

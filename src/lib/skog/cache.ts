@@ -1,13 +1,13 @@
-import { cachedPointTile } from "../point-tile-cache";
+import { cachedPointTile, type PointTileResult } from "../point-tile-cache";
 
 /**
- * Disk and memory cache for the Skog reads, under `.cache/skog`.
+ * The point-tile cache, under the `skog` namespace.
  *
  * The OSM cache next door stores parsed JSON tiles; this one stores bytes,
- * because what is expensive here is an assembled point tile — a couple of
- * megabytes of upstream range reads and a LAZ decode per z16 tile. It borrows
- * that module's freshness rules and single-flight so one tile is never
- * assembled twice at once.
+ * because what is expensive here is an assembled point tile — a few megabytes
+ * of upstream range reads and a LAZ decode per z16 tile. Memory, then Blob in
+ * production or `.cache/skog` in development (ADR 0014), with single-flight so
+ * one tile is never assembled twice at once on an instance.
  */
 
 /**
@@ -17,6 +17,7 @@ import { cachedPointTile } from "../point-tile-cache";
 export async function cachedBlob(
   key: string[],
   load: () => Promise<Uint8Array>,
-): Promise<{ data: Uint8Array; cached: boolean }> {
-  return cachedPointTile("skog", key, load);
+  options?: Parameters<typeof cachedPointTile>[3],
+): Promise<PointTileResult> {
+  return cachedPointTile("skog", key, load, options);
 }

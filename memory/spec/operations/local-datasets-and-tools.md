@@ -1,6 +1,6 @@
 # Local datasets and measurement tools
 
-Status: Active (2026-08-30)
+Status: Active (2026-12-08)
 
 Source of truth for where the imported datasets live on a developer machine and how the laser
 readings are exercised without the app.
@@ -10,6 +10,7 @@ Related documents:
 - [Operations specs index](index.md): Parent catalog for operational rules.
 - [The laser measures roof tags](../../adr/0007-laser-roof-advice.md): What the readings are and which of them the fit error may choose. Read it before changing a threshold this tool measures.
 - [National laser data is read on demand](../../adr/0005-national-laser-data-read-on-demand.md): The upstream the tool reads through, and the cache it shares with the server.
+- [Assembled laser tiles are cached in Blob](../../adr/0014-point-tiles-cached-in-vercel-blob.md): Which store that cache uses, and when the disk one applies. Read it before clearing or moving `.cache`.
 - [Building Explorer domain spec](../domain/building-explorer.md): Normative behavior of the advice this tool measures.
 
 ## Where the imported data lives
@@ -20,6 +21,11 @@ Related documents:
 - IGN LiDAR HD is not a local dataset. `/api/ign` resolves metropolitan EPSG:2154 COPC files through
   IGN's public WFS tile index, range-reads the required octree nodes, and stores assembled LDR1 tiles
   under `.cache/ign`. Source id three identifies those tiles. No environment variable is required.
+- `.cache/skog` and `.cache/ign` are the development store of the point-tile cache: it uses them only
+  when `BLOB_READ_WRITE_TOKEN` is unset. With the token in `.env`, a local server and `yarn advice`
+  read and write the production Blob store instead, so leave it out locally unless that is the
+  intent ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). A tile there is fresh for
+  30 days by its file time; delete the file to force a new read.
 - `BUILDING_DATA_DIR` overrides that root. `localTilePath()` in `src/lib/local-data.ts` resolves it for both tile routes and for the measurement tool, defaulting to `data/` under the working directory.
 - A git worktree needs it: the import is tens of megabytes and belongs to the checkout rather than to the branch. Set it in the worktree's `.env`, which Next loads server-side.
 - **Never symlink the directory into the project tree instead.** Tailwind's source scan for `globals.css` follows the link, resolves a path above the project root, and Turbopack fails every build with `FileSystemPath("").join("../../../data") leaves the filesystem root`. The error names the stylesheet, not the link; an absolute target does not help, because the offending path is computed relative to the project either way; and it persists in the `.next` cache, so clear that before concluding a fix failed.

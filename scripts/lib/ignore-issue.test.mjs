@@ -5,7 +5,7 @@ import test from "node:test";
 register("./ts-hooks.mjs", import.meta.url);
 const { canIgnoreIssue, issue } = await import("../../src/lib/osm/issues.ts");
 
-test("a written part outside its outline can be explicitly accepted", () => {
+void test("a written part outside its outline can be explicitly accepted", () => {
   assert.equal(
     canIgnoreIssue(
       issue("error", "part-outside-outline", "outside", ["way/75120309", "way/715073073"]),
@@ -15,7 +15,7 @@ test("a written part outside its outline can be explicitly accepted", () => {
   assert.equal(canIgnoreIssue(issue("warning", "part-outside-outline", "outside", [])), false);
 });
 
-test("ignoring quality findings does not bypass upload prerequisites", () => {
+void test("ignoring quality findings does not bypass upload prerequisites", () => {
   for (const check of [
     "changeset-comment-missing",
     "changeset-empty",

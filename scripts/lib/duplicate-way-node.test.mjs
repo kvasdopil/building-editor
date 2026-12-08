@@ -57,7 +57,7 @@ function review(geometry) {
   });
 }
 
-test("a consecutive reused node offers a guarded local Fix", () => {
+void test("a consecutive reused node offers a guarded local Fix", () => {
   const nearExistingNode = [0.0000001, 0];
   const geometry = {
     type: "Polygon",

@@ -3,7 +3,7 @@ import test from "node:test";
 import { icgcSourceTiles } from "./icgc-lidar.mjs";
 import { makeSweref99Forward, makeSweref99Inverse } from "./sweref99.mjs";
 
-test("EPSG:25831 projection round-trips Sagrada Familia", () => {
+void test("EPSG:25831 projection round-trips Sagrada Familia", () => {
   const parameters = { lon0: 3, k0: 0.9996, falseEasting: 500000 };
   const project = makeSweref99Forward(parameters);
   const unproject = makeSweref99Inverse(parameters);
@@ -15,7 +15,7 @@ test("EPSG:25831 projection round-trips Sagrada Familia", () => {
   assert.ok(Math.abs(restored[1] - 41.4036) < 1e-9);
 });
 
-test("Sagrada Familia crosses the two expected ICGC kilometre sheets", () => {
+void test("Sagrada Familia crosses the two expected ICGC kilometre sheets", () => {
   const sheets = icgcSourceTiles([2.173, 41.4028, 2.176, 41.4045]);
   assert.deepEqual(
     sheets.map(({ code }) => code),

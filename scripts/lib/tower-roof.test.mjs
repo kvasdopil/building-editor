@@ -36,17 +36,17 @@ const lower = (shape, extra = {}) =>
 const close = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 0.001, `${actual} != ${expected}`);
 
-test("flat and unmodelled roofs keep the effective top", () => {
+void test("flat and unmodelled roofs keep the effective top", () => {
   for (const shape of ["flat", "unsupported"])
     close(minimumRoofHeight(lower(shape), parent, overlap, 4), 20);
   close(minimumRoofHeight(lower("dome", { "roof:height": "0" }), parent, overlap, 4), 20);
 });
 
-test("an offset tower reaches the low side of a gable, not the ridge or global eaves", () => {
+void test("an offset tower reaches the low side of a gable, not the ridge or global eaves", () => {
   close(minimumRoofHeight(lower("gabled"), parent, overlap, 4), 15.2);
 });
 
-test("roof orientation and skillion direction change the support height", () => {
+void test("roof orientation and skillion direction change the support height", () => {
   close(
     minimumRoofHeight(lower("gabled", { "roof:orientation": "across" }), parent, overlap, 4),
     18.4,
@@ -58,14 +58,14 @@ test("roof orientation and skillion direction change the support height", () => 
   );
 });
 
-test("curved roofs lower the base only by the local roof drop", () => {
+void test("curved roofs lower the base only by the local roof drop", () => {
   for (const shape of ["round", "dome", "onion", "gambrel", "pyramidal", "hipped", "mansard"]) {
     const height = minimumRoofHeight(lower(shape), parent, overlap, 4);
     assert.ok(height > 12 && height < 20, `${shape}: ${height}`);
   }
 });
 
-test("sparse parts retain the parent's roof height and frame", () => {
+void test("sparse parts retain the parent's roof height and frame", () => {
   const roofParent = element(
     "way/1",
     { building: "yes", height: "20", "roof:shape": "gabled", "roof:height": "8" },
@@ -76,7 +76,7 @@ test("sparse parts retain the parent's roof height and frame", () => {
   close(minimumRoofHeight(sparse, roofParent, overlap, 4), 13.6);
 });
 
-test("disjoint overlap regions and holes are preserved", () => {
+void test("disjoint overlap regions and holes are preserved", () => {
   close(minimumRoofHeight(lower("gabled"), parent, [...overlap, rectangle(8, 1, 12, 2)], 4), 13.6);
   const ring = rectangle(8, 2, 12, 8);
   ring.holes.push(rectangle(9, 3, 11, 7).outer);
@@ -104,7 +104,7 @@ function overlapIssue(base, tower) {
   );
 }
 
-test("validation fixes the tower using the roof and does not repeat the same fix", () => {
+void test("validation fixes the tower using the roof and does not repeat the same fix", () => {
   const tower = element("way/3", { "building:part": "yes", height: "30" }, overlap);
   const base = lower("gabled");
   const found = overlapIssue(base, tower);
@@ -117,7 +117,7 @@ test("validation fixes the tower using the roof and does not repeat the same fix
   assert.equal(overlapIssue(base, tower).fix, undefined);
 });
 
-test("flat-roof fixes are unchanged and elevated supports are not auto-stacked", () => {
+void test("flat-roof fixes are unchanged and elevated supports are not auto-stacked", () => {
   const tower = element("way/3", { "building:part": "yes", height: "30" }, overlap);
   assert.equal(overlapIssue(lower("flat"), tower).fix.value, "20");
   assert.equal(overlapIssue(lower("gabled", { min_height: "5" }), tower).fix, undefined);

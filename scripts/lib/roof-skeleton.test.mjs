@@ -86,33 +86,33 @@ function heightAt(surface, [x, y]) {
   return best;
 }
 
-test("the skeleton engine loads", () => {
+void test("the skeleton engine loads", () => {
   assert.equal(engineReady, true);
 });
 
-test("a rectangular gabled roof is byte-identical with the engine loaded", () => {
+void test("a rectangular gabled roof is byte-identical with the engine loaded", () => {
   assert.deepEqual(digest(surfaceFor("gabled", RECTANGLE)), digest(withoutEngine.rectangleGabled));
 });
 
-test("a rectangular gambrel roof is byte-identical with the engine loaded", () => {
+void test("a rectangular gambrel roof is byte-identical with the engine loaded", () => {
   assert.deepEqual(
     digest(surfaceFor("gambrel", RECTANGLE)),
     digest(withoutEngine.rectangleGambrel),
   );
 });
 
-test("roof:orientation=across keeps its bounding-rectangle ridge", () => {
+void test("roof:orientation=across keeps its bounding-rectangle ridge", () => {
   assert.deepEqual(
     digest(surfaceFor("gabled", L_SHAPE, "across")),
     digest(withoutEngine.lShapeAcross),
   );
 });
 
-test("a concave gabled roof leaves the bounding rectangle behind", () => {
+void test("a concave gabled roof leaves the bounding rectangle behind", () => {
   assert.notDeepEqual(digest(surfaceFor("gabled", L_SHAPE)), digest(withoutEngine.lShapeGabled));
 });
 
-test("a concave gabled ridge reaches the end wall of every wing", () => {
+void test("a concave gabled ridge reaches the end wall of every wing", () => {
   const surface = surfaceFor("gabled", L_SHAPE);
   // Both wings are 10 m wide, so both ridges reach the full tagged height.
   assert.ok(Math.abs(heightAt(surface, [20, 5]) - 9) < 1e-6, "wing along +x");
@@ -123,7 +123,7 @@ test("a concave gabled ridge reaches the end wall of every wing", () => {
   assert.ok(Math.abs(heightAt(withoutEngine.lShapeGabled, [5, 30]) - 6.5) < 1e-6, "was mid slope");
 });
 
-test("a concave gabled roof sits at the eaves along every unsuppressed wall", () => {
+void test("a concave gabled roof sits at the eaves along every unsuppressed wall", () => {
   const surface = surfaceFor("gabled", L_SHAPE);
   for (const point of [
     [10, 0.001],
@@ -137,7 +137,7 @@ test("a concave gabled roof sits at the eaves along every unsuppressed wall", ()
   assert.ok(Math.abs(heightAt(surface, [0.001, 15]) - 4) < 0.01, "other long wall is eaves");
 });
 
-test("a concave gabled roof closes its gable ends with wall fill", () => {
+void test("a concave gabled roof closes its gable ends with wall fill", () => {
   const surface = surfaceFor("gabled", L_SHAPE);
   assert.ok(surface.wallPositions, "gable end walls");
   const tops = [];
@@ -145,7 +145,7 @@ test("a concave gabled roof closes its gable ends with wall fill", () => {
   assert.ok(Math.max(...tops) > 8.99, "wall fill reaches the ridge");
 });
 
-test("a concave gambrel breaks at one height across both wings", () => {
+void test("a concave gambrel breaks at one height across both wings", () => {
   const surface = surfaceFor("gambrel", L_SHAPE);
   // 45 degrees over a 5 m run breaks into a 60 and a 30 degree panel, so the
   // break sits above the midpoint of the rise rather than at it.

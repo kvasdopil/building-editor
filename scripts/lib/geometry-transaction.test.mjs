@@ -113,7 +113,7 @@ function slice(features, state) {
   };
 }
 
-test("projection round-off does not split a shared vertex or its move chain", () => {
+void test("projection round-off does not split a shared vertex or its move chain", () => {
   const from = [0.001, 0.001];
   const to = [0.002, 0.001];
   const roundTrip = [to[0] + 1e-16, to[1] - 1e-16];
@@ -126,7 +126,7 @@ test("projection round-off does not split a shared vertex or its move chain", ()
   assert.ok(!geometryHasVertex(moveSharedGeometryVertex(geometry, roundTrip, from), to));
 });
 
-test("wall moves compose simultaneously when one destination equals another source", () => {
+void test("wall moves compose simultaneously when one destination equals another source", () => {
   const a = [0, 0],
     b = [0.001, 0],
     c = [0.002, 0];
@@ -144,7 +144,7 @@ test("wall moves compose simultaneously when one destination equals another sour
   ]);
 });
 
-test("all identities at a merged corner follow a subsequent drag", () => {
+void test("all identities at a merged corner follow a subsequent drag", () => {
   const a = [0, 0],
     b = [0.001, 0],
     c = [0.002, 0];
@@ -155,7 +155,7 @@ test("all identities at a merged corner follow a subsequent drag", () => {
   ]);
 });
 
-test("slice, shared drag twice, undo/redo, and reload retain one node destination", () => {
+void test("slice, shared drag twice, undo/redo, and reload retain one node destination", () => {
   const features = fixture();
   const initial = empty();
   const sliced = slice(features, initial);
@@ -186,7 +186,7 @@ test("slice, shared drag twice, undo/redo, and reload retain one node destinatio
   assert.deepEqual(exportPlan(features, historyStateAt(restored, 2)), plan);
 });
 
-test("slicing an already moved existing part preserves its original OSM node", () => {
+void test("slicing an already moved existing part preserves its original OSM node", () => {
   const features = fixture(true);
   const moved = drag(features, empty(), ring[0], [-0.0001, 0]);
   const sliced = slice(features, moved);
@@ -202,7 +202,7 @@ test("slicing an already moved existing part preserves its original OSM node", (
   );
 });
 
-test("a drag after a legacy parent-only revert reconciles the part's old destination", () => {
+void test("a drag after a legacy parent-only revert reconciles the part's old destination", () => {
   const features = fixture(true);
   const moved = drag(features, empty(), ring[0], [-0.0001, 0]);
   const legacy = { ...moved, geometryEdits: { "way/2": moved.geometryEdits["way/2"] } };
@@ -214,7 +214,7 @@ test("a drag after a legacy parent-only revert reconciles the part's old destina
   }
 });
 
-test("dragging the part after a legacy parent revert materializes the parent node move", () => {
+void test("dragging the part after a legacy parent revert materializes the parent node move", () => {
   const features = fixture(true);
   const moved = drag(features, empty(), ring[0], [-0.0001, 0]);
   const legacy = { ...moved, geometryEdits: { "way/2": moved.geometryEdits["way/2"] } };
@@ -223,7 +223,7 @@ test("dragging the part after a legacy parent revert materializes the parent nod
   assert.deepEqual(exportPlan(features, repaired).issues, []);
 });
 
-test("unsupported relation changes are rejected without mutating their input", () => {
+void test("unsupported relation changes are rejected without mutating their input", () => {
   const features = fixture();
   const before = empty();
   const encoded = JSON.stringify(before);
@@ -240,7 +240,7 @@ test("unsupported relation changes are rejected without mutating their input", (
   assert.equal(JSON.stringify(before), encoded);
 });
 
-test("a reversed assembled ring with inserted corners maps back to the member's original direction", () => {
+void test("a reversed assembled ring with inserted corners maps back to the member's original direction", () => {
   const features = fixture();
   const after = {
     ...empty(),
@@ -263,7 +263,7 @@ test("a reversed assembled ring with inserted corners maps back to the member's 
   );
 });
 
-test("unrelated pre-existing conflicts do not block edits on a different building", () => {
+void test("unrelated pre-existing conflicts do not block edits on a different building", () => {
   const features = fixture();
   const before = {
     ...empty(),
@@ -275,7 +275,7 @@ test("unrelated pre-existing conflicts do not block edits on a different buildin
   assert.equal(geometryTransactionIssue(features, before, next), null);
 });
 
-test("a wall gesture updates every moved node on a footprint simultaneously", () => {
+void test("a wall gesture updates every moved node on a footprint simultaneously", () => {
   const features = fixture(true);
   const moves = [
     { from: ring[0], to: [-0.0001, 0] },
@@ -298,7 +298,7 @@ test("a wall gesture updates every moved node on a footprint simultaneously", ()
   );
 });
 
-test("moving a merged way corner retains its surviving node instead of stacking two nodes", () => {
+void test("moving a merged way corner retains its surviving node instead of stacking two nodes", () => {
   const features = fixture(true);
   features.features = [features.features[1]];
   const geometry = mergeSharedGeometryVertices(features.features[0].geometry, ring[0], ring[1]);
@@ -322,7 +322,7 @@ test("moving a merged way corner retains its surviving node instead of stacking 
   assert.ok(!plan.ways[0].nodes.includes(101));
 });
 
-test("missing member data is rejected even when the remaining outer ring is drawable", () => {
+void test("missing member data is rejected even when the remaining outer ring is drawable", () => {
   const features = fixture();
   features.features[0].properties.members.push({ type: "way", ref: 999, role: "inner" });
   const after = drag(features, empty(), ring[0], [-0.0001, 0]);
@@ -332,7 +332,7 @@ test("missing member data is rejected even when the remaining outer ring is draw
   );
 });
 
-test("a self-crossing reordering of relation anchors is still rejected", () => {
+void test("a self-crossing reordering of relation anchors is still rejected", () => {
   const features = fixture();
   const after = {
     ...empty(),
@@ -352,7 +352,7 @@ test("a self-crossing reordering of relation anchors is still rejected", () => {
   );
 });
 
-test("isolated geometry reverts and tag-only edits remain available", () => {
+void test("isolated geometry reverts and tag-only edits remain available", () => {
   const features = fixture();
   const after = drag(features, empty(), ring[0], [-0.0001, 0]);
   const history = appendHistory({ schemaVersion: 1, entries: [], cursor: 0 }, after, "drag", 1);
@@ -363,7 +363,7 @@ test("isolated geometry reverts and tag-only edits remain available", () => {
   );
 });
 
-test("preflight rejects two explicit destinations for the same node", () => {
+void test("preflight rejects two explicit destinations for the same node", () => {
   const features = fixture(true);
   const after = drag(features, empty(), ring[0], [-0.0001, 0]);
   after.geometryEdits["way/2"] = {
@@ -373,7 +373,7 @@ test("preflight rejects two explicit destinations for the same node", () => {
   assert.match(geometryTransactionIssue(features, empty(), after), /two different places/);
 });
 
-test("an unrelated gesture does not silently resolve a legacy move conflict", () => {
+void test("an unrelated gesture does not silently resolve a legacy move conflict", () => {
   const previous = [
     { nodeId: 101, from: ring[0], to: [-0.0001, 0] },
     { nodeId: 101, from: ring[0], to: [-0.0002, 0] },
@@ -385,7 +385,7 @@ test("an unrelated gesture does not silently resolve a legacy move conflict", ()
   assert.deepEqual(explicit, [{ nodeId: 101, from: ring[0], to: [-0.0003, 0] }]);
 });
 
-test("a simultaneous translation does not merge into a node leaving its old position", () => {
+void test("a simultaneous translation does not merge into a node leaving its old position", () => {
   const features = fixture(true);
   features.features = [features.features[1]];
   const moves = ring.slice(0, -1).map((from) => ({ from, to: [from[0] + 0.001, from[1]] }));
@@ -404,7 +404,7 @@ test("a simultaneous translation does not merge into a node leaving its old posi
   assert.equal(plan.ways.length, 0);
 });
 
-test("a complete wall move repairs both parent corners after a legacy parent revert", () => {
+void test("a complete wall move repairs both parent corners after a legacy parent revert", () => {
   const features = fixture(true);
   const moved = drag(
     features,

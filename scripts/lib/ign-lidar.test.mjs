@@ -5,7 +5,7 @@ import test from "node:test";
 register("./ts-hooks.mjs", import.meta.url);
 const { projectLambert93, unprojectLambert93 } = await import("../../src/lib/lambert93.ts");
 
-test("EPSG:2154 projection round-trips the Eiffel Tower", () => {
+void test("EPSG:2154 projection round-trips the Eiffel Tower", () => {
   const projected = projectLambert93(2.2945, 48.8584);
   assert.ok(Math.abs(projected[0] - 648237.302) < 0.01);
   assert.ok(Math.abs(projected[1] - 6862271.682) < 0.01);

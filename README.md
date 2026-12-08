@@ -179,7 +179,7 @@ The 3D view then draws the cloud as dots around the selected building. Source co
 
 ## National laser data, on demand
 
-Where the city's scan stops, **Lantmäteriet's "Laserdata Nedladdning, skog"** takes over — open data, CC0, no fee, 1.4 points/m² over Stockholm, flown 2021-03-23. It is not imported: the upstream COPC files are 0.5-1.4 GB each and cover the country, so `/api/skog/tile/{z}/{x}/{y}` finds the file through Lantmäteriet's public STAC API, range-reads only the octree nodes over the tile, and caches the assembled tile under `.cache/skog`. One z16 tile costs about 15 nodes and 2-4 MB upstream, and answers from cache in ~30 ms afterwards. See [ADR 0005](memory/adr/0005-national-laser-data-read-on-demand.md).
+Where the city's scan stops, **Lantmäteriet's "Laserdata Nedladdning, skog"** takes over — open data, CC0, no fee, 1.4 points/m² over Stockholm, flown 2021-03-23. It is not imported: the upstream COPC files are 0.5-1.4 GB each and cover the country, so `/api/skog/tile/{z}/{x}/{y}` finds the file through Lantmäteriet's public STAC API, range-reads only the octree nodes over the tile, and caches the assembled tile — under `.cache/skog` locally, in a private Vercel Blob store in production ([ADR 0014](memory/adr/0014-point-tiles-cached-in-vercel-blob.md)). One z16 tile costs about 15 nodes and 2-4 MB upstream, and answers from cache in ~30 ms afterwards. See [ADR 0005](memory/adr/0005-national-laser-data-read-on-demand.md).
 
 Access needs a free [Geotorget](https://geotorget.lantmateriet.se/konto-privatperson) account with permission for the product, then two server-side variables in `.env`:
 
@@ -188,7 +188,7 @@ GEOTORGET_LOGIN=your-account
 GEOTORGET_PASSWORD=your-password
 ```
 
-Nothing that reaches the browser sees them. Without them — or without the product permission, or when upstream is down — the route answers an empty tile and the 3D view simply has no dots; the reason is in the `x-skog` and `x-skog-error` response headers, and `x-skog-read` reports what a live read cost.
+Nothing that reaches the browser sees them. Without them — or without the product permission, or when upstream is down — the route answers an uncached (`no-store`) empty tile and the 3D view simply has no dots; the reason is in the `x-skog` and `x-skog-error` response headers, and `x-skog-read` reports what a live read cost.
 
 The inspector says which it is: the LOD1 strip ends with `laser: reading…`, `laser: 345,031 pts · Laserdata Skog`, or `laser: no points`, so a tile still being assembled is distinguishable from an area the surveys never covered.
 
@@ -199,7 +199,7 @@ The 3D view merges the sources spatially: occupied one-meter city coverage cells
 Metropolitan France uses IGN's open **LiDAR HD** coverage, including Paris and the Eiffel Tower. It
 needs no account and no import. `/api/ign/tile/{z}/{x}/{y}` queries IGN's public WFS kilometre-tile
 index, range-reads only the required nodes from the returned classified COPC files, converts
-Lambert-93 (EPSG:2154) to WGS84, and caches the assembled browser tile under `.cache/ign`. The app
+Lambert-93 (EPSG:2154) to WGS84, and caches the assembled browser tile under `.cache/ign` (Blob in production). The app
 reads whole COPC levels toward four points/m², caps each browser tile at 500,000 points, and labels
 it `IGN LiDAR HD`; the source guarantees at least 10 acquisition pulses/m². The source has
 classification rather than RGB, so Color mode uses stable ground, vegetation, building, water, and
@@ -394,8 +394,9 @@ OAuth callback described above.
 
 Production runs on the Vercel project `silly-goose-tech/building-editor` at
 `buildings.sillygoose.se`. Its secrets are Vercel environment variables, `.env` and `.env.*` are
-ignored for deployments as well as for git, and the deployed filesystem is not storage — the disk
-caches degrade to per-instance memory. The rules, and what that degradation costs, live in
+ignored for deployments as well as for git, and the deployed filesystem is not storage — the OSM
+disk cache degrades to per-instance memory, while the laser tiles are kept in a private Vercel Blob
+store (`BLOB_READ_WRITE_TOKEN`). The rules, and what that degradation costs, live in
 [the production deployment spec](memory/spec/operations/production-deployment.md).
 
 ## Scripts

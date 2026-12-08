@@ -43,7 +43,7 @@ function validate(features, written = ["way/2"]) {
 const parentIssues = (result) =>
   result.issues.filter((issue) => issue.check.startsWith("part-parent-"));
 
-test("a part's own height cannot replace its parent's height", () => {
+void test("a part's own height cannot replace its parent's height", () => {
   const result = validate([parent(), part()]);
   assert.equal(result.submittable, false);
   assert.equal(parentIssues(result).length, 1);
@@ -58,7 +58,7 @@ test("a part's own height cannot replace its parent's height", () => {
   });
 });
 
-test("positive parent height or levels allow upload, including supported length units", () => {
+void test("positive parent height or levels allow upload, including supported length units", () => {
   for (const tags of [{ height: "12" }, { height: "40 ft" }, { "building:levels": "3" }]) {
     const result = validate([parent(tags), part()]);
     assert.deepEqual(parentIssues(result), []);
@@ -66,7 +66,7 @@ test("positive parent height or levels allow upload, including supported length 
   }
 });
 
-test("blank, malformed, zero and negative heights do not count", () => {
+void test("blank, malformed, zero and negative heights do not count", () => {
   for (const tags of [
     { height: "" },
     { height: "unknown" },
@@ -88,17 +88,17 @@ test("blank, malformed, zero and negative heights do not count", () => {
   }
 });
 
-test("siblings produce one error per parent, including a newly drawn part", () => {
+void test("siblings produce one error per parent, including a newly drawn part", () => {
   const result = validate([parent(), part(), part("way/-1")], ["way/2", "way/-1"]);
   assert.equal(parentIssues(result).length, 1);
 });
 
-test("missing parent height offers no guessed fix when its parts also lack height", () => {
+void test("missing parent height offers no guessed fix when its parts also lack height", () => {
   const sparse = feature("way/2", "part", { "building:part": "yes" });
   assert.equal(parentIssues(validate([parent(), sparse]))[0].fix, undefined);
 });
 
-test("pending parent height additions clear the error and removals restore it", () => {
+void test("pending parent height additions clear the error and removals restore it", () => {
   const features = [parent(), part()];
   assert.equal(validate(features).submittable, false);
   features[0] = parent({ height: "12" });
@@ -107,13 +107,13 @@ test("pending parent height additions clear the error and removals restore it", 
   assert.equal(validate(features, ["way/1"]).submittable, false);
 });
 
-test("buildings without parts and unrelated loaded building groups are unaffected", () => {
+void test("buildings without parts and unrelated loaded building groups are unaffected", () => {
   const unrelated = feature("way/10", "building", { building: "yes" }, 1);
   assert.deepEqual(parentIssues(validate([unrelated], ["way/10"])), []);
   assert.deepEqual(parentIssues(validate([parent(), part(), unrelated], ["way/10"])), []);
 });
 
-test("a part without a loaded parent is not accepted as its own parent", () => {
+void test("a part without a loaded parent is not accepted as its own parent", () => {
   const result = validate([part()]);
   assert.equal(result.submittable, false);
   assert.equal(parentIssues(result)[0].check, "part-parent-not-found");
