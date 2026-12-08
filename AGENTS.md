@@ -5,6 +5,7 @@ Do not launch dev server yourself, ask user to do that instead
 
 ## Verification
 
+Node 26 is required (`nvm use` reads `.nvmrc`); `yarn` refuses to run on any other major. Node 26 ships without yarn or corepack: after `nvm install`, run `npm i -g yarn@1.22.22` once.
 Run `yarn lint:full` to check the project (oxlint with type checks, oxfmt, knip, jscpd, and `scripts/check-source.ts`).
 Run `yarn typecheck` for TypeScript alone, `yarn test` for the offline unit tests, and `yarn build` to build the site.
 Run `yarn format` after you're done with the code.

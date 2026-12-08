@@ -32,9 +32,9 @@ Related documents:
   errors, and lists the existing files exempt until they are fixed. Read this before silencing a
   lint rule or editing `.oxlintrc.json`.
 - [0012 - TypeScript 7, with the strict module options](0012-typescript-7.md): Uses the native
-  TypeScript 7 compiler, erasable-only syntax and exact version pins, with Node stripping types for
-  scripts and tests. Read this before changing `tsconfig.json`, `scripts/lib/ts-hooks.mjs` or
-  tooling versions.
+  TypeScript 7 compiler, erasable-only syntax and exact version pins, with Node 26 stripping types
+  for scripts and tests. Read this before changing `tsconfig.json`, `scripts/lib/ts-hooks.mjs`,
+  tooling versions, `engines`, `.nvmrc` or the Vercel project's Node version.
 - [0013 - A review subagent checks the memory bank](0013-a-review-subagent-checks-the-memory-bank.md):
   Runs the `pr-review` subagent before a pull request is opened or updated. Read this before opening
   a pull request.

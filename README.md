@@ -381,7 +381,12 @@ The [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Building
 
 ## Getting started
 
+Node 26 is required (`.nvmrc`); Yarn 1 refuses to run on any other major. Node 26 ships without
+Yarn or corepack, so install Yarn once for it:
+
 ```bash
+nvm install
+npm i -g yarn@1.22.22
 yarn
 yarn dev
 ```
@@ -421,7 +426,7 @@ yarn advice      # roof measurements for a building, from the terminal
 ```
 
 `yarn test` runs the app's own modules through `scripts/lib/ts-hooks.mjs`, the same loader
-`yarn advice` uses: Node 22.18 or newer strips the types, and the hooks only resolve the `@/` alias
+`yarn advice` uses: Node 26 (see `.nvmrc`) strips the types, and the hooks only resolve the `@/` alias
 and extensionless imports ([ADR 0012](memory/adr/0012-typescript-7.md)). `scripts/lib/roof-skeleton.test.mjs` defines `window` and `self` before
 importing, because the straight-skeleton engine is a browser Wasm build and will not load under
 Node without them — which is also why the roof advice CLI never offers the skeleton shapes.
