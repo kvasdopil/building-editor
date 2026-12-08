@@ -29,9 +29,13 @@ Every secret is a Vercel Production environment variable:
   (`https://buildings.sillygoose.se/oauth/callback`); the redirect URI is built from the origin the
   user arrived on, so a deployment reached under any other host cannot complete a sign-in.
 - `GEOTORGET_LOGIN`, `GEOTORGET_PASSWORD` — server-only national laser-data credentials.
-- `BLOB_READ_WRITE_TOKEN` — server-only token of the project's **private** Vercel Blob store, which
-  Vercel sets when the store is connected to the project. Without it the point tiles fall back to
-  the disk cache, which production does not have.
+- `BLOB_READ_WRITE_TOKEN` — server-only token of the project's **private** Vercel Blob store
+  `building-editor-point-tiles` (`iad1`, beside the functions), which Vercel sets when the store is
+  connected to the project. It is connected to **Production only**: preview deployments and local
+  development fall back to the disk cache, so neither writes tiles into the production store. Without
+  it the point tiles have only per-instance memory, since production has no disk. `vercel blob
+  create-store` connects the store and then rewrites `.env.local` from the Development environment,
+  dropping any variable defined only locally; keep a copy before running it.
 
 **`.gitignore` is not a secret boundary for deployments.** The Vercel CLI uploads the working
 directory as deployment source, so an untracked `.env` reached the build and Next.js loaded it there.
