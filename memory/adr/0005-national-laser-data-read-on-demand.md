@@ -13,16 +13,16 @@ Related documents:
 ## Decision
 
 - The dataset is "Laserdata Nedladdning, skog" — open data, CC0, no fee, but reachable only with a Geotorget account. Points are classified ground, water and bridge; roofs are unclassified. Measured density over Stockholm is 1.4 points/m², flown 2021-03-23 leaf-off.
-- Files are found through Lantmäteriet's public STAC API and read by HTTP range request. **Nothing is imported.** `/api/skog/tile/[z]/[x]/[y]` assembles a tile the first time it is asked for and caches the bytes under `.cache/skog`.
+- Files are found through Lantmäteriet's public STAC API and read by HTTP range request. **Nothing is imported.** `/api/skog/tile/[z]/[x]/[y]` assembles a tile the first time it is asked for and caches the bytes: in a private Vercel Blob store in production, under `.cache/skog` in development ([ADR 0014](0014-point-tiles-cached-in-vercel-blob.md)).
 - The credential lives in `GEOTORGET_LOGIN` / `GEOTORGET_PASSWORD`, read only by the server. Nothing that reaches the browser can see it.
 - The 3D view reads both sources where available. Occupied one-meter municipal coverage cells suppress nearby national points, while Skog fills the rest of a partially covered tile.
-- Every failure — no credential, no product permission, upstream outage — answers an empty tile. The reason travels in `x-skog` and `x-skog-error` headers.
+- Every failure — no credential, no product permission, upstream outage — answers an empty tile. The reason travels in `x-skog` and `x-skog-error` headers, and the answer is `no-store` so the failure is cached nowhere.
 
 ## Why
 
 - The whole country is 30 GB of LAZ and Stockholm alone is 22 files of 0.5-1.4 GB. Importing that to serve 200 m² at a time is absurd, and COPC exists precisely so it is unnecessary: one z16 tile costs 16-45 nodes and 3-5 MB upstream, 1-2.5 s cold, and the assembled tile is 2-4 MB at ~2 points/m².
 - Serial spacing like ADR 0002's OSM proxy would make one building take ten seconds, and the reason for that rule — a small volunteer service that bans abusers — does not apply to a national bulk download host. The gate is on concurrency instead, with backoff on 429 and 5xx.
-- Reading on demand means the data is never stale and no area has to be chosen in advance. The cache makes the second look instant, and a stale cached tile is served when upstream fails.
+- Reading on demand means no area has to be chosen in advance, and a tile is at most a month behind upstream (two while upstream fails; [ADR 0014](0014-point-tiles-cached-in-vercel-blob.md)). The cache makes the second look instant, and a stale cached tile is served when upstream fails.
 - Measured against Stockholm's 25 points/m² scan on five buildings, Skog's ridge heights agreed within 0.8 m median (worst 1.1 m) — closer than LOD1 manages on the same buildings.
 
 ## Coverage over Stockholm

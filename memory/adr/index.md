@@ -38,3 +38,7 @@ Related documents:
 - [0013 - A review subagent checks the memory bank](0013-a-review-subagent-checks-the-memory-bank.md):
   Runs the `pr-review` subagent before a pull request is opened or updated. Read this before opening
   a pull request.
+- [0014 - Assembled laser tiles are cached in a private Vercel Blob store](0014-point-tiles-cached-in-vercel-blob.md):
+  Memory, then a shared Blob store (disk in development), then the producer for `/api/skog` and
+  `/api/ign`; 30-day freshness, failures cached nowhere, CDN kept longer than browsers. Read this
+  before changing point-tile caching, its headers, or adding another on-demand survey.

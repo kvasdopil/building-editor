@@ -15,6 +15,7 @@ Run `yarn format` after you're done with the code.
 
 - `any`, or a value typed `any` (`JSON.parse`, `response.json()`, a database row): type it `unknown` and narrow it with a check, or give the call a type.
 - A narrowing `as` (`no-unsafe-type-assertion`): check the value (`typeof`, `in`, `instanceof`, a type guard that throws on a bad shape) or fix the type where it comes from. Never `as unknown as`. Tests may assert. A value from outside (JSON, a form, a database row, an event's target) goes through one named guard where it comes in; add a guard beside its type rather than a cast. A discriminated union narrows by its tag.
+- A floating promise (`no-floating-promises`): await it. `node:test`'s `test`, `describe`, `it` and `suite` calls are exempt in `.oxlintrc.json`, since the runner awaits them.
 - `@ts-ignore`: never; `@ts-expect-error` with the reason after it.
 - A lint directive (`oxlint-disable-next-line`): only for a rule that is wrong in that place, naming the rule, with `--` and why.
 - An import cycle: move what both files need into a third, or pass it in.

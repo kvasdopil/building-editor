@@ -21,8 +21,9 @@ Related documents:
   encodes the points into the app's LDR1 z16 tile format, uniformly thinning any browser tile above
   the established 500,000-point cap.
 - Keep every upstream call server-side, bounded by concurrency, retry, hierarchy-page, node, and
-  byte caps. Cache assembled tiles under `.cache/ign`; serve an empty tile on lookup or upstream
-  failure so the editor remains usable.
+  byte caps. Cache assembled tiles in Blob in production and under `.cache/ign` in development
+  ([ADR 0014](0014-point-tiles-cached-in-vercel-blob.md)); serve a `no-store` empty tile on lookup
+  or upstream failure so the editor remains usable.
 - Support metropolitan EPSG:2154 coverage first. Project query boxes into Lambert-93 and every
   returned point back to WGS84. Overseas territories use different legal projections and remain
   outside this route until they receive explicit projection support.
