@@ -20,9 +20,12 @@ Related documents:
   the lint rules that need types, by `yarn lint` (oxlint with `oxlint-tsgolint`).
 - **Versions are pinned exactly** in `package.json`, the same across projects made from the
   template, and moved together.
-- **Node 22.18 or newer** (`engines` in `package.json`): the first release line that strips
-  TypeScript types without a flag, which `yarn test`, `yarn advice` and `yarn lint:source` rely on.
-  Yarn is pinned to 1.22.22 (`packageManager`).
+- **Node 26** (`engines` `26.x` in `package.json`, `.nvmrc`; raised from `>=22.18` on
+  2026-12-08): 26 is the current LTS line, and the one mapgen uses. `yarn test`, `yarn advice` and
+  `yarn lint:source` rely on type stripping without a flag, which needs 22.18 or newer. The exact major also stops Vercel from overriding its project
+  setting: with a range like `>=22.18` it ignores that setting and builds on the newest major.
+  Yarn refuses to install or run scripts on any other major. Yarn is pinned to 1.22.22
+  (`packageManager`).
 - **The module options TypeScript 7 expects**: `verbatimModuleSyntax` (a type-only import says
   `import type`), `erasableSyntaxOnly` (no `enum`, `namespace` or parameter properties, so Node can
   run a `.ts` file as it is), `allowImportingTsExtensions`, `noUnusedLocals` and

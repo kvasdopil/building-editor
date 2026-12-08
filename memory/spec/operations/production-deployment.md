@@ -18,6 +18,9 @@ serving `buildings.sillygoose.se`. DNS for `sillygoose.se` is delegated to **Goo
 the record pointing the custom domain at Vercel is changed there — with `gcloud` or in the Cloud
 Console — never at the registrar.
 
+Builds and functions run on Node 26: the Vercel project's Node.js Version is `26.x`, and `engines`
+in `package.json` must name the same major ([ADR 0012](../../adr/0012-typescript-7.md)).
+
 ## Configuration is environment, never a committed file
 
 Every secret is a Vercel Production environment variable:
