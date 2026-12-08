@@ -3,9 +3,6 @@ import { type Bounds, elementBounds, pointInRing } from "./geometry";
 import type { TileId } from "./osm/tiles";
 import { MAPTERHORN_ZOOM } from "./terrain-config";
 
-/** Mapterhorn's requested DEM zoom. At Stockholm this is roughly 5 m per sample. */
-export { MAPTERHORN_ZOOM } from "./terrain-config";
-
 /** Mapterhorn publishes 512 px Terrarium-encoded WebP tiles. */
 const TILE_SIZE = 512;
 

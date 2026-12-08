@@ -11,7 +11,8 @@ import { tileRoute } from "@/lib/tile-route";
 const CACHE_SECONDS = 24 * 60 * 60;
 
 function tileResponse(bytes: Uint8Array, headers: Record<string, string>): NextResponse {
-  return new NextResponse(bytes.buffer as ArrayBuffer, {
+  // A copy, so the body is exactly the view even when `bytes` shares a larger buffer.
+  return new NextResponse(new Uint8Array(bytes), {
     headers: {
       "content-type": "application/octet-stream",
       "cache-control": `public, max-age=${CACHE_SECONDS}`,

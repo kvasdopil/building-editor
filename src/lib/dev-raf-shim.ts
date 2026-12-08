@@ -6,9 +6,8 @@
 export function installDevRafShim(): void {
   if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return;
   const marker = "__rafShimInstalled";
-  const scope = window as unknown as Record<string, unknown>;
-  if (scope[marker]) return;
-  scope[marker] = true;
+  if (Reflect.get(window, marker)) return;
+  Reflect.set(window, marker, true);
 
   const raf = window.requestAnimationFrame.bind(window);
   const caf = window.cancelAnimationFrame.bind(window);

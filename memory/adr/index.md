@@ -27,3 +27,14 @@ Related documents:
   Why an inward-turning gabled or gambrel outline is built on the interior straight skeleton with its
   capped walls suppressed, while every convex outline keeps the bounding-rectangle sweep. Read this
   before changing how a roof shape becomes geometry.
+- [0011 - Lint rules against the shortcuts an agent takes](0011-lint-rules-against-shortcuts.md):
+  Makes `any`, narrowing casts, unexplained lint directives, import cycles and TODO comments lint
+  errors, and lists the existing files exempt until they are fixed. Read this before silencing a
+  lint rule or editing `.oxlintrc.json`.
+- [0012 - TypeScript 7, with the strict module options](0012-typescript-7.md): Uses the native
+  TypeScript 7 compiler, erasable-only syntax and exact version pins, with Node stripping types for
+  scripts and tests. Read this before changing `tsconfig.json`, `scripts/lib/ts-hooks.mjs` or
+  tooling versions.
+- [0013 - A review subagent checks the memory bank](0013-a-review-subagent-checks-the-memory-bank.md):
+  Runs the `pr-review` subagent before a pull request is opened or updated. Read this before opening
+  a pull request.

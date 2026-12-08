@@ -110,7 +110,7 @@ function orientationFamilies(rings: [number, number][][]): Family[] {
  * scores zero and a wall scores its jump once, at its centre.
  */
 function edgeMaps(grid: SurfaceGrid): { step: Float32Array; crease: Float32Array } {
-  const { columns, rows, cell } = grid;
+  const { columns, rows } = grid;
   const cells = columns * rows;
   const nx = new Float32Array(cells).fill(Number.NaN);
   const ny = new Float32Array(cells).fill(Number.NaN);
@@ -166,7 +166,6 @@ function edgeMaps(grid: SurfaceGrid): { step: Float32Array; crease: Float32Array
   // The grid's cell may have been coarsened by the size guard; the step and
   // shift distances assume half-metre cells, which GRID_CELL_M guarantees for
   // any building small enough to matter here.
-  void cell;
   return { step, crease };
 }
 

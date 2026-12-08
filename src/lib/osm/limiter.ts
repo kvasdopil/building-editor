@@ -73,12 +73,12 @@ export function limiterStats(): LimiterStats {
 }
 
 export class UpstreamUnavailableError extends Error {
-  constructor(
-    message: string,
-    readonly reason: "breaker-open" | "queue-full" | "request-failed",
-  ) {
+  readonly reason: "breaker-open" | "queue-full" | "request-failed";
+
+  constructor(message: string, reason: UpstreamUnavailableError["reason"]) {
     super(message);
     this.name = "UpstreamUnavailableError";
+    this.reason = reason;
   }
 }
 

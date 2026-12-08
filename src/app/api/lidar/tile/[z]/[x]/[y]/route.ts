@@ -30,7 +30,7 @@ export const GET = tileRoute(async (tile) => {
     // Outside the imported area, which is nearly everywhere: the city publishes
     // one test area for direct download. Answer an empty tile rather than 404,
     // like the LOD1 route, so a normal selection logs no failed request.
-    return new NextResponse(emptyTile().buffer as ArrayBuffer, {
+    return new NextResponse(emptyTile(), {
       headers: { "content-type": "application/octet-stream", "x-lidar": "empty" },
     });
   }

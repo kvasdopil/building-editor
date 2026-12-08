@@ -321,15 +321,13 @@ export function BuildingPanel({
 
     const known = Object.entries(tags)
       .filter(([, value]) => value !== "")
-      .map(
-        ([key, value]): TagRow => ({
-          key,
-          value,
-          edited: edit ? key in edit.changed : false,
-          originalValue: osmTags[key],
-          suggestion: byKey.get(key),
-        }),
-      );
+      .map(([key, value]): TagRow => ({
+        key,
+        value,
+        edited: edit ? key in edit.changed : false,
+        originalValue: osmTags[key],
+        suggestion: byKey.get(key),
+      }));
 
     // Advice and manually editable dimensions need rows even when OSM does not
     // have those tags yet.
@@ -345,15 +343,13 @@ export function BuildingPanel({
             (key === "roof:direction" && roofShape === "skillion")),
       ),
     ]);
-    const extra = [...extraKeys].map(
-      (key): TagRow => ({
-        key,
-        value: "",
-        edited: edit ? key in edit.changed : false,
-        originalValue: osmTags[key],
-        suggestion: byKey.get(key),
-      }),
-    );
+    const extra = [...extraKeys].map((key): TagRow => ({
+      key,
+      value: "",
+      edited: edit ? key in edit.changed : false,
+      originalValue: osmTags[key],
+      suggestion: byKey.get(key),
+    }));
 
     // The dimensions being edited all day live above the alphabet.
     const pinned = [
