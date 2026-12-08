@@ -20,7 +20,7 @@ Related documents:
 - The LDR1 header's uint32 at byte 12 identifies the imported survey: zero remains the original Stockholm id for backward compatibility, one identifies Laserdata Skog tiles, and two identifies ICGC LiDAR Territorial. `/api/lidar` serves either imported source without a separate dataset route.
 - IGN LiDAR HD is not a local dataset. `/api/ign` resolves metropolitan EPSG:2154 COPC files through
   IGN's public WFS tile index, range-reads the required octree nodes, and stores assembled LDR1 tiles
-  under `.cache/ign`. Source id three identifies those tiles. No environment variable is required.
+  under `.cache/ign` in development. Source id three identifies those tiles. No environment variable is required.
 - `.cache/skog` and `.cache/ign` are the development store of the point-tile cache: it uses them only
   when `BLOB_READ_WRITE_TOKEN` is unset. With the token in `.env`, a local server and `yarn advice`
   read and write the production Blob store instead, so leave it out locally unless that is the
