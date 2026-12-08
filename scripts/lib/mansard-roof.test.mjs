@@ -18,14 +18,14 @@ const {
 const close = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
-void test("mansard is a supported OSM roof shape", () => {
+test("mansard is a supported OSM roof shape", () => {
   const plan = roofPlan({ roof_shape: "mansard", roof_height: 5 }, { base: 0, top: 12 });
   assert.equal(plan.shape, "mansard");
   assert.equal(plan.eaves, 7);
   assert.equal(plan.top, 12);
 });
 
-void test("mansard profile has the Streets.gl 30%-run, 60%-rise crease", () => {
+test("mansard profile has the Streets.gl 30%-run, 60%-rise crease", () => {
   close(mansardRoofProgress(0), 0);
   close(mansardRoofProgress(MANSARD_BREAK_PROGRESS), MANSARD_BREAK_HEIGHT);
   close(mansardRoofProgress(1), 1);
@@ -33,12 +33,12 @@ void test("mansard profile has the Streets.gl 30%-run, 60%-rise crease", () => {
   close(mansardRoofProgress(0.65), 0.8);
 });
 
-void test("mansard profile clamps propagation progress to the roof extent", () => {
+test("mansard profile clamps propagation progress to the roof extent", () => {
   close(mansardRoofProgress(-1), 0);
   close(mansardRoofProgress(2), 1);
 });
 
-void test("mansard geometry splits skeleton faces at the hard crease", async () => {
+test("mansard geometry splits skeleton faces at the hard crease", async () => {
   assert.equal(await initializeHippedRoofGeometry(), true);
   const footprint = {
     outer: [

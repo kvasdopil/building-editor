@@ -35,7 +35,7 @@ Related documents:
 `yarn advice` (`scripts/roof-advice.mjs`) prints what the laser reads for one element's `height`,
 `roof:height` and `roof:shape` beside the OSM tags and the LOD1 block, and does the same for each
 `building:part`. It runs the app's own modules — Node strips the types and `scripts/lib/ts-hooks.mjs`
-resolves the extensionless and `@/` imports — through the same limiter and cache as the server, so it
+resolves the extensionless and `@/` imports, and package subpaths such as `next/server` — through the same limiter and cache as the server, so it
 needs no dev server and warms the cache for one.
 
 - `yarn advice way/123456 …` measures named elements.

@@ -20,17 +20,25 @@ Related documents:
 
 - **Three layers per point tile**, in `src/lib/point-tile-cache.ts`: an in-memory LRU per instance
   (96 tiles), then a durable store shared by all instances, then the producer. Concurrent requests
-  on one instance share one producer run, and a stale tile is served when the producer fails.
-- **The durable store is a private Vercel Blob store** when `BLOB_READ_WRITE_TOKEN` is set, and
-  `.cache/<namespace>` on disk when it is not, which is development and the `yarn advice` tool
-  (`src/lib/point-tile-store.ts`). Keys are deterministic, `point-tiles/<namespace>/<z>/<x>/<y>.bin`,
-  so every instance and every deployment finds the same tile. A Blob read or write that fails is
-  logged and treated as a miss; it never fails a tile.
-- **The Blob write follows the response**: routes hand it to Next's `after()`, so a cold tile is
-  answered as soon as it is assembled. Memory is updated at once.
-- **A laser tile is fresh for 30 days and may be served stale for 90** when upstream fails. Blob
-  deletes a tile 90 days after its upload (`ttlDays`), so the store never keeps a tile the cache
-  would refuse, and areas nobody looks at drop out. A stale tile is rewritten in place.
+  on one instance share one store read and one producer run, and a stale tile is served when the
+  producer fails. A stale tile in memory gives way to a fresher one another instance put in the store.
+- **The durable store is a private Vercel Blob store** when `BLOB_READ_WRITE_TOKEN` is set,
+  `.cache/<namespace>` on disk off Vercel (development and the `yarn advice` tool), and nothing on a
+  Vercel deployment without the token, which logs a warning once
+  (`src/lib/point-tile-store.ts`). Keys are deterministic,
+  `point-tiles/v1/<namespace>/<z>/<x>/<y>.bin`, so every instance and every deployment finds the
+  same tile. **The `v1` is bumped by any change to how a tile is produced or encoded**: Blob outlives
+  deployments, so without it the old tiles would be served for their whole freshness. A Blob read or
+  write that fails is logged and treated as a miss; it never fails a tile.
+- **One route helper owns the rules below** (`servePointTile` in `src/lib/point-tile-route.ts`); a
+  route supplies its namespace, diagnostic header, error class and producer, so a new survey cannot
+  forget one.
+- **The Blob write follows the response**: the helper hands it to Next's `after()`, so a cold tile
+  is answered as soon as it is assembled. Memory is updated at once.
+- **A laser tile is fresh for 30 days and may be served stale for 60** when upstream fails. Blob
+  deletes a tile 60 days after its upload (`ttlDays`), so the store never keeps a tile the cache
+  would refuse, and areas nobody looks at drop out. Sixty is one started TTL period, the fewest
+  operations a TTL costs. A stale tile is rewritten in place.
 - **A failure is cached nowhere.** Only bytes a producer returns are stored; a producer that throws
   leaves every layer unchanged. The empty tile a route then answers carries `cache-control: no-store`,
   with the reason in `x-skog` / `x-skog-error` or `x-ign-lidar` / `x-ign-lidar-error`. An empty tile
@@ -59,14 +67,16 @@ Related documents:
 
 ## Trade-offs
 
-- Blob is billed: one simple operation per cache-missing read, one advanced operation per write plus
-  two for its 90-day TTL, storage at about 2-4 MB a Skog tile and up to 4.5 MB an IGN tile, and data
+- Blob is billed: one simple operation per cache-missing read, two advanced operations per write
+  (the write and its TTL), storage at about 2-4 MB a Skog tile and up to 4.5 MB an IGN tile, and data
   transfer twice for a private blob (store to function, function to browser). Hobby includes 1 GB,
-  roughly 300 tiles; past that the store is blocked rather than charged, and tiles fall back to being
-  assembled.
+  roughly 300 tiles, and 2,000 advanced operations a month, about 1,000 new tiles; past either the
+  store is blocked rather than charged, and tiles fall back to being assembled.
 - Instances still assemble the same cold tile in parallel until the first write lands; single-flight
   is per instance. A Blob overwrite takes up to 60 s to reach every reader.
 - Vercel's CDN caches function responses up to 10 MB. An IGN tile is capped at 4,500,016 bytes and
   Skog tiles measured up to 4 MB, so both fit; a larger tile would be served from Blob on every
   request, never from the CDN.
+- A CDN hit replays the headers of the response it stored, so `x-skog: upstream` and `x-skog-read`
+  on a hit describe the original assembly; `x-vercel-cache: HIT` tells the two apart.
 - The OSM tile cache and limiter of ADR 0002 still have no shared store.

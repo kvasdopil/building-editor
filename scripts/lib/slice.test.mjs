@@ -34,7 +34,7 @@ const partHole = [
   [0.00003, 0.00003],
 ];
 
-void test("an open slice may follow a part courtyard that differs from the parent hole", () => {
+test("an open slice may follow a part courtyard that differs from the parent hole", () => {
   const building = element("way/1", "building", outer, [buildingHole]);
   const part = element("relation/2", "part", outer, [partHole]);
   const result = sliceBuilding(
@@ -54,7 +54,7 @@ void test("an open slice may follow a part courtyard that differs from the paren
   assert.equal(result.additions.length, 1);
 });
 
-void test("a closed tower loop must still stay inside the parent building", () => {
+test("a closed tower loop must still stay inside the parent building", () => {
   const building = element("way/1", "building", outer, [buildingHole]);
   const part = element("relation/2", "part", outer, [partHole]);
   const result = sliceBuilding(
@@ -105,7 +105,7 @@ function assertPartition(original, pieces) {
 }
 
 for (const reverse of [false, true]) {
-  void test(`reported corner 3–5 cut works ${reverse ? "backwards" : "forwards"}`, () => {
+  test(`reported corner 3–5 cut works ${reverse ? "backwards" : "forwards"}`, () => {
     const nodes = [
       [18.0575781, 59.308892],
       [18.0576822, 59.3089765],
@@ -126,7 +126,7 @@ for (const reverse of [false, true]) {
     assertPartition(original, [result.replacements["way/1560006184"], matching[0].geometry]);
   });
 
-  void test(`a cut ending where a courtyard touches the exterior works ${reverse ? "backwards" : "forwards"}`, () => {
+  test(`a cut ending where a courtyard touches the exterior works ${reverse ? "backwards" : "forwards"}`, () => {
     const part = fixture.parts.find((p) => p.id === "relation/21407689");
     const nodes = [
       [18.0547202, 59.3090995],
@@ -157,7 +157,7 @@ const rectangle = (x0, y0, x1, y1) =>
     [x0, y0],
   ].map(([x, y]) => [x / 100000, y / 100000]);
 
-void test("an exact A-B-A spike in the parent outline does not block slicing", () => {
+test("an exact A-B-A spike in the parent outline does not block slicing", () => {
   const spiked = rectangle(0, 0, 20, 20);
   spiked.splice(3, 0, [0.0001, 0.0002], [0.0001, 0.00018], [0.0001, 0.0002]);
   let failure;
@@ -177,7 +177,7 @@ void test("an exact A-B-A spike in the parent outline does not block slicing", (
   assert.equal(result.additions.length, 2);
 });
 
-void test("a cut ending inside another part must not continue through that part", () => {
+test("a cut ending inside another part must not continue through that part", () => {
   const building = element("b", "building", rectangle(0, 0, 20, 20));
   const part = element("p", "part", rectangle(0, 0, 10, 20));
   const result = sliceBuilding(
@@ -197,7 +197,7 @@ void test("a cut ending inside another part must not continue through that part"
   ]);
 });
 
-void test("a finite cut does not split an untouched island of a multipart part", () => {
+test("a finite cut does not split an untouched island of a multipart part", () => {
   const building = element("b", "building", rectangle(0, 0, 30, 20));
   const part = element("p", "part", rectangle(0, 0, 10, 20));
   part.polygons.push({ outer: rectangle(20, 0, 30, 20), holes: [] });
@@ -215,7 +215,7 @@ void test("a finite cut does not split an untouched island of a multipart part",
   );
 });
 
-void test("an unrelated multipart part is not treated as newly divided", () => {
+test("an unrelated multipart part is not treated as newly divided", () => {
   const building = element("b", "building", rectangle(0, 0, 30, 20));
   const part = element("p", "part", rectangle(0, 0, 10, 5));
   part.polygons.push({ outer: rectangle(20, 0, 30, 5), holes: [] });
@@ -232,7 +232,7 @@ void test("an unrelated multipart part is not treated as newly divided", () => {
   assert.equal(result.replacements.p, undefined);
 });
 
-void test("coverage may switch between the outline and an overhanging part", () => {
+test("coverage may switch between the outline and an overhanging part", () => {
   const building = element("b", "building", rectangle(0, 0, 10, 10));
   const part = element("p", "part", rectangle(5, 0, 15, 10));
   assert.ok(
@@ -248,7 +248,7 @@ void test("coverage may switch between the outline and an overhanging part", () 
   );
 });
 
-void test("a cut cannot jump an uncovered gap or a courtyard", () => {
+test("a cut cannot jump an uncovered gap or a courtyard", () => {
   const building = element("b", "building", rectangle(0, 0, 10, 10));
   const part = element("p", "part", rectangle(11, 0, 20, 10));
   assert.equal(
@@ -278,7 +278,7 @@ void test("a cut cannot jump an uncovered gap or a courtyard", () => {
   );
 });
 
-void test("a boundary-only path explains that it does not divide an area", () => {
+test("a boundary-only path explains that it does not divide an area", () => {
   let message;
   assert.equal(
     sliceBuilding(element("b", "building", outer), [], [outer[0], outer[1]], false, (reason) => {
@@ -289,7 +289,7 @@ void test("a boundary-only path explains that it does not divide an area", () =>
   assert.match(message, /does not divide/);
 });
 
-void test("splitting one island does not extend the cut into a second island", () => {
+test("splitting one island does not extend the cut into a second island", () => {
   const part = element("p", "part", rectangle(0, 0, 10, 20));
   part.polygons.push({ outer: rectangle(20, 0, 30, 20), holes: [] });
   const result = sliceBuilding(

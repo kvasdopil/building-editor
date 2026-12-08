@@ -32,11 +32,12 @@ Related documents:
 - **A lint directive names its rule and says why** (`unicorn/no-abusive-eslint-disable`; the reason
   after `--` is checked by `scripts/check-source.ts`, `yarn lint:source`), and one that turns off
   nothing fails (`--report-unused-disable-directives` in `yarn lint`).
-- **Floating promises are awaited; `node:test` calls are `void`** (`typescript/no-floating-promises`,
-  in the correctness category). A top-level `test(...)` in a `.test.mjs` file is the one promise the
-  runner awaits itself, so it is written `void test(...)` rather than the rule being turned off for
-  test files, which would also hide a forgotten `await` inside a test. The rule began to reach those
-  files when `@vercel/blob`'s declarations brought Node's types into their program (ADR 0014).
+- **Floating promises are awaited** (`typescript/no-floating-promises`, in the correctness
+  category), except `node:test`'s `test`, `describe`, `it` and `suite`, whose promises the runner
+  awaits itself. They are exempt by name in `.oxlintrc.json` (`allowForKnownSafeCalls`), not by
+  turning the rule off for test files, which would also hide a forgotten `await` inside a test. The
+  rule began to reach the `.test.mjs` files when `@vercel/blob`'s declarations brought Node's types
+  into their program (ADR 0014).
 - **No import cycles** (`import/no-cycle`).
 - **No TODO, FIXME, HACK or XXX comments** (`eslint/no-warning-comments`): finish it, or name what
   is left in the pull request so it can be a task.

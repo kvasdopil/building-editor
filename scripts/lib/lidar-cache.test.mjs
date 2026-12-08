@@ -63,7 +63,7 @@ globalThis.fetch = async (url, init) => {
   return new Response(bytes, { status: 200 });
 };
 
-void test("a neighbour inside the same tiles is served without reading them again", async () => {
+test("a neighbour inside the same tiles is served without reading them again", async () => {
   requests = [];
   const first = await fetchLidarCloud(A);
   assert.ok(first && first.count > 0);
@@ -82,7 +82,7 @@ void test("a neighbour inside the same tiles is served without reading them agai
   assert.equal(cachedLidarCloud(FAR), null, "an unread area is not claimed as cached");
 });
 
-void test("an abandoned read is not remembered as an empty area", async () => {
+test("an abandoned read is not remembered as an empty area", async () => {
   const controller = new AbortController();
   controller.abort();
   assert.equal(await fetchLidarCloud(FAR, controller.signal), null);
@@ -94,7 +94,7 @@ void test("an abandoned read is not remembered as an empty area", async () => {
   assert.ok(retried && retried.count > 0);
 });
 
-void test("the least recently used tiles are dropped past the budget", async () => {
+test("the least recently used tiles are dropped past the budget", async () => {
   // Real tiles hold hundreds of thousands of points; these are sized so that a
   // few far-apart areas pass the four-million-point budget.
   pointsPerTile = 1_200_000;
@@ -116,7 +116,7 @@ void test("the least recently used tiles are dropped past the budget", async () 
   assert.ok(reread && reread.count > 0);
 });
 
-void test("selecting the same building over and over reads and remembers it once", async () => {
+test("selecting the same building over and over reads and remembers it once", async () => {
   // Its own area, because the tests above leave theirs cached.
   const repeated = building(13.19, 55.7, "repeated");
   requests = [];
@@ -136,7 +136,7 @@ void test("selecting the same building over and over reads and remembers it once
   assert.ok(cachedLidarCloud(repeated), "the building is still cached after fifty visits");
 });
 
-void test("areas with no points cannot accumulate entries forever", async () => {
+test("areas with no points cannot accumulate entries forever", async () => {
   pointsPerTile = 0;
   const empty = building(20.0, 63.0, "empty");
   requests = [];

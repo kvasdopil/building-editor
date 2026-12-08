@@ -33,7 +33,7 @@ const tower = element(
   "building",
 );
 
-void test("a part with its own height keeps it instead of the outline's roof frame", () => {
+test("a part with its own height keeps it instead of the outline's roof frame", () => {
   const kiosk = element("way/2", { "building:part": "yes", height: "3" }, [
     rectangle(4, 4, 14, 14),
   ]);
@@ -44,14 +44,14 @@ void test("a part with its own height keeps it instead of the outline's roof fra
   assert.equal(resolved.plan.eaves, 0);
 });
 
-void test("a level count of its own counts as a stated height too", () => {
+test("a level count of its own counts as a stated height too", () => {
   const kiosk = element("way/2", { "building:part": "yes", "building:levels": "1" });
   const resolved = resolve(kiosk, tower);
   assert.equal(resolved.shared, false);
   assert.equal(resolved.plan.top, levelHeight(tower.properties));
 });
 
-void test("a part matching the outline's height still shares its roof frame", () => {
+test("a part matching the outline's height still shares its roof frame", () => {
   const house = element(
     "way/1",
     { building: "yes", height: "20", "roof:shape": "gabled", "roof:height": "8" },
@@ -67,7 +67,7 @@ void test("a part matching the outline's height still shares its roof frame", ()
   }
 });
 
-void test("an independent part still reads shape and profile from the outline", () => {
+test("an independent part still reads shape and profile from the outline", () => {
   const house = element(
     "way/1",
     { building: "yes", height: "20", "roof:shape": "gabled", "roof:height": "8" },

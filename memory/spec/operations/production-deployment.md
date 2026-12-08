@@ -31,9 +31,9 @@ Every secret is a Vercel Production environment variable:
 - `GEOTORGET_LOGIN`, `GEOTORGET_PASSWORD` — server-only national laser-data credentials.
 - `BLOB_READ_WRITE_TOKEN` — server-only token of the project's **private** Vercel Blob store
   `building-editor-point-tiles` (`iad1`, beside the functions), which Vercel sets when the store is
-  connected to the project. It is connected to **Production only**: preview deployments and local
-  development fall back to the disk cache, so neither writes tiles into the production store. Without
-  it the point tiles have only per-instance memory, since production has no disk. `vercel blob
+  connected to the project. It is connected to **Production only**, so neither preview deployments
+  nor local development write tiles into the production store: previews keep tiles in per-instance
+  memory only, and log a warning saying so; local development uses the disk cache. `vercel blob
   create-store` connects the store and then rewrites `.env.local` from the Development environment,
   dropping any variable defined only locally; keep a copy before running it.
 
@@ -85,9 +85,10 @@ requests and remembers its own tiles. Those guarantees can only be claimed again
 durable cache and a distributed limiter. The OSM tile cache and limiter have neither yet.
 
 The laser point tiles (`/api/skog`, `/api/ign`) do have one: a private Vercel Blob store, keyed
-`point-tiles/<namespace>/<z>/<x>/<y>.bin`, shared by every instance and deployment and written after
-the response ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). Its disk fallback is
-for development only.
+`point-tiles/v1/<namespace>/<z>/<x>/<y>.bin`, shared by every instance and deployment and written
+after the response ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). Because the
+store outlives deployments, a change to how a tile is produced or encoded bumps the `v1`. Its disk
+fallback is for development only.
 
 ## What the CDN may keep
 

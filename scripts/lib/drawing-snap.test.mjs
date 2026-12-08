@@ -20,19 +20,19 @@ const building = {
 };
 const snap = (x, y, disabled = false, boundary = null) =>
   resolveDrawingSnap(map, { x, y }, [[20, 20]], building, boundary, null, disabled);
-void test("parallel and perpendicular endpoints use the edge pixel threshold", () => {
+test("parallel and perpendicular endpoints use the edge pixel threshold", () => {
   assert.deepEqual(snap(70, 31).coordinates, [70, 20]);
   assert.deepEqual(snap(31, 70).coordinates, [20, 70]);
   assert.equal(snap(70, 33), null);
   assert.equal(snap(70, 32).distance, 12);
 });
-void test("Shift disables every target, exact boundaries retain priority", () => {
+test("Shift disables every target, exact boundaries retain priority", () => {
   const boundary = { kind: "node", coordinates: [70, 22], targetId: "way/1", distance: 1 };
   assert.equal(snap(70, 23, false, boundary), boundary);
   assert.equal(snap(70, 23, true, boundary), null);
   assert.equal(snap(70, 23, true), null);
 });
-void test("rotated building axes and gizmo follow the segment", () => {
+test("rotated building axes and gizmo follow the segment", () => {
   const rotated = {
     polygons: [
       {
@@ -55,7 +55,7 @@ void test("rotated building axes and gizmo follow the segment", () => {
     assert.ok(Math.abs(b[0] - a[0] - (b[1] - a[1])) < 1e-9);
   }
 });
-void test("no direction snap without a previous node or a nondegenerate footprint", () => {
+test("no direction snap without a previous node or a nondegenerate footprint", () => {
   assert.equal(resolveDrawingSnap(map, { x: 50, y: 2 }, [], building, null, null, false), null);
   assert.equal(
     resolveDrawingSnap(map, { x: 50, y: 2 }, [[0, 0]], { polygons: [] }, null, null, false),
@@ -73,7 +73,7 @@ const wall = groups([
 ]);
 const resolve = (point, boundaries = wall, disabled = false) =>
   resolveDrawingSnap(map, point, [[20, 20]], building, null, null, disabled, boundaries);
-void test("axis/edge intersection wins over an ordinary edge projection and preserves identity", () => {
+test("axis/edge intersection wins over an ordinary edge projection and preserves identity", () => {
   const result = resolve({ x: 98, y: 26 });
   assert.equal(result.kind, "edge");
   assert.equal(result.targetId, "way/1");
@@ -81,11 +81,11 @@ void test("axis/edge intersection wins over an ordinary edge projection and pres
   assert.equal(result.guides.length, 2);
   assert.deepEqual(nearestBoundary(wall, { x: 98, y: 26 }).coordinates, [100, 26]);
 });
-void test("intersection tolerance is radial and Shift disables combined snaps", () => {
+test("intersection tolerance is radial and Shift disables combined snaps", () => {
   assert.equal(resolve({ x: 98, y: 34 }).guides, undefined);
   assert.equal(resolve({ x: 98, y: 26 }, wall, true), null);
 });
-void test("intersection uses finite segments and skips parallel walls", () => {
+test("intersection uses finite segments and skips parallel walls", () => {
   const short = groups([
     [
       [100, 30],
@@ -103,7 +103,7 @@ void test("intersection uses finite segments and skips parallel walls", () => {
   assert.deepEqual(result.coordinates, [100, 23]);
   assert.equal(result.guides, undefined);
 });
-void test("existing nodes keep priority over intersections", () => {
+test("existing nodes keep priority over intersections", () => {
   const boundaries = groups([
     [
       [100, 25],
@@ -114,7 +114,7 @@ void test("existing nodes keep priority over intersections", () => {
   assert.equal(result.kind, "node");
   assert.deepEqual(result.coordinates, [100, 25]);
 });
-void test("intersection search includes a farther edge when the nearest one has no valid crossing", () => {
+test("intersection search includes a farther edge when the nearest one has no valid crossing", () => {
   const boundaries = groups([
     [
       [90, 25],
@@ -140,7 +140,7 @@ void test("intersection search includes a farther edge when the nearest one has 
 });
 
 const { drawingPreviewSegment } = await import("../../src/lib/drawing-snap.ts");
-void test("preview follows raw or snapped cursor without changing committed nodes", () => {
+test("preview follows raw or snapped cursor without changing committed nodes", () => {
   const nodes = [[20, 20]];
   const cursor = [98, 26];
   assert.deepEqual(drawingPreviewSegment(nodes, cursor, null).geometry.coordinates, [

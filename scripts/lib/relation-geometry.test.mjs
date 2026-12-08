@@ -52,7 +52,7 @@ function relation() {
   };
 }
 
-void test("relation rings are mapped by node anchors when polygon order changes", () => {
+test("relation rings are mapped by node anchors when polygon order changes", () => {
   const raw = relation();
   const editedSecond = [second[0], [0.0025, 0], ...second.slice(1)];
   const plan = buildChangeset({
@@ -78,7 +78,7 @@ void test("relation rings are mapped by node anchors when polygon order changes"
   assert.equal(plan.ways[0].nodes.length, 6);
 });
 
-void test("relation/1658671-shaped geometry survives reordered inner rings", () => {
+test("relation/1658671-shaped geometry survives reordered inner rings", () => {
   const outer = [
     [0, 0],
     [0.004, 0],
@@ -142,7 +142,7 @@ void test("relation/1658671-shaped geometry survives reordered inner rings", () 
   );
 });
 
-void test("a sliced relation member transfers retired anchors to the new sibling part", () => {
+test("a sliced relation member transfers retired anchors to the new sibling part", () => {
   const outline = [
     [0, 0],
     [0.001, 0],

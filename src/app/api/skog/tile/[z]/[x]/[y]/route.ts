@@ -1,8 +1,6 @@
-import { after } from "next/server";
-import { emptyTile, encodeTile, LIDAR_SOURCE_ID } from "@/lib/lidar-format";
+import { encodeTile, LIDAR_SOURCE_ID } from "@/lib/lidar-format";
 import { tileBounds } from "@/lib/osm/tiles";
-import { pointTileFailure, pointTileResponse } from "@/lib/point-tile-response";
-import { cachedBlob } from "@/lib/skog/cache";
+import { pointTileFailure, servePointTile } from "@/lib/point-tile-route";
 import { skogPointsForBounds } from "@/lib/skog/copc";
 import { SkogUnavailableError, skogCredential } from "@/lib/skog/upstream";
 import { tileRoute } from "@/lib/tile-route";
@@ -21,36 +19,23 @@ import { tileRoute } from "@/lib/tile-route";
  * answers are `no-store`, so the next request tries again.
  */
 
-export const GET = tileRoute(async (tile) => {
-  if (!skogCredential()) {
-    return pointTileFailure(emptyTile(), { "x-skog": "no-credential" });
-  }
+const SKOG_TILES = {
+  namespace: "skog",
+  header: "x-skog",
+  unavailable: SkogUnavailableError,
+};
 
-  const key = ["16", String(tile.x), String(tile.y)];
-  try {
-    let stats = "";
-    const { data, cached, fetchedAt } = await cachedBlob(
-      key,
-      async () => {
-        const bounds = tileBounds(tile);
-        const points = await skogPointsForBounds(bounds);
-        stats = `${points.files} files, ${points.nodes} nodes, ${Math.round(points.bytes / 1024)} KB${
-          points.capped ? ", capped" : ""
-        }`;
-        return encodeTile(points, bounds, LIDAR_SOURCE_ID.LASERDATA_SKOG);
-      },
-      { defer: after },
-    );
-    return pointTileResponse(data, fetchedAt, {
-      "x-skog": cached ? "cache" : "upstream",
-      ...(stats ? { "x-skog-read": stats } : {}),
-    });
-  } catch (error) {
-    // Wrong credential, missing product permission, or upstream trouble. The
-    // reason is reported in a header because a tile that quietly has no points
-    // is indistinguishable from one that failed, and only one of those is a bug.
-    const reason =
-      error instanceof SkogUnavailableError ? error.message : String(error).slice(0, 200);
-    return pointTileFailure(emptyTile(), { "x-skog": "unavailable", "x-skog-error": reason });
-  }
+export const GET = tileRoute(async (tile) => {
+  if (!skogCredential()) return pointTileFailure({ "x-skog": "no-credential" });
+
+  return servePointTile(SKOG_TILES, ["16", String(tile.x), String(tile.y)], async () => {
+    const bounds = tileBounds(tile);
+    const points = await skogPointsForBounds(bounds);
+    return {
+      bytes: encodeTile(points, bounds, LIDAR_SOURCE_ID.LASERDATA_SKOG),
+      read: `${points.files} files, ${points.nodes} nodes, ${Math.round(points.bytes / 1024)} KB${
+        points.capped ? ", capped" : ""
+      }`,
+    };
+  });
 });

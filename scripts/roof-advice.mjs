@@ -53,7 +53,7 @@ const [
   { OSM_TILE_SCHEMA, tileBounds, tilesForBounds },
   { cloudBounds, mergeTiles },
   { LIDAR_SOURCE_ID, decodeTile, encodeTile },
-  { cachedBlob },
+  { cachedPointTile },
   { skogPointsForBounds },
   { buildSurfaceGrid, surfaceGridImage },
   { roofAdviceFor },
@@ -70,7 +70,7 @@ const [
   import("../src/lib/osm/tiles.ts"),
   import("../src/lib/lidar.ts"),
   import("../src/lib/lidar-format.ts"),
-  import("../src/lib/skog/cache.ts"),
+  import("../src/lib/point-tile-cache.ts"),
   import("../src/lib/skog/copc.ts"),
   import("../src/lib/surface-grid.ts"),
   import("../src/lib/roof-advice.ts"),
@@ -196,8 +196,11 @@ async function loadTile(tile) {
     // Outside the imported area, which is nearly everywhere.
   }
   const bounds = tileBounds(tile);
-  const { data } = await cachedBlob([String(tile.z), String(tile.x), String(tile.y)], async () =>
-    encodeTile(await skogPointsForBounds(bounds), bounds, LIDAR_SOURCE_ID.LASERDATA_SKOG),
+  const { data } = await cachedPointTile(
+    "skog",
+    [String(tile.z), String(tile.x), String(tile.y)],
+    async () =>
+      encodeTile(await skogPointsForBounds(bounds), bounds, LIDAR_SOURCE_ID.LASERDATA_SKOG),
   );
   const raw = decodeTile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
   if (raw && raw.count > 0) loaded.push({ tile, raw, source: "Laserdata Skog" });

@@ -33,7 +33,7 @@ const feature = (id, geometry, role = "part") => ({
 });
 const collection = (features) => ({ type: "FeatureCollection", features });
 
-void test("a tiny overhang snaps onto and joins the parent boundary without deleting corners", () => {
+test("a tiny overhang snaps onto and joins the parent boundary without deleting corners", () => {
   const moves = containmentRepair(part, parent);
   assert.equal(moves.length, 2);
   const result = applyContainmentRepair(
@@ -53,7 +53,7 @@ void test("a tiny overhang snaps onto and joins the parent boundary without dele
   assert.equal(containmentRepair(fixed.geometry, result.geometryEdits["way/1"].geometry), null);
 });
 
-void test("shared owners move together; drawn parts do not acquire upstream node moves", () => {
+test("shared owners move together; drawn parts do not acquire upstream node moves", () => {
   const sibling = rectangle(-0.0000004, 0.00002, 0.00005, 0.0001);
   const drawn = feature("way/-1", part);
   const result = applyContainmentRepair(
@@ -75,7 +75,7 @@ void test("shared owners move together; drawn parts do not acquire upstream node
   assert.equal(outsideArea(result.createdParts["way/-1"].geometry, parent), 0);
 });
 
-void test("large or deep protrusions and already-contained parts are not auto-fixed", () => {
+test("large or deep protrusions and already-contained parts are not auto-fixed", () => {
   assert.equal(containmentRepair(rectangle(-0.00001, 0, 0.0001, 0.0001), parent), null);
   assert.equal(containmentRepair(rectangle(0.00001, 0.00001, 0.0001, 0.0001), parent), null);
   // Small percentage, but a long sliver exceeds the absolute area limit.
@@ -85,7 +85,7 @@ void test("large or deep protrusions and already-contained parts are not auto-fi
   );
 });
 
-void test("holes are boundaries too", () => {
+test("holes are boundaries too", () => {
   const holed = {
     ...parent,
     coordinates: [
@@ -99,7 +99,7 @@ void test("holes are boundaries too", () => {
   assert.ok(moves.every(({ to }) => to[0] === 0.00005));
 });
 
-void test("validator offers a usable fix snapshot and points to the overhang", () => {
+test("validator offers a usable fix snapshot and points to the overhang", () => {
   const result = validateChangeset({
     displayed: collection([feature("way/1", parent, "building"), feature("way/2", part)]),
     plan: {
@@ -118,7 +118,7 @@ void test("validator offers a usable fix snapshot and points to the overhang", (
   assert.equal(found.at[0], -0.0000004);
 });
 
-void test("repair refuses to collapse a shared owner's ring", () => {
+test("repair refuses to collapse a shared owner's ring", () => {
   const collapsed = rectangle(-0.0000004, 0.00002, 0, 0.00018);
   assert.equal(
     applyContainmentRepair(
@@ -135,7 +135,7 @@ void test("repair refuses to collapse a shared owner's ring", () => {
   );
 });
 
-void test("an earlier move retains its original OSM coordinate", () => {
+test("an earlier move retains its original OSM coordinate", () => {
   const result = applyContainmentRepair(
     collection([feature("way/1", parent, "building"), feature("way/2", part)]),
     {

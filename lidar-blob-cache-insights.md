@@ -13,5 +13,8 @@
 - Before this change oxlint type-checked the `scripts/lib/*.test.mjs` files without Node's types,
   so `node:test`'s `test()` looked untyped and `no-floating-promises` never fired. `@vercel/blob`'s
   declarations import `stream` and `undici`, which brought Node's types into that program once
-  `yarn advice` reached it through `skog/cache.ts`; every top-level `test(...)` then failed the
-  rule. The calls are now `void test(...)`, as the rule's own help suggests.
+  `yarn advice` reached it through the point-tile cache; every top-level `test(...)` then failed the
+  rule. `.oxlintrc.json` exempts `node:test`'s registration calls by name
+  (`allowForKnownSafeCalls`), which keeps the rule on inside test bodies.
+- `scripts/lib/ts-hooks.mjs` resolved only `@/` and extensionless `.ts` imports, so `next/server`
+  (a package subpath with no exports map) failed under Node; it now tries `.js` for those.

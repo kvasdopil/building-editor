@@ -56,7 +56,7 @@ for (const reverse of [false, true])
     { name: "beside", nodes: beside },
     { name: "across", nodes: across },
   ]) {
-    void test(`small three-point addition ${name} the entrance, ${reverse ? "reverse" : "forward"}`, () => {
+    test(`small three-point addition ${name} the entrance, ${reverse ? "reverse" : "forward"}`, () => {
       const result = addPartToBuilding(
         group.building,
         group.parts.length,
@@ -89,14 +89,14 @@ for (const reverse of [false, true])
     });
   }
 
-void test("removing a relation anchor without retaining it on the new part stays blocked", () => {
+test("removing a relation anchor without retaining it on the new part stays blocked", () => {
   const result = addPartToBuilding(group.building, group.parts.length, across);
   const state = stateFor(result);
   state.createdParts = {};
   assert.match(geometryTransactionIssue(fixture, empty, state), /Edit not applied/);
 });
 
-void test("inside, detached, self-crossing and point-only additions remain invalid", () => {
+test("inside, detached, self-crossing and point-only additions remain invalid", () => {
   const building = {
     id: "b",
     properties: { building: "yes" },
@@ -139,7 +139,7 @@ void test("inside, detached, self-crossing and point-only additions remain inval
     assert.equal(addPartToBuilding(building, 0, nodes), null);
 });
 
-void test("the first addition creates a base and preserves collinear boundary nodes", () => {
+test("the first addition creates a base and preserves collinear boundary nodes", () => {
   const outer = [
     [0, 0],
     [0.001, 0],
@@ -162,7 +162,7 @@ void test("the first addition creates a base and preserves collinear boundary no
     );
 });
 
-void test("loader completes a selected relation once and rejects incomplete full reads", async (t) => {
+test("loader completes a selected relation once and rejects incomplete full reads", async (t) => {
   let requests = 0,
     latest;
   t.mock.method(globalThis, "fetch", async () => {
@@ -189,7 +189,7 @@ void test("loader completes a selected relation once and rejects incomplete full
   broken.stop();
 });
 
-void test("late partial tile reads cannot downgrade completed relations or member ways", () => {
+test("late partial tile reads cannot downgrade completed relations or member ways", () => {
   const stale = structuredClone(rawParent);
   stale.properties.member_ways = stale.properties.member_ways.slice(0, 1);
   stale.properties.member_ways[0].version--;

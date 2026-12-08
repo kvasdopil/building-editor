@@ -188,7 +188,7 @@ GEOTORGET_LOGIN=your-account
 GEOTORGET_PASSWORD=your-password
 ```
 
-Nothing that reaches the browser sees them. Without them — or without the product permission, or when upstream is down — the route answers an uncached (`no-store`) empty tile and the 3D view simply has no dots; the reason is in the `x-skog` and `x-skog-error` response headers, and `x-skog-read` reports what a live read cost.
+Nothing that reaches the browser sees them. Without them — or without the product permission, or when upstream is down — the route answers an uncached (`no-store`) empty tile and the 3D view simply has no dots; the reason is in the `x-skog` and `x-skog-error` response headers, and `x-skog-read` reports what a live read cost. A response from Vercel's CDN (`x-vercel-cache: HIT`) repeats the headers of the read that filled it.
 
 The inspector says which it is: the LOD1 strip ends with `laser: reading…`, `laser: 345,031 pts · Laserdata Skog`, or `laser: no points`, so a tile still being assembled is distinguishable from an area the surveys never covered.
 

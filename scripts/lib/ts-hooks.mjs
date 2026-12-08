@@ -25,8 +25,11 @@ export async function resolve(specifier, context, next) {
   try {
     return await next(wanted, context);
   } catch (error) {
-    // TypeScript source imports its neighbours without an extension.
     if (/\.[mc]?[jt]s$/.test(wanted)) throw error;
+    // A package subpath without an exports map, such as `next/server`, which
+    // the bundler resolves to its `.js` file and Node does not.
+    if (!/^[./]|^file:/.test(wanted)) return await next(`${wanted}.js`, context);
+    // TypeScript source imports its neighbours without an extension.
     return await next(`${wanted}.ts`, context);
   }
 }
