@@ -44,8 +44,9 @@ build step.
 
 - TypeScript 7's npm package has no JavaScript API, so `ts.transpileModule` is gone.
   `scripts/lib/ts-hooks.mjs` used it as a fallback `load` hook for the syntax Node cannot strip;
-  that hook is removed, and the file now only resolves the extensionless relative imports and the
-  `@/` alias the bundler accepts. A `.ts` module that Node refuses to strip
+  that hook is removed, and the file now only resolves what the bundler accepts and Node does not:
+  extensionless relative imports, the `@/` alias, and package subpaths without an exports map, such
+  as `next/server`, retried with `.js` (added for ADR 0014's tests). A `.ts` module that Node refuses to strip
   (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`) is now a type error first, under `erasableSyntaxOnly`.
 - `package.json` is `"type": "module"`, so Node reads every `.ts` file as ESM and `yarn advice` no
   longer needs `--disable-warning=MODULE_TYPELESS_PACKAGE_JSON`.

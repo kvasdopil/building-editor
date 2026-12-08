@@ -4,9 +4,10 @@
  *
  * Node strips the types itself — the source is erasable-only (`erasableSyntaxOnly`
  * in tsconfig.json, ADR 0012), so nothing here compiles. What Node does not do
- * is resolve the two things the app's imports rely on — the extensionless
- * `./surface-grid` of TypeScript source and the `@/` alias from tsconfig. Both
- * are filled in here. Register the hooks before the first dynamic import of a
+ * is resolve three things the app's imports rely on — the extensionless
+ * `./surface-grid` of TypeScript source, the `@/` alias from tsconfig, and a
+ * package subpath with no exports map such as `next/server`. All three are
+ * filled in here. Register the hooks before the first dynamic import of a
  * `.ts` module:
  *
  *   import { register } from "node:module";
@@ -28,7 +29,12 @@ export async function resolve(specifier, context, next) {
     if (/\.[mc]?[jt]s$/.test(wanted)) throw error;
     // A package subpath without an exports map, such as `next/server`, which
     // the bundler resolves to its `.js` file and Node does not.
-    if (!/^[./]|^file:/.test(wanted)) return await next(`${wanted}.js`, context);
+    if (!/^[./]|^file:/.test(wanted)) {
+      // A missing package should still be reported under its own name.
+      return await next(`${wanted}.js`, context).catch(() => {
+        throw error;
+      });
+    }
     // TypeScript source imports its neighbours without an extension.
     return await next(`${wanted}.ts`, context);
   }

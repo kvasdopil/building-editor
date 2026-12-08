@@ -22,7 +22,7 @@ Related documents:
 
 - The whole country is 30 GB of LAZ and Stockholm alone is 22 files of 0.5-1.4 GB. Importing that to serve 200 m² at a time is absurd, and COPC exists precisely so it is unnecessary: one z16 tile costs 16-45 nodes and 3-5 MB upstream, 1-2.5 s cold, and the assembled tile is 2-4 MB at ~2 points/m².
 - Serial spacing like ADR 0002's OSM proxy would make one building take ten seconds, and the reason for that rule — a small volunteer service that bans abusers — does not apply to a national bulk download host. The gate is on concurrency instead, with backoff on 429 and 5xx.
-- Reading on demand means the data is never stale and no area has to be chosen in advance. The cache makes the second look instant, and a stale cached tile is served when upstream fails.
+- Reading on demand means no area has to be chosen in advance, and a tile is at most a month behind upstream (two while upstream fails; [ADR 0014](0014-point-tiles-cached-in-vercel-blob.md)). The cache makes the second look instant, and a stale cached tile is served when upstream fails.
 - Measured against Stockholm's 25 points/m² scan on five buildings, Skog's ridge heights agreed within 0.8 m median (worst 1.1 m) — closer than LOD1 manages on the same buildings.
 
 ## Coverage over Stockholm
