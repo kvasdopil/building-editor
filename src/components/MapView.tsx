@@ -20,6 +20,8 @@ import { PiExcludeBold, PiKnifeBold, PiPlusCircleBold, PiSelectionPlusBold } fro
 import "maplibre-gl/dist/maplibre-gl.css";
 import { BuildingPanel } from "./BuildingPanel";
 import { ChangesSidebar } from "./ChangesSidebar";
+import { useAiGateway } from "@/lib/use-ai-gateway";
+import { planGatewayEdits } from "@/lib/gateway-edits";
 import { SubmitDialog } from "./SubmitDialog";
 import {
   EDGE_SNAP_PIXELS,
@@ -2196,6 +2198,41 @@ export function MapView() {
     addNodeActive ||
     dragActiveRef.current ||
     editHistory.grouping;
+
+  useAiGateway({
+    selection: editHistory.ready ? selection : null,
+    edits: edits.edits,
+    apply(operations) {
+      if (
+        !selection ||
+        !editHistory.ready ||
+        editHistoryBlocked ||
+        dragActiveRef.current ||
+        submitOpen
+      )
+        throw Error("Finish the active edit or review first.");
+      const { state, created } = planGatewayEdits(
+        liveFeaturesRef.current,
+        selection,
+        pendingState,
+        nextPartIdRef.current,
+        operations,
+      );
+      applyHistoryState(state);
+      if (createdParts[selection.selected.id] && !state.createdParts[selection.selected.id]) {
+        setSelection(
+          selectFromLocalGeometry(
+            liveFeaturesRef.current,
+            selection.building.id,
+            state.geometryEdits,
+            state.createdParts,
+          ),
+        );
+      }
+      setNotice("Applied local building edits");
+      return created;
+    },
+  });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

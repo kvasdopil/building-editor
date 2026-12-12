@@ -39,6 +39,35 @@ Browse a map, click a building or one of its parts, inspect it in 3D.
 - **Photos**: a **Map / Photos / LiDAR** switch in the top-right chooses what sits under the editor overlays—only one at a time, because the imagery and the point cloud both replace the basemap. Photos is an Esri World Imagery underlay; with photos on, only building and part boundaries are drawn. A four-way-arrow button on the toolbar's second row then enables alignment mode: map panning is locked and dragging moves only the imagery. The geographic offset survives ordinary map pan, zoom, bearing changes, and toggling Photos during the current session.
 - **LiDAR**: with a building selected, the third position of that switch shows a top-down point cloud. It reuses the same merged imported/national cloud as the 3D view but sends only longitude and latitude to a GPU point layer—survey height never affects position—so the view remains flat XY beneath building and part boundaries. Each point is also joined to the next point in storage order by a faint line whenever the two are within 20 m and from the same survey. Because a tile keeps its points in the order the scanner recorded them, these links draw the acquisition pattern rather than a nearest-neighbour graph: imported Stockholm and ICGC tiles preserve scanner order, while on-demand Skog and IGN tiles—stored in COPC octree order—show only short scattered chains. Choosing LiDAR fills that second row with a **Color / Height / Normal / Diff** selector plus a **Lines** checkbox that draws the links; it starts off, so the mode opens on the bare dots. **Color** uses the survey's orthophoto sample when present and a classification palette otherwise. **Height** is a rainbow ramp—violet lowest through blue, green and yellow to red highest—fitted to the heights currently in view and refitted when the map settles. A third toolbar row then carries a two-handle slider over exactly those heights, with the ramp itself painted between the handles: narrowing it spreads the full sweep over the band and hides every point outside it, so a roof can be lifted clear of its ground and its trees. Both are uniforms in the same shader, so a handle moves at frame rate without re-reading the cloud. The ends of the slider follow the map: when a pan or zoom changes what is on screen, a chosen band is clamped into the new ends, and one that ends up covering them goes back to following the view. Selecting another building clears it. **Normal** runs the same ramp over each link's angle from horizontal on a fixed 0–90° scale—violet lying flat, red standing vertical—so walls and tree trunks show as red threads. It is the raw per-link inclination with nothing fitted or smoothed, which means it reports tilt along the beam's bearing rather than the tilt of the surface. **Diff** colours each point by how far it sits above what the app models for it—the subtraction the 3D view already colours discrepancies with, so it uses the same per-survey terrain alignment. It covers the whole view, not just the selected building: a point is measured against whichever footprint covers it, the selected one or any of the neighbours the 3D view draws as context, and against Mapterhorn terrain everywhere else. It has its own palette rather than the height ramp, because what matters is a sign more than a magnitude: colour is spent in proportion to the size of the gap, so the centimetre-scale disagreement covering most of a scene sits near grey instead of competing for attention. The two signs take opposite halves of the colour wheel, so which way a point disagrees is legible before any magnitude: warm where the survey stands above the model—grey-green through yellow to red—and cold where it falls below it—grey-blue through blue to violet. The cold side keeps a floor of saturation the warm side does not, so the boundary where points pass under a roof reads as a clean edge rather than fading out through the same grey. The scale is symmetric about zero and fixed at ten metres rather than fitted to the view, so a colour is worth the same disagreement everywhere: about a storey reads as a clear green, five metres yellow, ten metres or more red. A horizontally misplaced building shows as a red patch where its roof returns land on unmodelled terrain, beside a blue one where the modelled solid stands over bare ground. Anything unmodelled reads warm—an unrecorded storey, a building nobody has mapped, and trees, which are modelled nowhere. Height reaches all of this only as colour; position stays flat XY.
 
+## WebMCP
+
+In browsers with `document.modelContext`, the map automatically registers three tools for the lifetime of the tab. Select a live building or part first.
+
+- `get_building({})` returns the parent and parts with effective tags and WGS84 GeoJSON.
+- `get_lidar({building: "way/24210110"})` returns survey points within the building bounds plus 3 m. Pass the returned `nextOffset` as `offset` until null. The survey elevation and nearby ground estimate are in metres. The 3D view also applies terrain alignment.
+- `apply_edits` accepts the parent ID and an ordered array of operations. Use `create_part` with a simple GeoJSON Polygon, `set_tags` with an element ID, or `replace_outline` and `remove_part` with an existing local part ID. Supply height and roof tag values as strings. Each batch appears as one local undo step. When creating the first parts include the base coverage in the same batch.
+
+```json
+{
+  "building": "way/24210110",
+  "operations": [{ "action": "set_tags", "id": "way/24210110", "tags": { "height": "35.5" } }]
+}
+```
+
+The same tools are always available on `window.mcp` while the editor is mounted, including in browsers without WebMCP. They return plain JS data. Any script running in the editor page can read and modify the draft through this bridge.
+
+```js
+window.mcp.listTools(); // names, descriptions and input schemas
+const { building } = window.mcp.get_building();
+const page = await window.mcp.get_lidar({ building: building.id, limit: 50 });
+window.mcp.apply_edits({
+  building: building.id,
+  operations: [{ action: "set_tags", id: building.id, tags: { height: "35.5" } }],
+});
+```
+
+Tools only edit the local draft. Review and submission remain in the editor UI.
+
 ## Data sources
 
 The map switches from context to editing at z15.5 (see [ADR 0001](memory/adr/0001-live-osm-data-for-editing.md)):
