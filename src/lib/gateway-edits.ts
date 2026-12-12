@@ -1,5 +1,5 @@
 import type { FeatureCollection, Polygon } from "geojson";
-import type { BuildingElement, BuildingSelection, LngLat } from "./buildings";
+import type { BuildingElement, BuildingProperties, BuildingSelection } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToSelection } from "./edits";
 import { closeRing, elementFeature, toFootprints } from "./geometry";
@@ -42,6 +42,16 @@ const validTag: Record<string, (value: string) => boolean> = {
   "roof:direction": (value) => isNumber(value) && +value >= 0 && +value < 360,
   "roof:height": (value) => isNumber(value) && +value >= 0,
 };
+/** An element's tags, keeping only string values. */
+function tagsOf(properties: BuildingProperties | undefined): Tags {
+  const tags: Tags = {};
+  const raw = properties?.tags;
+  if (raw && typeof raw === "object")
+    for (const [key, value] of Object.entries(raw))
+      if (typeof value === "string") tags[key] = value;
+  return tags;
+}
+
 function checkedTags(input?: Tags): Tags {
   if (!input || typeof input !== "object" || !Object.keys(input).length)
     throw Error("Provide tags.");
@@ -80,7 +90,7 @@ function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
         Math.abs(point[1]) > 90
       )
         throw Error("Expected [longitude, latitude].");
-      return roundToOsmGrid(point as LngLat);
+      return roundToOsmGrid([point[0], point[1]]);
     }),
   );
   const result: Polygon = { type: "Polygon", coordinates: [ring] };
@@ -116,7 +126,7 @@ export function planGatewayEdits(
     tagged.add(id);
     const drawn = createdParts[id];
     if (drawn) {
-      const updated = mergeTags(drawn.properties.tags as Tags, tags);
+      const updated = mergeTags(tagsOf(drawn.properties), tags);
       createdParts[id] = createPartFeature(id, building.id, drawn.geometry, updated);
       return;
     }
@@ -124,7 +134,7 @@ export function planGatewayEdits(
     const original = { ...previous?.original },
       changed = { ...previous?.changed };
     for (const [key, value] of Object.entries(tags)) {
-      if (!(key in original)) original[key] = (properties.tags as Tags)?.[key];
+      if (!(key in original)) original[key] = tagsOf(properties)[key];
       if ((original[key] ?? "") === value) {
         delete changed[key];
         delete original[key];
@@ -204,8 +214,8 @@ export function planGatewayEdits(
   const raw = new Map([selection.building, ...selection.parts].map((e) => [e.id, e]));
   for (const id of tagged) {
     const tags = createdParts[id]
-      ? (createdParts[id].properties.tags as Tags)
-      : mergeTags((raw.get(id)?.properties.tags ?? {}) as Tags, edits[id]?.changed);
+      ? tagsOf(createdParts[id].properties)
+      : mergeTags(tagsOf(raw.get(id)?.properties), edits[id]?.changed);
     const conflict = tagConflict(id, tags);
     if (conflict) throw Error(conflict);
   }

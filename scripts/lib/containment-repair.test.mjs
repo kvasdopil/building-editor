@@ -1,23 +1,12 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
+import { rectangle } from "./test-geometry.mjs";
 register("./ts-hooks.mjs", import.meta.url);
 const { containmentRepair, applyContainmentRepair, outsideArea, containmentGeometryKey } =
   await import("../../src/lib/osm/containment-repair.ts");
 const { validateChangeset } = await import("../../src/lib/osm/validate.ts");
 const { normalizeOsmTags } = await import("../../src/lib/osm/parse.ts");
-const rectangle = (x1, y1, x2, y2) => ({
-  type: "Polygon",
-  coordinates: [
-    [
-      [x1, y1],
-      [x2, y1],
-      [x2, y2],
-      [x1, y2],
-      [x1, y1],
-    ],
-  ],
-});
 const parent = rectangle(0, 0, 0.0002, 0.0002);
 const part = rectangle(-0.0000004, 0.00002, 0.0001, 0.00018);
 const feature = (id, geometry, role = "part") => ({

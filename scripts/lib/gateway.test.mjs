@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
+import { rectangle } from "./test-geometry.mjs";
 
 register("./ts-hooks.mjs", import.meta.url);
 const { planGatewayEdits } = await import("../../src/lib/gateway-edits.ts");
@@ -36,21 +37,9 @@ function plan(ops, before = empty, revertReason) {
   );
   return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops, revertReason);
 }
-const box = (x1, y1, x2, y2) => ({
-  type: "Polygon",
-  coordinates: [
-    [
-      [x1, y1],
-      [x2, y1],
-      [x2, y2],
-      [x1, y2],
-      [x1, y1],
-    ],
-  ],
-});
 const split = [
-  { action: "create_part", geometry: box(0, 0, 0.0005, 0.001), tags: { height: "13" } },
-  { action: "create_part", geometry: box(0.0005, 0, 0.001, 0.001) },
+  { action: "create_part", geometry: rectangle(0, 0, 0.0005, 0.001), tags: { height: "13" } },
+  { action: "create_part", geometry: rectangle(0.0005, 0, 0.001, 0.001) },
   { action: "set_tags", id: "way/12", tags: { height: "13" } },
 ];
 test("one undo restores the entire draft, including parent roof and welded corners", () => {
@@ -70,7 +59,7 @@ test("local part changes keep the same identity and don't mutate earlier snapsho
   const next = plan(
     [
       { action: "set_tags", id: "way/-1", tags: { height: "15" } },
-      { action: "replace_outline", id: "way/-1", geometry: box(0, 0, 0.0005, 0.0008) },
+      { action: "replace_outline", id: "way/-1", geometry: rectangle(0, 0, 0.0005, 0.0008) },
       { action: "remove_part", id: "way/-2" },
     ],
     state,
@@ -93,7 +82,7 @@ test("reject unrelated targets, invalid geometry and out-of-scope actions atomic
     { action: "set_tags", id: "way/-1", tags: { "building:min_level": "-1" } },
     { action: "set_tags", id: "way/-1", tags: { min_height: "13" } },
     { action: "set_tags", id: "way/-1", tags: { "roof:height": "14" } },
-    { action: "create_part", geometry: box(1, 1, 2, 2) },
+    { action: "create_part", geometry: rectangle(1, 1, 2, 2) },
     {
       action: "create_part",
       geometry: { type: "Polygon", coordinates: [[nodes[0], nodes[2], nodes[1], nodes[3]]] },
@@ -112,7 +101,7 @@ test("refuse to remove or reshape one footprint of a compound edit, as Revert do
   assert.throws(
     () =>
       plan(
-        [{ action: "replace_outline", id: "way/-1", geometry: box(0, 0, 0.0005, 0.0008) }],
+        [{ action: "replace_outline", id: "way/-1", geometry: rectangle(0, 0, 0.0005, 0.0008) }],
         state,
         guard,
       ),
