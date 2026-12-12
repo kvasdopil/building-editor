@@ -3,6 +3,7 @@ import { ShapeUtils, Vector2 } from "three";
 import type { BuildingElement, BuildingProperties, Footprint, LngLat } from "./buildings";
 import { boundsCenter, elementBounds, openRing } from "./geometry";
 import { levelHeight, verticalExtent } from "./heights";
+import type { ROOF_SHAPES } from "./part-tags";
 
 export type Point2 = [number, number];
 
@@ -11,16 +12,7 @@ export interface RoofFootprint {
   holes: Point2[][];
 }
 
-export type RoofShape =
-  | "pyramidal"
-  | "hipped"
-  | "mansard"
-  | "dome"
-  | "onion"
-  | "gabled"
-  | "gambrel"
-  | "round"
-  | "skillion";
+export type RoofShape = (typeof ROOF_SHAPES)[number];
 export type RoofOrientation = "along" | "across";
 
 export interface RoofPlan {

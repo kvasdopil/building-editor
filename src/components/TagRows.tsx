@@ -6,6 +6,7 @@ import { TbArrowsHorizontal, TbCompass } from "react-icons/tb";
 import type { Suggestion } from "@/lib/lod1";
 import type { RoofReading } from "@/lib/roof-advice";
 import { parseMeters } from "@/lib/osm/parse";
+import { ROOF_SHAPES } from "@/lib/part-tags";
 import { ValueEditDialog } from "./ValueEditDialog";
 
 export const EDITABLE_DIMENSION_KEYS = [
@@ -311,18 +312,7 @@ function RoofShapeSelect({
   edited: boolean;
   onChange: (value: string) => void;
 }) {
-  const standardValues = new Set([
-    "",
-    "pyramidal",
-    "hipped",
-    "mansard",
-    "gabled",
-    "gambrel",
-    "round",
-    "skillion",
-    "dome",
-    "onion",
-  ]);
+  const standardValues = new Set<string>(["", ...ROOF_SHAPES]);
   const currentIsCustom = value !== "" && !standardValues.has(value);
   return (
     <select

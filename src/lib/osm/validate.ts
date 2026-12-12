@@ -47,7 +47,7 @@ import { OsmBuildingLookup } from "./building-lookup";
  */
 
 /** JOSM: `*[building:levels]` must be a non-negative count, halves allowed. */
-const LEVELS_VALUE = /^(([0-9]|[1-9][0-9]*)(\.5)?)$/;
+export const LEVELS_VALUE = /^(([0-9]|[1-9][0-9]*)(\.5)?)$/;
 /** JOSM's preferred length format: a number, optionally followed by " m". */
 const LENGTH_VALUE = /^-?\d+(\.\d+)?( m)?$/;
 /** Feet and inches, which JOSM also accepts: `40'`, `5'11"`. */

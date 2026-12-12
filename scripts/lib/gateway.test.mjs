@@ -7,7 +7,8 @@ const { planGatewayEdits } = await import("../../src/lib/gateway-edits.ts");
 const { osmToBuildings } = await import("../../src/lib/osm/parse.ts");
 const { selectFromOsm } = await import("../../src/lib/osm/select.ts");
 const { applyGeometryEdits } = await import("../../src/lib/geometry-edits.ts");
-const { appendHistory, historyStateAt } = await import("../../src/lib/edit-history.ts");
+const { appendHistory, geometryRevertReason, historyStateAt } =
+  await import("../../src/lib/edit-history.ts");
 
 const nodes = [
   [0, 0],
@@ -28,12 +29,12 @@ const features = osmToBuildings({
   ],
 });
 const empty = { edits: {}, geometryEdits: {}, createdParts: {} };
-function plan(ops, before = empty) {
+function plan(ops, before = empty, revertReason) {
   const selection = selectFromOsm(
     applyGeometryEdits(features, before.geometryEdits, before.createdParts),
     "way/12",
   );
-  return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops);
+  return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops, revertReason);
 }
 const box = (x1, y1, x2, y2) => ({
   type: "Polygon",
@@ -88,6 +89,10 @@ test("reject unrelated targets, invalid geometry and out-of-scope actions atomic
     { action: "submit", id: "way/12" },
     { action: "set_tags", id: "way/12", tags: { name: "x" } },
     { action: "set_tags", id: "way/13", tags: { height: "10" } },
+    { action: "set_tags", id: "way/12", tags: { "building:levels": "3.7" } },
+    { action: "set_tags", id: "way/-1", tags: { "building:min_level": "-1" } },
+    { action: "set_tags", id: "way/-1", tags: { min_height: "13" } },
+    { action: "set_tags", id: "way/-1", tags: { "roof:height": "14" } },
     { action: "create_part", geometry: box(1, 1, 2, 2) },
     {
       action: "create_part",
@@ -99,4 +104,18 @@ test("reject unrelated targets, invalid geometry and out-of-scope actions atomic
     );
     assert.deepEqual(state, copy);
   }
+});
+test("refuse to remove or reshape one footprint of a compound edit, as Revert does", () => {
+  const { state } = plan(split);
+  const guard = (id) => geometryRevertReason(null, state, id);
+  assert.throws(() => plan([{ action: "remove_part", id: "way/-2" }], state, guard), /Undo/);
+  assert.throws(
+    () =>
+      plan(
+        [{ action: "replace_outline", id: "way/-1", geometry: box(0, 0, 0.0005, 0.0008) }],
+        state,
+        guard,
+      ),
+    /Undo/,
+  );
 });

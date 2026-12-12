@@ -11,10 +11,13 @@ import {
   type EditableGeometry,
 } from "./geometry-edits";
 import { geometryTransactionIssue } from "./geometry-transaction";
+import { mergeTags } from "./osm/changeset";
 import { NODE_REUSE_METERS } from "./osm/nodes";
+import { parseMeters } from "./osm/parse";
 import { roundToOsmGrid } from "./osm/precision";
 import { drawnRef } from "./osm/ref";
-import { firstPartTags, inheritedPartTags, PART_ROOF_KEYS } from "./part-tags";
+import { LEVELS_VALUE } from "./osm/validate";
+import { firstPartTags, inheritedPartTags, PART_ROOF_KEYS, ROOF_SHAPES } from "./part-tags";
 import { belongsToBuilding } from "./parts";
 
 type Tags = Record<string, string>;
@@ -25,41 +28,44 @@ export interface GatewayOperation {
   tags?: Tags;
 }
 
-const shapes = [
-  "flat",
-  "pyramidal",
-  "hipped",
-  "mansard",
-  "dome",
-  "onion",
-  "gabled",
-  "gambrel",
-  "round",
-  "skillion",
-];
-const keys = ["height", "min_height", "building:levels", "building:min_level", ...PART_ROOF_KEYS];
+const shapes: readonly string[] = ["flat", ...ROOF_SHAPES];
+const isNumber = (value: string) => /^-?\d+(\.\d+)?$/.test(value) && Number.isFinite(+value);
+const isPositive = (value: string) => isNumber(value) && +value > 0;
+/** The tags a tool may write, each with the check a non-empty value must pass. */
+const validTag: Record<string, (value: string) => boolean> = {
+  height: isPositive,
+  "building:levels": (value) => LEVELS_VALUE.test(value) && +value > 0,
+  min_height: isNumber,
+  "building:min_level": (value) => LEVELS_VALUE.test(value),
+  "roof:shape": (value) => shapes.includes(value),
+  "roof:orientation": (value) => value === "along" || value === "across",
+  "roof:direction": (value) => isNumber(value) && +value >= 0 && +value < 360,
+  "roof:height": (value) => isNumber(value) && +value >= 0,
+};
 function checkedTags(input?: Tags): Tags {
   if (!input || typeof input !== "object" || !Object.keys(input).length)
     throw Error("Provide tags.");
   for (const [key, value] of Object.entries(input)) {
-    if (!keys.includes(key) || typeof value !== "string")
+    if (!Object.hasOwn(validTag, key) || typeof value !== "string")
       throw Error("Unsupported tag or non-string value: " + key);
-    if (!value) continue;
-    const valid =
-      key === "roof:shape"
-        ? shapes.includes(value)
-        : key === "roof:orientation"
-          ? ["along", "across"].includes(value)
-          : /^-?\d+(\.\d+)?$/.test(value) &&
-            Number.isFinite(Number(value)) &&
-            (key === "roof:direction"
-              ? +value >= 0 && +value < 360
-              : key === "height" || key === "building:levels"
-                ? +value > 0
-                : key !== "roof:height" || +value >= 0);
-    if (!valid) throw Error("Invalid " + key + " value.");
+    if (value && !validTag[key](value)) throw Error("Invalid " + key + " value.");
   }
   return input;
+}
+
+/** The cross-tag errors upload validation raises, checked on an element's final tags. */
+function tagConflict(id: string, tags: Tags): string | null {
+  const height = parseMeters(tags.height);
+  const minHeight = parseMeters(tags.min_height);
+  const roofHeight = parseMeters(tags["roof:height"]);
+  const levels = Number.parseFloat(tags["building:levels"] ?? "");
+  const minLevel = Number.parseFloat(tags["building:min_level"] ?? "");
+  if (height !== undefined && minHeight !== undefined && minHeight >= height)
+    return `${id}: min_height must be below height.`;
+  if (height !== undefined && roofHeight !== undefined && roofHeight > height)
+    return `${id}: roof:height cannot exceed height.`;
+  if (minLevel >= levels) return `${id}: building:min_level must be below building:levels.`;
+  return null;
 }
 
 function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
@@ -93,6 +99,8 @@ export function planGatewayEdits(
   before: MaterializedEditState,
   nextId: number,
   operations: GatewayOperation[],
+  /** Why a footprint can't be discarded on its own; the UI's Revert uses the same rule. */
+  revertReason: (id: string) => string | null = () => null,
 ) {
   if (!Array.isArray(operations) || !operations.length) throw Error("No operations.");
   const { building, parts } = applyEditsToSelection(selection, before.edits);
@@ -101,13 +109,14 @@ export function planGatewayEdits(
     createdParts = { ...before.createdParts },
     geometryEdits = { ...before.geometryEdits };
   const created: string[] = [];
+  const tagged = new Set<string>();
   const outlines: Record<string, EditableGeometry> = {};
   const setTags = (element: BuildingElement, tags: Tags) => {
     const { id, properties } = element;
+    tagged.add(id);
     const drawn = createdParts[id];
     if (drawn) {
-      const updated = { ...(drawn.properties.tags as Tags), ...tags };
-      for (const key of Object.keys(updated)) if (!updated[key]) delete updated[key];
+      const updated = mergeTags(drawn.properties.tags as Tags, tags);
       createdParts[id] = createPartFeature(id, building.id, drawn.geometry, updated);
       return;
     }
@@ -131,11 +140,11 @@ export function planGatewayEdits(
       const defaults = parts.length
         ? inheritedPartTags(building.properties)
         : firstPartTags(building.properties);
-      const tags = { ...defaults, ...(op.tags ? checkedTags(op.tags) : {}) };
-      for (const key of Object.keys(tags)) if (!tags[key]) delete tags[key];
+      const tags = mergeTags({}, { ...defaults, ...(op.tags ? checkedTags(op.tags) : {}) });
       createdParts[id] = createPartFeature(id, building.id, geometry, tags);
       outlines[id] = geometry;
       created.push(id);
+      tagged.add(id);
       continue;
     }
     const element = op.id && elements.get(op.id);
@@ -148,6 +157,8 @@ export function planGatewayEdits(
     }
     if (!createdParts[id] || createdParts[id].properties.parent_id !== building.id)
       throw Error("Only locally drawn parts can be reshaped or removed.");
+    const blocked = revertReason(id);
+    if (blocked) throw Error(blocked);
     if (op.action === "remove_part") {
       delete createdParts[id];
       delete edits[id];
@@ -168,17 +179,16 @@ export function planGatewayEdits(
       [...elements].map(([id, e]) => [id, elementFeature(e).geometry]),
     );
     const all = { ...existing, ...outlines };
-    const tolerance = NODE_REUSE_METERS;
     const welded = {
       ...weldVerticesIntoGeometries({
         candidates: all,
         points: Object.values(outlines).flatMap(geometryVertices),
-        tolerance,
+        tolerance: NODE_REUSE_METERS,
       }),
       ...weldVerticesIntoGeometries({
         candidates: outlines,
         points: Object.values(all).flatMap(geometryVertices),
-        tolerance,
+        tolerance: NODE_REUSE_METERS,
       }),
     };
     for (const [id, geometry] of Object.entries(welded)) {
@@ -190,6 +200,14 @@ export function planGatewayEdits(
           geometry,
         };
     }
+  }
+  const raw = new Map([selection.building, ...selection.parts].map((e) => [e.id, e]));
+  for (const id of tagged) {
+    const tags = createdParts[id]
+      ? (createdParts[id].properties.tags as Tags)
+      : mergeTags((raw.get(id)?.properties.tags ?? {}) as Tags, edits[id]?.changed);
+    const conflict = tagConflict(id, tags);
+    if (conflict) throw Error(conflict);
   }
   const state = { edits, geometryEdits, createdParts };
   const issue = geometryTransactionIssue(features, before, state);

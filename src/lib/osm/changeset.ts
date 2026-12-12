@@ -145,7 +145,7 @@ function tagsOf(properties: BuildingProperties): Tags {
  * The tags to write: pending overrides on top of what OSM has. An override with
  * an empty value removes the tag, which is how OSM expresses a tag deletion.
  */
-function mergeTags(base: Tags, changed: Tags | undefined): Tags {
+export function mergeTags(base: Tags, changed: Tags | undefined): Tags {
   const tags = { ...base };
   for (const [key, raw] of Object.entries(changed ?? {})) {
     const value = raw.trim();

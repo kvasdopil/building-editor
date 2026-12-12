@@ -2203,13 +2203,7 @@ export function MapView() {
     selection: editHistory.ready ? selection : null,
     edits: edits.edits,
     apply(operations) {
-      if (
-        !selection ||
-        !editHistory.ready ||
-        editHistoryBlocked ||
-        dragActiveRef.current ||
-        submitOpen
-      )
+      if (!selection || editHistoryBlocked || dragActiveRef.current || submitOpen)
         throw Error("Finish the active edit or review first.");
       const { state, created } = planGatewayEdits(
         liveFeaturesRef.current,
@@ -2217,6 +2211,7 @@ export function MapView() {
         pendingState,
         nextPartIdRef.current,
         operations,
+        geometryRevertReason,
       );
       applyHistoryState(state);
       if (createdParts[selection.selected.id] && !state.createdParts[selection.selected.id]) {

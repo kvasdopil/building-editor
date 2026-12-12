@@ -45,7 +45,7 @@ In browsers with `document.modelContext`, the map automatically registers three 
 
 - `get_building({})` returns the parent and parts with effective tags and WGS84 GeoJSON.
 - `get_lidar({building: "way/24210110"})` returns survey points within the building bounds plus 3 m. Pass the returned `nextOffset` as `offset` until null. The survey elevation and nearby ground estimate are in metres. The 3D view also applies terrain alignment.
-- `apply_edits` accepts the parent ID and an ordered array of operations. Use `create_part` with a simple GeoJSON Polygon, `set_tags` with an element ID, or `replace_outline` and `remove_part` with an existing local part ID. Supply height and roof tag values as strings. Each batch appears as one local undo step. When creating the first parts include the base coverage in the same batch.
+- `apply_edits` accepts the parent ID and an ordered array of operations. Use `create_part` with a simple GeoJSON Polygon, `set_tags` with an element ID, or `replace_outline` and `remove_part` with an existing local part ID. Like Revert, those two refuse a part that shares pending geometry with its parent or siblings; that needs Undo in the editor. Supply height and roof tag values as strings. Each batch appears as one local undo step. When creating the first parts include the base coverage in the same batch.
 
 ```json
 {

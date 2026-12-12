@@ -1,5 +1,18 @@
 import type { BuildingProperties } from "./buildings";
 
+/** roof:shape values the renderer models and the inspector offers. */
+export const ROOF_SHAPES = [
+  "pyramidal",
+  "hipped",
+  "mansard",
+  "dome",
+  "onion",
+  "gabled",
+  "gambrel",
+  "round",
+  "skillion",
+] as const;
+
 /** Roof details become part-owned when an outline is first divided into parts. */
 export const PART_ROOF_KEYS = [
   "roof:shape",
