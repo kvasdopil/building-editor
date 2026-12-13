@@ -63,12 +63,21 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
   3 m. Follow `nextOffset` until null. Elevations and the nearby ground estimate are in metres.
 - `apply_edits({building, operations, revision?})` accepts `create_part`, `set_tags`, and
   `replace_outline` or `remove_part` for local parts. When creating the first parts, include the
-  base coverage in the same batch. Replacing and removing local parts use the same guard as the
-  editor's Revert. Use `{batches: [{building, revision, operations}, ...]}` for multiple buildings in
+  base coverage in the same batch. Draft repairs create a new undo step, including for parts
+  created by Slice or Add part. Use `{batches: [{building, revision, operations}, ...]}` for multiple buildings in
   one undo step. A stale revision or failed operation rejects the whole transaction. Give a
   `create_part` a `ref: "west"` and use `id: "$west"` in later operations on that building. Slice
   and Add part accept `refs` in creation order, with `null` to skip a slot. The result returns
   the assigned OSM draft IDs under `refs`.
+- `remove_part({building, revision, id})` deletes a local part. `reshape_part` and its alias
+  `replace_outline` take the same fields plus `geometry`, a WGS84 Polygon with one ring.
+  Both retain the draft ID and tags. Removing a part leaves the adjoining footprints in place.
+- `merge_parts({building, revision, ids, keep})` joins connected footprints into one. Include
+  `keep` in `ids`. Its ID and tags survive. Only local parts can be consumed. A split of an
+  upstream part can be rejoined by keeping that upstream ID.
+- `revert_building({building, revision})` resets the parent's draft tags and geometry, its
+  original parts and all locally created parts belonging to it. A shared node edit blocks a standalone reset.
+  Reset both owners together using one batch per building, with only this action in each.
 - `update_outline({building, revision, id?, change})` supports
   `{kind: "move_node", node, to}`, `{kind: "move_wall", edge, offset}`,
   `{kind: "insert_corner", edge, fraction, to?}` and `{kind: "delete_node", node}`.
@@ -97,6 +106,47 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
   evidence of contact. The heatmap uses median signed residual per measured cell. Red means the
   survey is higher, blue means the model is higher, and transparent means no paired sample.
   The PNG data URL is optional and its four WGS84 corners are returned in image order.
+
+### Block surveys and fitting
+
+- `get_survey({bbox, cell?, buffer?, stat?})` and `sample_heights` read a north-up grid.
+  `bbox` uses WGS84. The buffer expands it on every side in metres (default 0, maximum 100).
+  The grid starts in the northwest. Index the flat `values` and `counts` arrays with
+  `row * columns + column`, counting rows south and columns east. Values are absolute
+  elevations in metres. An empty cell has value `null` and count 0. `groundZ` is the median
+  ground return in the sample or `null` where no ground was measured. Check `groundReturns`
+  and `missingCells` before using the data. The default is p95 of all returns per cell.
+  Other statistics are min, max, mean, median, p50, p90 and p99.
+- `sample_profile({line: [[lon,lat],[lon,lat]], cell?, buffer?, stat?})` bins returns along the
+  line. Here `buffer` is the positive half-width, defaulting to half a cell. The `profile`
+  gives each bin centre's distance in metres, lon/lat, elevation and count. `sample_heights`
+  accepts this same line input. Cells default to 0.5 m and support 0.1–20 m. Keep surveys
+  within 25 tiles, 500,000 cells and 4,096 cells per side.
+- `render_heightmap({bbox, cell?, buffer?, stat?, overlay?})` returns a PNG data URL in
+  `png`, a metric grid and legend. Choose `none`, `outlines` or `parts` (default, includes
+  outlines). Boundaries use loaded draft geometry. Dark cells have no samples.
+- These survey calls default to `source: "lidar"`. For an aligned model, pass `source: "mesh"`
+  and `mesh: {name, vertices, indices, offsetM?, groundZ?}` directly. Vertices are
+  `[lon,lat,z_m]` triples, indices a flat list of zero-based triangles. The sampler takes the
+  highest surface at each cell or profile centre and adds the vertical offset. Counts are
+  1 for a hit and 0 for a miss. Supply the reference name and any corrected ground level.
+  The editor reads this data in memory and never fetches a reference model.
+- `fit_tags({building, revision?, part?, shapes?, height?, roofHeight?, step?, top?})` searches
+  plausible roof tags on one target (default the parent). Supply inclusive metre ranges
+  such as `height: [10,15]` and `roofHeight: [2,5]`. The default search uses roof advice,
+  half-metre steps and three results. Flat candidates use zero rise. Gabled, gambrel and
+  round candidates try both orientations. Limit the search to 2,000 combinations.
+  Results rank by coverage of target returns, then median and p90 absolute error. Check
+  `visibleReturns` for occlusion. Each candidate contains `operations` for a dry run.
+- `evaluate_area({bbox, operations?, cell?, buffer?, overlay?, includeImage?, includeGrid?})`
+  evaluates up to 50 loaded buildings intersecting the box by bounds. Pass the same array of
+  revisioned building batches as `apply_edits` under `operations` or `batches`. It returns
+  per-building scores and a combined `heatmap.png` with red for positive residuals and blue
+  for negative. The scale saturates at ±3 m. Use `includeGrid: true` for the numeric median
+  residual grid and `includeImage: false` to skip PNG generation. Missing evidence is reported
+  per building. Both evaluation and fitting use LiDAR and leave the draft unchanged.
+
+### Building coordinates
 
 The local frame uses the outline centre and its dominant edge direction. For `[u,v]` metres, compute
 `east = u*cos(theta) - v*sin(theta)` and `north = u*sin(theta) + v*cos(theta)`. Longitude is

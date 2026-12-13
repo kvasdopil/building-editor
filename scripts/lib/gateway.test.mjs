@@ -32,12 +32,12 @@ const features = osmToBuildings({
   ],
 });
 const empty = { edits: {}, geometryEdits: {}, createdParts: {} };
-function plan(ops, before = empty, revertReason) {
+function plan(ops, before = empty) {
   const selection = selectFromOsm(
     applyGeometryEdits(features, before.geometryEdits, before.createdParts),
     "way/12",
   );
-  return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops, revertReason);
+  return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops);
 }
 const split = [
   { action: "create_part", geometry: rectangle(0, 0, 0.0005, 0.001), tags: { height: "13" } },
@@ -106,19 +106,44 @@ test("reject unrelated targets, invalid geometry and out-of-scope actions atomic
     assert.deepEqual(state, copy);
   }
 });
-test("refuse to remove or reshape one footprint of a compound edit, as Revert does", () => {
-  const { state } = plan(split);
-  const guard = (id) => geometryRevertReason(null, state, id);
-  assert.throws(() => plan([{ action: "remove_part", id: "way/-2" }], state, guard), /Undo/);
-  assert.throws(
-    () =>
-      plan(
-        [{ action: "replace_outline", id: "way/-1", geometry: rectangle(0, 0, 0.0005, 0.0008) }],
-        state,
-        guard,
-      ),
-    /Undo/,
+test("compound undo stays protected while fresh repair transactions can change split parts", () => {
+  const { state } = applyBatch(features, ({ uv }) => [
+    {
+      action: "split_building",
+      path: [
+        [0.0005, 0],
+        [0.0005, 0.001],
+      ].map(uv),
+    },
+  ]);
+  const ids = Object.keys(state.createdParts);
+  const keep = ids[1];
+  assert.match(geometryRevertReason(null, state, keep), /Undo/);
+  const merged = applyBatch(features, [{ action: "merge_parts", ids, keep }], state, 3).state;
+  assert.deepEqual(Object.keys(merged.createdParts), [keep]);
+  assert.deepEqual(
+    merged.createdParts[keep].properties.tags,
+    state.createdParts[keep].properties.tags,
   );
+  assert.equal(merged.createdParts[keep].geometry.coordinates[0].length, 7);
+  const history = appendHistory(
+    appendHistory({ schemaVersion: 1, cursor: 0, entries: [] }, state),
+    merged,
+  );
+  assert.deepEqual(historyStateAt(history, 1), state);
+  const reshaped = applyBatch(
+    features,
+    [{ action: "reshape_part", id: keep, geometry: rectangle(0, 0, 0.001, 0.001) }],
+    state,
+    3,
+  ).state;
+  const removed = applyBatch(features, [{ action: "remove_part", id: ids[0] }], reshaped, 3).state;
+  assert.deepEqual(Object.keys(removed.createdParts), [keep]);
+  assert.throws(
+    () => applyBatch(features, [{ action: "merge_parts", ids, keep: "way/12" }], state, 3),
+    /distinct/,
+  );
+  assert.deepEqual(Object.keys(state.createdParts), ids);
 });
 
 const { gatewayLookup, gatewayRevision, gatewayTarget, planGatewayBatch } =
@@ -164,6 +189,10 @@ test("explicit buildings stage as one transaction and stale guards reject the en
     /stale/,
   );
   assert.throws(() => planGatewayBatch(source, state, 1, batches), /stale/);
+  const splitState = applyBatch(source, split, state).state;
+  const reset = applyBatch(source, [{ action: "revert_building" }], splitState, 3).state;
+  assert.deepEqual(reset, { ...empty, edits: { "way/22": state.edits["way/22"] } });
+  assert.equal(Object.keys(splitState.createdParts).length, 2);
 });
 
 test("metric slicing and a wall move preserve shared junctions and the upstream node identities", () => {
@@ -258,6 +287,13 @@ test("inserting an offset corner shares the new coordinate between both sides of
     );
     assert.deepEqual(state.geometryEdits[id].movedNodes, []);
   }
+  const resets = ["way/12", "way/22"].map((building) => ({
+    building,
+    revision: gatewayRevision(gatewayTarget(gatewayLookup(source, state), building)),
+    operations: [{ action: "revert_building" }],
+  }));
+  assert.throws(() => planGatewayBatch(source, state, 1, [resets[0]]), /shared node/);
+  assert.deepEqual(planGatewayBatch(source, state, 1, resets).state, empty);
 });
 
 test("dry-run scoring distinguishes a rendered gable from a flat roof over the same LiDAR", async () => {
@@ -309,6 +345,30 @@ test("dry-run scoring distinguishes a rendered gable from a flat roof over the s
   assert.ok(bad.unexplainedRegions.length > 0);
   assert.equal(good.footprint.coverage, 1);
   assert.equal(good.sampledReturns, samples.length);
+  const { fitTags } = await import("../../src/lib/gateway-fit.ts");
+  const input = {
+    building: "way/12",
+    height: [8, 10],
+    roofHeight: [3, 5],
+    shapes: ["gabled", "flat"],
+    step: 1,
+    top: 2,
+  };
+  const fit = await fitTags(flat, cloud, input, new AbortController().signal);
+  assert.equal(fit.candidates.length, 2);
+  assert.deepEqual(fit.candidates[0].tags, {
+    height: "9",
+    "roof:shape": "gabled",
+    "roof:height": "4",
+    "roof:orientation": "along",
+  });
+  assert.ok(fit.candidates[0].p90ErrorM < 0.001);
+  assert.equal(fit.candidates[0].coverage, 1);
+  assert.equal(flat.building.properties.tags["roof:shape"], "flat");
+  await assert.rejects(
+    fitTags(flat, cloud, { ...input, step: 0 }, new AbortController().signal),
+    /step/,
+  );
   assert.equal(gatewayRevision(group), revision("way/12", gable));
 });
 
@@ -605,4 +665,224 @@ test("moves a shared wall ending at a third part while retaining the third part'
   assert.ok(rings.every((ring) => ring.some((point) => point.join() === junction.join())));
   assert.ok(rings.every((ring) => ring.every((point) => point.join() !== oldJunction)));
   assert.ok(rings[2].every(([, lat]) => lat === 0.0005 || lat === 0.001));
+});
+
+const { createGateway } = await import("../../src/lib/use-ai-gateway.ts");
+const { surveyLayout, lidarHeights } = await import("../../src/lib/gateway-survey.ts");
+const { evaluateArea } = await import("../../src/lib/gateway-area.ts");
+const active = new AbortController().signal;
+function testGateway() {
+  let draft = { features, state: empty, nextId: 1 };
+  return createGateway(
+    {
+      read: () => draft,
+      apply: (batches) => {
+        const result = planGatewayBatch(features, draft.state, draft.nextId, batches);
+        draft = { features, state: result.state, nextId: result.nextId };
+        return result.results;
+      },
+    },
+    active,
+  );
+}
+test("every registered tool has a matching bridge handler, and repair is revision guarded", async () => {
+  const { bridge, tools } = testGateway();
+  const names = bridge.listTools().map((t) => t.name);
+  assert.deepEqual(
+    names.sort(),
+    Object.keys(bridge)
+      .filter((key) => key !== "listTools")
+      .sort(),
+  );
+  const building = "way/12";
+  const read = () => bridge.get_building({ building });
+  const first = read();
+  const batch = { building, revision: first.revision };
+  const { created: ids } = bridge.apply_edits({ ...batch, operations: split });
+  assert.throws(() => bridge.revert_building(batch), /stale/);
+  const next = () => ({ building, revision: read().revision });
+  const keep = ids[0];
+  const merge = tools.find((t) => t.name === "merge_parts");
+  assert.equal(JSON.parse(await merge.execute({ ...next(), ids, keep })).local, true);
+  assert.equal(read().parts.length, 1);
+  bridge.replace_outline({ ...next(), id: keep, geometry: rectangle(0, 0, 0.0009, 0.001) });
+  bridge.reshape_part({ ...next(), id: keep, geometry: rectangle(0, 0, 0.0008, 0.001) });
+  bridge.remove_part({ ...next(), id: keep });
+  assert.equal(read().parts.length, 0);
+  bridge.revert_building(next());
+  assert.deepEqual(read(), first);
+});
+
+const cloudFrom = (samples) => ({
+  count: samples.length,
+  groundZ: 20,
+  source: "Stockholm 2023",
+  lon: Float64Array.from(samples, (p) => p[0]),
+  lat: Float64Array.from(samples, (p) => p[1]),
+  z: Float32Array.from(samples, (p) => p[2]),
+  classes: Uint8Array.from(samples, (p) => p[3] ?? 6),
+});
+test("survey grid is north-up, includes buffer, distinguishes empty cells from zero and follows reversed lines", () => {
+  const unit = 1 / 111320;
+  const bbox = [0, 0, 2 * unit, 2 * unit];
+  const layout = surveyLayout({ bbox, cell: 1 });
+  const samples = [
+    [0.2, 1.8, 20],
+    [0.4, 1.6, 30],
+    [1.8, 0.2, 0],
+    [2.5, 1.5, 22],
+  ].map(([x, y, z]) => [x * unit, y * unit, z]);
+  const cloud = cloudFrom(samples);
+  const result = lidarHeights(layout, cloud, "median");
+  assert.deepEqual(result.values, [25, null, null, 0]);
+  assert.deepEqual(result.counts, [2, 0, 0, 1]);
+  assert.equal(
+    lidarHeights(surveyLayout({ bbox, cell: 1, buffer: 1 }), cloud, "p95").counts.reduce(
+      (a, b) => a + b,
+    ),
+    4,
+  );
+  const line = [
+    [2 * unit, 1.5 * unit],
+    [0, 1.5 * unit],
+  ];
+  const strip = surveyLayout({ line, cell: 1, buffer: 0.5 });
+  assert.deepEqual(lidarHeights(strip, cloud, "max").values, [null, 30]);
+  assert.throws(() => surveyLayout({ bbox, cell: 0 }), /cell/);
+  assert.throws(() => surveyLayout({ bbox: [-100, -50, 100, 50] }), /bbox/);
+});
+
+test("inline mesh uses the highest triangle and never requests LiDAR", async () => {
+  const { bridge, tools } = testGateway();
+  const bbox = [0, 0, 0.0001, 0.0001];
+  const mesh = {
+    name: "synthetic",
+    vertices: [0, 12].flatMap((z) => [
+      [0, 0, z],
+      [0.0002, 0, z],
+      [0, 0.0002, z],
+    ]),
+    indices: [0, 1, 2, 3, 4, 5],
+    offsetM: 2,
+  };
+  const input = { source: "mesh", mesh, bbox, cell: 2 };
+  const result = await bridge.get_survey(input);
+  assert.equal(result.missingCells, 0);
+  assert.ok(result.values.every((z) => z === 14));
+  const map = await bridge.render_heightmap({ ...input, overlay: "parts" });
+  assert.equal(map.legend.minM, 14);
+  const profile = {
+    source: "mesh",
+    mesh,
+    line: [
+      [0, 0],
+      [0.0001, 0.0001],
+    ],
+    cell: 2,
+  };
+  const response = JSON.parse(
+    await tools.find((t) => t.name === "sample_profile").execute(profile),
+  );
+  assert.deepEqual(response, await bridge.sample_heights(profile));
+  assert.equal(response.profile[0].distanceM, 1);
+  assert.equal(response.profile[0].z, 14);
+  await assert.rejects(
+    bridge.get_survey({ ...input, mesh: { ...mesh, indices: [0, 1, 9] } }),
+    /index/,
+  );
+});
+
+test("area evaluation uses one cloud, reports missing buildings and never writes a proposal", async () => {
+  const source = {
+    ...features,
+    features: [
+      ...features.features,
+      {
+        ...features.features[0],
+        geometry: rectangle(0.0011, 0, 0.002, 0.001),
+        properties: { ...features.features[0].properties, id: "way/23", osm_id: 23 },
+      },
+    ],
+  };
+  const draft = { features: source, state: empty, nextId: 1 };
+  const cloud = cloudFrom([
+    [0.0005, 0.0005, 32],
+    [0.0004, 0.0005, 32],
+  ]);
+  let loads = 0;
+  const load = async () => {
+    loads++;
+    return cloud;
+  };
+  const input = { bbox: [0, 0, 0.002, 0.001], cell: 2, includeGrid: true };
+  const baseline = await evaluateArea(input, draft, active, load);
+  const operations = [
+    {
+      building: "way/12",
+      revision: revision("way/12", source),
+      operations: [
+        { action: "set_tags", id: "way/12", tags: { height: "12", "roof:shape": "flat" } },
+      ],
+    },
+  ];
+  const trial = await evaluateArea({ ...input, operations }, draft, active, load);
+  assert.equal(loads, 2);
+  assert.equal(trial.buildings.length, 2);
+  assert.ok(trial.buildings[1].unavailable);
+  assert.equal(trial.buildings[0].medianErrorM, 0);
+  assert.ok(baseline.buildings[0].medianErrorM > 0);
+  assert.equal(trial.heatmap.sampledCells, 2);
+  assert.ok(trial.heatmap.values.includes(0));
+  assert.deepEqual(draft.state.edits, {});
+  operations[0].revision = "stale";
+  await assert.rejects(evaluateArea({ ...input, operations }, draft, active, load), /stale/);
+  assert.equal(loads, 2);
+});
+
+test("fitting a split part ignores the other half, and its suggested tags reproduce the fit", async () => {
+  const { fitTags } = await import("../../src/lib/gateway-fit.ts");
+  const { state } = applyBatch(features, split);
+  const model = applyEditsToBuilding(
+    gatewayTarget(gatewayLookup(features, state), "way/12"),
+    state.edits,
+  );
+  const part = "way/-1";
+  const cloud = cloudFrom([
+    [0.0002, 0.0005, 34],
+    [0.0003, 0.0003, 34],
+    [0.0009, 0.0005, 28],
+  ]);
+  const fit = await fitTags(
+    model,
+    cloud,
+    { building: "way/12", part, shapes: ["flat"], height: [12, 15] },
+    active,
+  );
+  const [best] = fit.candidates;
+  assert.equal(best.sampledReturns, 2);
+  assert.equal(best.tags.height, "14");
+  const after = applyBatch(features, best.operations, state, 3).state;
+  assert.equal(after.createdParts[part].properties.height, 14);
+  assert.deepEqual(after.createdParts["way/-2"], state.createdParts["way/-2"]);
+  assert.equal(state.createdParts[part].properties.height, 13);
+});
+
+test("residual colours saturate in opposite directions and agree at zero", async () => {
+  const { residualColour } = await import("../../src/lib/survey-image.ts");
+  assert.deepEqual(residualColour(0), [240, 240, 240]);
+  assert.deepEqual(residualColour(-5), [60, 60, 240]);
+  assert.deepEqual(residualColour(3), [240, 60, 60]);
+});
+
+test("disconnected parts cannot be merged and a rejected merge leaves both in place", () => {
+  const { state } = applyBatch(features, [
+    { ...split[0], geometry: rectangle(0, 0, 0.0002, 0.001) },
+    split[1],
+  ]);
+  const ids = Object.keys(state.createdParts);
+  assert.throws(
+    () => applyBatch(features, [{ action: "merge_parts", ids, keep: ids[1] }], state, 3),
+    /connected/,
+  );
+  assert.deepEqual(Object.keys(state.createdParts), ids);
 });

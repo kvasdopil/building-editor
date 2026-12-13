@@ -18,21 +18,26 @@ for a proposal or comparison, stop after the dry run.
    recesses with survey points inside and outside the boundary. Check adjacent
    ways before extending an outline. A roof over a passage or a canopy does
    not establish a ground wall. Keep uncertain changes separate from the draft.
-3. **Measure with LiDAR.** Use `get_lidar({building, offset: 0, limit: 1000})`
-   and follow every `nextOffset`. The point box includes a 3 m margin. Heights
-   in `z_m` are absolute. Subtract the local survey ground elevation, checking
-   `groundZ` against nearby ground returns and the evaluator's `groundZ`.
-   Inspect coverage on every side. Flag missing tiles, sparse areas and
-   ambiguous returns instead of inventing dimensions.
+3. **Measure with LiDAR.** Start with `render_heightmap({bbox, buffer: 5, overlay: "parts"})`
+   to find breaks, towers and missing wings. Use `get_survey` or `sample_heights` with a
+   bbox for numeric elevations. Use `sample_profile({line: [start, end], cell: 0.5, buffer: 1})`
+   for a cross section between WGS84 points with a 1 m half-width. Check counts and
+   missing cells. Subtract each building's local ground when measuring height on a slope.
+   If raw returns are needed, page through `get_lidar({building, offset: 0, limit: 1000})`
+   until `nextOffset` is null. The raw point box includes a 3 m margin.
 4. **Check the architecture.** Use LiDAR as the primary measurement source.
-   Inspect available imagery, the photorealistic view or an aligned AMaps mesh
+   Inspect available imagery, the photorealistic view or an aligned reference mesh
    for ridge directions, roof breaks and stacked volumes. Check alignment and
    survey dates where possible. Report conflicts and unavailable references.
 5. **Propose the simplest faithful parts.** Follow the modelling rules below.
    Start with the ground footprint, then add supported upper volumes. Use one
    operation list with named references so geometry and tags undo together.
+   For an existing part, constrain `fit_tags` to plausible shapes and dimensions.
+   Check its visible sample count before trusting a candidate hidden under another roof.
 6. **Evaluate before writing.** Call `evaluate_model({building, revision})`
    for the baseline, then pass the same inputs plus `operations` for the proposal.
+   For a block, use `evaluate_area({bbox, batches})` to inspect all scores and one
+   signed heatmap. Omit batches to see the current draft.
    Compare median and p90 errors, sample and unmatched counts, `unexplainedRegions`,
    gaps, outside area, overlaps and elevated support warnings. Inspect the heatmap
    and 3D view. Red means the survey is higher, blue means the model is higher.
@@ -66,7 +71,7 @@ for a proposal or comparison, stop after the dry run.
   Omitting `ids` rounds the whole building, including its parts.
 - Reuse the parent frame for all parts. Paths and offsets use local `[u,v]`
   metres. Read `metric.nodes` and `metric.edges` at full precision. Only
-  `create_part` and `replace_outline` take a closed GeoJSON Polygon in WGS84
+  `create_part`, `reshape_part` and `replace_outline` take a closed GeoJSON Polygon in WGS84
   `[longitude, latitude]`. Refresh geometry and revision after each applied batch.
 
 ## Examples
@@ -74,6 +79,38 @@ for a proposal or comparison, stop after the dry run.
 These examples only preview changes. Substitute measured values and the actual
 building ID. An open slice needs endpoints on boundaries. A closed loop must
 lie inside the footprint.
+
+### Compare a proposed roof with the rest of the block
+
+```js
+async function previewFit(bbox, building, part) {
+  const api = window.mcp;
+  const { revision } = api.get_building({ building });
+  const fit = await api.fit_tags({
+    building,
+    revision,
+    part,
+    shapes: ["gabled", "hipped"],
+    height: [10, 15],
+    roofHeight: [2, 5],
+    step: 0.5,
+    top: 3,
+  });
+  const batches = [{ building, revision, operations: fit.candidates[0].operations }];
+  const score = await api.evaluate_area({ bbox, batches });
+  return { fit, batches, score };
+}
+```
+
+### Repair an earlier cut
+
+Use fresh IDs and the latest revision. These repairs work on draft parts from previous
+transactions. For a wrong partition, preview `{action: "merge_parts", ids: [a,b], keep: a}`
+and keep the tags of the surviving part. For a separate tower, use
+`{action: "remove_part", id}`. To redraw one local part use
+`{action: "reshape_part", id, geometry}`. Check gaps and shared edges after reshaping.
+When asked to start over on one building, use `revert_building({building, revision})`.
+It also discards manual changes on that building. Each repair is undoable.
 
 ### Slice and tag in one transaction
 
