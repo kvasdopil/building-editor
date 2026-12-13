@@ -209,10 +209,11 @@ const survey = {
   },
 };
 export const surveyGrid = objectSchema({ ...survey, bbox }, ["bbox"]);
-export const profile = objectSchema({ ...survey, line }, ["line"]);
+const profileBuffer = { ...spacing.buffer, exclusiveMinimum: 0 };
+export const profile = objectSchema({ ...survey, line, buffer: profileBuffer }, ["line"]);
 export const heights = {
   ...objectSchema({ ...survey, bbox, line }),
-  oneOf: [{ required: ["bbox"] }, { required: ["line"] }],
+  oneOf: [{ required: ["bbox"] }, { required: ["line"], properties: { buffer: profileBuffer } }],
 };
 export const heightmap = objectSchema({ ...survey, bbox, overlay }, ["bbox"]);
 const batches = { type: "array", items: batch, maxItems: 25 };
