@@ -19,6 +19,11 @@ undoable change. Keep the parent metric frame fixed during that batch.
 Evaluate draft candidates against the rendered roof surfaces using the survey
 ground datum. Keep this evaluation separate from committing the edit.
 
+Treat a repair as a new transaction against the current draft. Keep historical undo entries
+atomic. Use one survey frame for block images, line profiles and grids, and each building's
+ground datum for model comparisons. Accept optional reference triangles as caller data.
+Keep roof search bounded and return candidate operations for review.
+
 ## Why
 
 A mapper and agent can work on the same building between calls. Reading only
@@ -26,6 +31,13 @@ upstream geometry would lose pending work, and relying on selection could edit
 the wrong building. Draft IDs are allocated during drawing, so references allow
 a slice and its tag changes to succeed or fail together. Sharing the mesh sampler
 with roof advice makes the fit reflect the geometry the mapper can inspect.
+
+A partition can need correction after several unrelated edits. Rewinding history would lose
+that work. A merge can retain the outer boundary and its node identities while removing the
+bad cut. A reset cannot independently move a node back if another building still uses its new
+position. Survey images and numbers need the same projection to locate features unambiguously,
+while a single ground level across a slope would bias building heights. The two heatmaps share
+a signed colour scale so a model error has the same meaning at either zoom.
 
 ## Trade-offs
 

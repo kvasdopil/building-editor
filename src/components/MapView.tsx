@@ -2247,7 +2247,6 @@ export function MapView() {
         createdParts: createdPartsRef.current,
       },
       nextId: nextPartIdRef.current,
-      geometryRevertReason,
       selected: selected?.selected.id,
       parent: selected?.building.id,
     };
@@ -2263,7 +2262,6 @@ export function MapView() {
         draft.state,
         draft.nextId,
         batches,
-        draft.geometryRevertReason,
       );
       nextPartIdRef.current = nextId;
       applyHistoryState(state);
@@ -2295,26 +2293,19 @@ export function MapView() {
     try {
       const draft = readAiDraft();
       const model = applyEditsToBuilding(selected, draft.state.edits);
-      const { state } = planGatewayBatch(
-        draft.features,
-        draft.state,
-        draft.nextId,
-        [
-          {
-            building: model.building.id,
-            revision: gatewayRevision(model),
-            operations: [
-              {
-                action: "round_heights",
-                step,
-                ids:
-                  selected.selected.id === model.building.id ? undefined : [selected.selected.id],
-              },
-            ],
-          },
-        ],
-        geometryRevertReason,
-      );
+      const { state } = planGatewayBatch(draft.features, draft.state, draft.nextId, [
+        {
+          building: model.building.id,
+          revision: gatewayRevision(model),
+          operations: [
+            {
+              action: "round_heights",
+              step,
+              ids: selected.selected.id === model.building.id ? undefined : [selected.selected.id],
+            },
+          ],
+        },
+      ]);
       applyHistoryState(state);
       setNotice("Rounded heights");
       return null;

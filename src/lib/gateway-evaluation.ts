@@ -1,3 +1,4 @@
+import { residualColour } from "./survey-image";
 import area from "@turf/area";
 import difference from "@turf/difference";
 import intersect from "@turf/intersect";
@@ -141,22 +142,23 @@ function heatmapImage(cells: Map<number, number>, columns: number, rows: number)
   for (const [index, error] of cells) {
     const row = Math.floor(index / columns);
     const offset = ((rows - row - 1) * columns + (index % columns)) * 4;
-    const strength = Math.min(1, Math.abs(error) / 3);
-    const shade = Math.round(240 - 180 * strength);
-    image.data.set(error < 0 ? [shade, shade, 240, 255] : [240, shade, shade, 255], offset);
+    image.data.set([...residualColour(error), 255], offset);
   }
   context.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
 }
+
+export class MissingSurveyGrid extends Error {}
 
 export async function evaluateGatewayModel(
   reference: BuildingWithParts,
   model: BuildingWithParts,
   cloud: LidarCloud,
   includeImage = true,
+  onResidual?: (lon: number, lat: number, metres: number) => void,
 ) {
   const grid = buildSurfaceGrid(cloud, reference.building.polygons, true);
-  if (!grid) throw Error("No usable LiDAR grid.");
+  if (!grid) throw new MissingSurveyGrid("No usable LiDAR grid.");
   const skeletonReady = await initializeHippedRoofGeometry();
   const sample = renderedRoofSampler(model, grid);
   const predicted = sample();
@@ -170,6 +172,7 @@ export async function evaluateGatewayModel(
     usable++;
     if (!Number.isFinite(predicted[i])) continue;
     const error = points.zs[i] - ground - predicted[i];
+    if (onResidual) onResidual(...gridToLonLat(frame, points.us[i], points.vs[i]), error);
     residuals.push(Math.abs(error));
     const column = Math.floor((points.us[i] - frame.uMin) / cell);
     const row = Math.floor((points.vs[i] - frame.vMin) / cell);

@@ -1095,6 +1095,21 @@ Metric slices and exterior extensions use the editor's Slice and Add part operat
 An Add part path starts and ends on the parent exterior. At the first partition or extension, the
 existing operation transfers the outline roof tags to the new parts.
 
+A new repair can remove or reshape a draft part from a compound edit. The original undo entry
+stays intact. A merge consumes only draft parts, preserves the chosen survivor's identity and tags,
+and restores shared perimeter nodes. A building reset clears only records owned by the requested
+parent and refuses to separate a shared node move. These operations use the same revision checks
+and undo history as other reconstruction transactions.
+
+A block survey reads absolute elevations in one north-up frame or along a directed profile.
+The grid and PNG share the same samples. Unmeasured cells stay distinct from zero and a missing
+ground measurement stays unknown. Survey callers can supply aligned reference triangles directly.
+Fitting and model scoring use LiDAR. Fit results report target coverage and visibility with
+candidate edits. Area scoring stages the same building batches as editing, retains local ground
+for each building and combines signed residuals into one georeferenced heatmap. Neither operation
+writes to the draft. See [the bridge contract](../../../README.md#block-surveys-and-fitting)
+for parameters, limits and result fields.
+
 Height rounding uses explicit existing `height`, `min_height` and `roof:height` values convertible to
 metres. A caller selects individual targets by ID or rounds the parent and all parts together.
 In the inspector, selecting a part scopes the action to that part, while selecting the parent

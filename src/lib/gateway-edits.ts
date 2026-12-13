@@ -34,6 +34,7 @@ import {
 import { OsmBuildingLookup } from "./osm/building-lookup";
 import { sliceBuilding } from "./slice";
 import { belongsToBuilding } from "./parts";
+import { combineDraftParts, resetBuildings } from "./gateway-repair";
 import { movePartBoundary } from "./part-boundary";
 
 type MetricPoint = [number, number];
@@ -48,6 +49,9 @@ export const DEFAULT_HEIGHT_STEP = 0.5;
 
 export type GatewayOperation =
   | PartOperation
+  | { action: "reshape_part"; id: string; geometry: Polygon }
+  | { action: "merge_parts"; ids: string[]; keep: string }
+  | { action: "revert_building" }
   | { action: "update_outline"; id?: string; change: OutlineChange }
   | { action: "split_building"; path: MetricPoint[]; closed?: boolean; refs?: (string | null)[] }
   | { action: "add_part"; path: MetricPoint[]; refs?: (string | null)[] }
@@ -212,8 +216,6 @@ export function planGatewayEdits(
   before: MaterializedEditState,
   nextId: number,
   operations: PartOperation[],
-  /** Why a footprint can't be discarded on its own; the UI's Revert uses the same rule. */
-  revertReason: (id: string) => string | null = () => null,
   stage?: { refs: Map<string, string>; tagged: Set<string> },
 ) {
   if (!Array.isArray(operations) || !operations.length) throw Error("No operations.");
@@ -280,8 +282,6 @@ export function planGatewayEdits(
     }
     if (!createdParts[id] || createdParts[id].properties.parent_id !== building.id)
       throw Error("Only locally drawn parts can be reshaped or removed.");
-    const blocked = revertReason(id);
-    if (blocked && before.createdParts[id]) throw Error(blocked);
     if (op.action === "remove_part") {
       delete createdParts[id];
       delete edits[id];
@@ -374,11 +374,11 @@ export function planGatewayBatch(
   before: MaterializedEditState,
   nextId: number,
   batches: GatewayBatch[],
-  revertReason?: (id: string) => string | null,
 ) {
   if (!Array.isArray(batches) || !batches.length || batches.length > 25)
     throw Error("Provide 1 to 25 building batches.");
   const initial = gatewayLookup(features, before);
+  const resets = new Set<string>();
   const seen = new Set<string>();
   for (const { building, revision, operations } of batches) {
     if (typeof building !== "string" || seen.has(building))
@@ -386,6 +386,11 @@ export function planGatewayBatch(
     seen.add(building);
     if (!Array.isArray(operations) || operations.length === 0 || operations.length > 200)
       throw Error("Provide 1 to 200 operations per building.");
+    if (operations.some((op) => op.action === "revert_building")) {
+      if (operations.length !== 1)
+        throw Error("Reset must be the only operation on this building.");
+      resets.add(building);
+    }
     const group = gatewayTarget(initial, building);
     if (
       revision !== undefined ||
@@ -397,7 +402,7 @@ export function planGatewayBatch(
     }
   }
 
-  let state = before;
+  let state = resets.size ? resetBuildings(features, before, resets) : before;
   const tagged = new Set<string>();
   const results: { building: string; created: string[]; refs: Record<string, string> }[] = [];
   for (const batch of batches) {
@@ -408,7 +413,7 @@ export function planGatewayBatch(
     const target = () => gatewayTarget(gatewayLookup(features, state), batch.building);
     const flush = () => {
       if (!queued.length) return;
-      const plan = planGatewayEdits(features, target(), state, nextId, queued, revertReason, {
+      const plan = planGatewayEdits(features, target(), state, nextId, queued, {
         refs,
         tagged,
       });
@@ -417,6 +422,7 @@ export function planGatewayBatch(
       queued = [];
     };
     for (const op of batch.operations) {
+      if (op.action === "revert_building") continue;
       if (isPartOperation(op)) {
         queued.push(op);
         continue;
@@ -430,7 +436,41 @@ export function planGatewayBatch(
         if (!found) throw Error("Unknown target in selected building: " + id);
         return found;
       };
-      if (op.action === "update_outline") {
+      if (op.action === "reshape_part") {
+        queued.push({ action: "replace_outline", id: op.id, geometry: op.geometry });
+      } else if (op.action === "merge_parts") {
+        if (!Array.isArray(op.ids) || op.ids.length < 2)
+          throw Error("Provide at least two part IDs.");
+        const keep = element(op.keep);
+        const members = op.ids.map(element);
+        if (
+          !members.includes(keep) ||
+          new Set(members).size !== members.length ||
+          members.includes(building)
+        )
+          throw Error("Use distinct part IDs including the part to keep.");
+        for (const item of members) {
+          if (item !== keep) queued.push({ action: "remove_part", id: item.id });
+        }
+        const geometry = combineDraftParts(members);
+        const local = state.createdParts[keep.id];
+        if (local) {
+          if (local.properties.parent_id !== building.id) throw Error("Unrelated draft part.");
+          state = {
+            ...state,
+            createdParts: { ...state.createdParts, [keep.id]: { ...local, geometry } },
+          };
+        } else {
+          state = {
+            ...state,
+            geometryEdits: {
+              ...state.geometryEdits,
+              [keep.id]: { ...state.geometryEdits[keep.id], geometry, kind: "slice" },
+            },
+          };
+        }
+        flush();
+      } else if (op.action === "update_outline") {
         state = reshapeOutline(
           features,
           state,

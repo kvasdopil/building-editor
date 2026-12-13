@@ -334,8 +334,16 @@ export async function fetchLidarCloud(
   building: BuildingElement,
   signal?: AbortSignal,
 ): Promise<LidarCloud | null> {
-  const results = await Promise.all(lidarTilesFor(building).map((tile) => loadTile(tile, signal)));
+  return fetchLidarBounds(cloudBounds(building), signal);
+}
+
+/** Clip once for the whole block, including points outside loaded footprints. */
+export async function fetchLidarBounds(
+  bounds: Bounds,
+  signal?: AbortSignal,
+): Promise<LidarCloud | null> {
+  const results = await Promise.all(tilesForBounds(bounds).map((tile) => loadTile(tile, signal)));
   const loaded = results.flat();
   if (loaded.length === 0) return null;
-  return mergeTiles(loaded, cloudBounds(building));
+  return mergeTiles(loaded, bounds);
 }
