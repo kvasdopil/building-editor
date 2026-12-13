@@ -1,16 +1,22 @@
+import { addPartToBuilding } from "./add-part";
 import type { FeatureCollection, Polygon } from "geojson";
-import type { BuildingElement, BuildingProperties, BuildingSelection } from "./buildings";
+import type { BuildingElement, BuildingProperties, BuildingWithParts } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
-import { applyEditsToSelection } from "./edits";
+import { applyEditsToBuilding } from "./edits";
 import { closeRing, elementFeature, toFootprints } from "./geometry";
 import {
+  applyGeometryEdits,
   createPartFeature,
   geometryVertices,
   ringIsSimple,
   weldVerticesIntoGeometries,
   type EditableGeometry,
 } from "./geometry-edits";
-import { geometryTransactionIssue } from "./geometry-transaction";
+import {
+  geometryTransactionIssue,
+  planAddPartGeometry,
+  planSliceGeometry,
+} from "./geometry-transaction";
 import { mergeTags } from "./osm/changeset";
 import { NODE_REUSE_METERS } from "./osm/nodes";
 import { parseMeters } from "./osm/parse";
@@ -18,14 +24,72 @@ import { roundToOsmGrid } from "./osm/precision";
 import { drawnRef } from "./osm/ref";
 import { LEVELS_VALUE } from "./osm/validate";
 import { firstPartTags, inheritedPartTags, PART_ROOF_KEYS, ROOF_SHAPES } from "./part-tags";
+import {
+  cutPath,
+  exteriorPath,
+  metricFrame,
+  reshapeOutline,
+  type OutlineChange,
+} from "./gateway-geometry";
+import { OsmBuildingLookup } from "./osm/building-lookup";
+import { sliceBuilding } from "./slice";
 import { belongsToBuilding } from "./parts";
+import { movePartBoundary } from "./part-boundary";
 
+type MetricPoint = [number, number];
 type Tags = Record<string, string>;
-export interface GatewayOperation {
-  action: "create_part" | "replace_outline" | "remove_part" | "set_tags";
-  id?: string;
-  geometry?: Polygon;
-  tags?: Tags;
+type PartOperation =
+  | { action: "create_part"; geometry: Polygon; tags?: Tags; ref?: string }
+  | { action: "replace_outline"; id: string; geometry: Polygon }
+  | { action: "remove_part"; id: string }
+  | { action: "set_tags"; id: string; tags: Tags };
+
+export const DEFAULT_HEIGHT_STEP = 0.5;
+
+export type GatewayOperation =
+  | PartOperation
+  | { action: "update_outline"; id?: string; change: OutlineChange }
+  | { action: "split_building"; path: MetricPoint[]; closed?: boolean; refs?: (string | null)[] }
+  | { action: "add_part"; path: MetricPoint[]; refs?: (string | null)[] }
+  | { action: "move_part_boundary"; parts: [string, string]; edge: string; offset: MetricPoint }
+  | { action: "round_heights"; ids?: string[]; step?: number };
+
+export interface GatewayBatch {
+  building: string;
+  revision?: string;
+  operations: GatewayOperation[];
+}
+
+export function gatewayLookup(features: FeatureCollection, state: MaterializedEditState) {
+  return new OsmBuildingLookup(
+    applyGeometryEdits(features, state.geometryEdits, state.createdParts),
+  );
+}
+
+export function gatewayTarget(lookup: OsmBuildingLookup, id: string) {
+  const group = lookup.select(id);
+  if (!group || group.building.id !== id || group.building.properties.role === "part")
+    throw Error(`Parent ${id} is not loaded. Zoom to its area on the map and try again.`);
+  return group;
+}
+
+/** Revision includes upstream versions, effective tags and geometry, and pending status. */
+export function gatewayRevision(group: BuildingWithParts): string {
+  const sorted = [group.building, ...group.parts.slice().sort((a, b) => a.id.localeCompare(b.id))];
+  const snapshot = JSON.stringify(
+    sorted.map(({ id, properties, polygons }) => [
+      id,
+      properties.version,
+      !!properties.locally_modified,
+      polygons,
+      Object.entries(tagsOf(properties)).sort(([a], [b]) => a.localeCompare(b)),
+    ]),
+  );
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < snapshot.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(snapshot.charCodeAt(i))) * 0x100000001b3n);
+  }
+  return hash.toString(16);
 }
 
 const shapes: readonly string[] = ["flat", ...ROOF_SHAPES];
@@ -102,24 +166,64 @@ function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
   return result;
 }
 
+const heightText = new Intl.NumberFormat("en", {
+  useGrouping: false,
+  maximumSignificantDigits: 15,
+});
+
+function roundedTags(element: BuildingElement, step: number): Tags {
+  const tags = tagsOf(element.properties);
+  const changes: Tags = {};
+  for (const key of ["height", "min_height", "roof:height"]) {
+    const metres = parseMeters(tags[key]);
+    if (metres === undefined) continue;
+    const steps = metres / step;
+    const count = Math.round(steps + Number.EPSILON * Math.abs(steps));
+    if (!Number.isSafeInteger(count) || !Number.isFinite(count * step))
+      throw Error(`${element.id}: the rounding step cannot represent ${key}.`);
+    const value = heightText.format(count === 0 ? 0 : count * step);
+    if (+value !== metres) changes[key] = value;
+  }
+  return changes;
+}
+
+function checkFinalTags(
+  features: FeatureCollection,
+  state: MaterializedEditState,
+  tagged: Set<string>,
+) {
+  const raw = new Map(
+    features.features.map((feature) => [feature.properties?.id, feature.properties]),
+  );
+  for (const id of tagged) {
+    const drawn = state.createdParts[id];
+    const tags = drawn
+      ? tagsOf(drawn.properties)
+      : mergeTags(tagsOf(raw.get(id) ?? undefined), state.edits[id]?.changed);
+    const conflict = tagConflict(id, tags);
+    if (conflict) throw Error(conflict);
+  }
+}
+
 /** Stage the whole batch off-screen. No change reaches the map until the last check passes. */
 export function planGatewayEdits(
   features: FeatureCollection,
-  selection: BuildingSelection,
+  selection: BuildingWithParts,
   before: MaterializedEditState,
   nextId: number,
-  operations: GatewayOperation[],
+  operations: PartOperation[],
   /** Why a footprint can't be discarded on its own; the UI's Revert uses the same rule. */
   revertReason: (id: string) => string | null = () => null,
+  stage?: { refs: Map<string, string>; tagged: Set<string> },
 ) {
   if (!Array.isArray(operations) || !operations.length) throw Error("No operations.");
-  const { building, parts } = applyEditsToSelection(selection, before.edits);
+  const { building, parts } = selection;
   const elements = new Map([building, ...parts].map((e) => [e.id, e]));
   const edits = { ...before.edits },
     createdParts = { ...before.createdParts },
     geometryEdits = { ...before.geometryEdits };
   const created: string[] = [];
-  const tagged = new Set<string>();
+  const tagged = stage?.tagged ?? new Set<string>();
   const outlines: Record<string, EditableGeometry> = {};
   const setTags = (element: BuildingElement, tags: Tags) => {
     const { id, properties } = element;
@@ -147,17 +251,26 @@ export function planGatewayEdits(
     if (op.action === "create_part") {
       const id = drawnRef("way", nextId++);
       const geometry = checkedGeometry(building, op.geometry);
-      const defaults = parts.length
-        ? inheritedPartTags(building.properties)
-        : firstPartTags(building.properties);
+      // Each operation sees earlier tag edits, while Revert keeps the original OSM values.
+      const parent = {
+        ...building.properties,
+        tags: mergeTags(tagsOf(building.properties), edits[building.id]?.changed),
+      };
+      const defaults = parts.length ? inheritedPartTags(parent) : firstPartTags(parent);
       const tags = mergeTags({}, { ...defaults, ...(op.tags ? checkedTags(op.tags) : {}) });
       createdParts[id] = createPartFeature(id, building.id, geometry, tags);
       outlines[id] = geometry;
+      elements.set(id, {
+        id,
+        properties: createdParts[id].properties,
+        polygons: toFootprints(geometry),
+      });
+      if (stage && op.ref !== undefined) bindRef(stage.refs, op.ref, id);
       created.push(id);
       tagged.add(id);
       continue;
     }
-    const element = op.id && elements.get(op.id);
+    const element = op.id && elements.get(resolveRef(stage?.refs, op.id));
     if (!element) throw Error("Unknown target in selected building: " + op.id);
     const id = element.id;
     if (op.action === "set_tags") {
@@ -168,7 +281,7 @@ export function planGatewayEdits(
     if (!createdParts[id] || createdParts[id].properties.parent_id !== building.id)
       throw Error("Only locally drawn parts can be reshaped or removed.");
     const blocked = revertReason(id);
-    if (blocked) throw Error(blocked);
+    if (blocked && before.createdParts[id]) throw Error(blocked);
     if (op.action === "remove_part") {
       delete createdParts[id];
       delete edits[id];
@@ -181,7 +294,7 @@ export function planGatewayEdits(
       outlines[id] = geometry;
     } else throw Error("Unsupported operation.");
   }
-  if (created.length && !parts.length)
+  if (created.some((id) => createdParts[id]) && !parts.length)
     setTags(building, Object.fromEntries(PART_ROOF_KEYS.map((key) => [key, ""])));
   if (Object.keys(outlines).length) {
     // Share junctions in both directions, including between two newly drawn parts.
@@ -211,16 +324,189 @@ export function planGatewayEdits(
         };
     }
   }
-  const raw = new Map([selection.building, ...selection.parts].map((e) => [e.id, e]));
-  for (const id of tagged) {
-    const tags = createdParts[id]
-      ? tagsOf(createdParts[id].properties)
-      : mergeTags(tagsOf(raw.get(id)?.properties), edits[id]?.changed);
-    const conflict = tagConflict(id, tags);
-    if (conflict) throw Error(conflict);
-  }
   const state = { edits, geometryEdits, createdParts };
+  if (!stage) checkFinalTags(features, state, tagged);
   const issue = geometryTransactionIssue(features, before, state);
   if (issue) throw Error(issue);
-  return { state, created };
+  return { state, created: created.filter((id) => createdParts[id]), nextId };
+}
+
+function bindRef(refs: Map<string, string>, name: string, id: string) {
+  if (typeof name !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(name))
+    throw Error(
+      "Use a reference name beginning with a letter, with up to 64 letters, digits, underscores or hyphens.",
+    );
+  if (refs.has(name)) throw Error(`Duplicate part reference $${name}.`);
+  refs.set(name, id);
+}
+
+function resolveRef(refs: Map<string, string> | undefined, id: string) {
+  if (typeof id !== "string") throw Error("Use a building ID or a named part reference.");
+  if (!id.startsWith("$")) return id;
+  const resolved = refs?.get(id.slice(1));
+  if (!resolved)
+    throw Error(`Unknown part reference ${id}. Refer to an earlier operation in this batch.`);
+  return resolved;
+}
+
+function bindOutputs(
+  refs: Map<string, string>,
+  names: (string | null)[] | undefined,
+  ids: string[],
+) {
+  if (names === undefined) return;
+  if (!Array.isArray(names) || names.length > ids.length)
+    throw Error(
+      `The operation created ${ids.length} part(s), fewer than the provided reference slots.`,
+    );
+  names.forEach((name, index) => {
+    if (name !== null) bindRef(refs, name, ids[index]);
+  });
+}
+
+function isPartOperation(op: GatewayOperation): op is PartOperation {
+  return ["create_part", "replace_outline", "remove_part", "set_tags"].includes(op.action);
+}
+
+/** Check all guards against the same snapshot, then stage in order without touching editor state. */
+export function planGatewayBatch(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  nextId: number,
+  batches: GatewayBatch[],
+  revertReason?: (id: string) => string | null,
+) {
+  if (!Array.isArray(batches) || !batches.length || batches.length > 25)
+    throw Error("Provide 1 to 25 building batches.");
+  const initial = gatewayLookup(features, before);
+  const seen = new Set<string>();
+  for (const { building, revision, operations } of batches) {
+    if (typeof building !== "string" || seen.has(building))
+      throw Error("Use one batch per building ID.");
+    seen.add(building);
+    if (!Array.isArray(operations) || operations.length === 0 || operations.length > 200)
+      throw Error("Provide 1 to 200 operations per building.");
+    const group = gatewayTarget(initial, building);
+    if (
+      revision !== undefined ||
+      batches.length > 1 ||
+      operations.some((op) => !isPartOperation(op))
+    ) {
+      if (revision !== gatewayRevision(applyEditsToBuilding(group, before.edits)))
+        throw Error(`${building}: stale or missing revision. Read get_building or get_area again.`);
+    }
+  }
+
+  let state = before;
+  const tagged = new Set<string>();
+  const results: { building: string; created: string[]; refs: Record<string, string> }[] = [];
+  for (const batch of batches) {
+    const created: string[] = [];
+    const refs = new Map<string, string>();
+    const frame = metricFrame(gatewayTarget(initial, batch.building).building);
+    let queued: PartOperation[] = [];
+    const target = () => gatewayTarget(gatewayLookup(features, state), batch.building);
+    const flush = () => {
+      if (!queued.length) return;
+      const plan = planGatewayEdits(features, target(), state, nextId, queued, revertReason, {
+        refs,
+        tagged,
+      });
+      ({ state, nextId } = plan);
+      created.push(...plan.created);
+      queued = [];
+    };
+    for (const op of batch.operations) {
+      if (isPartOperation(op)) {
+        queued.push(op);
+        continue;
+      }
+      flush();
+      const raw = target();
+      const { building, parts } = applyEditsToBuilding(raw, state.edits);
+      const element = (id: string) => {
+        const resolved = resolveRef(refs, id);
+        const found = [building, ...parts].find((item) => item.id === resolved);
+        if (!found) throw Error("Unknown target in selected building: " + id);
+        return found;
+      };
+      if (op.action === "update_outline") {
+        state = reshapeOutline(
+          features,
+          state,
+          op.id === undefined ? building : element(op.id),
+          op.change,
+          frame,
+        );
+      } else if (op.action === "move_part_boundary") {
+        if (!Array.isArray(op.parts) || op.parts.length !== 2)
+          throw Error("Provide two different part IDs.");
+        const first = element(op.parts[0]);
+        const second = element(op.parts[1]);
+        if (first.id === second.id || first.id === building.id || second.id === building.id)
+          throw Error("Provide two different part IDs.");
+        state = movePartBoundary(features, state, [first, second], op.edge, op.offset, frame);
+      } else if (op.action === "round_heights") {
+        const step = op.step ?? DEFAULT_HEIGHT_STEP;
+        if (!Number.isFinite(step) || step <= 0)
+          throw Error("The height step must be positive and finite.");
+        if (op.ids !== undefined && (!Array.isArray(op.ids) || !op.ids.length))
+          throw Error("Provide at least one target ID or omit ids to round the whole building.");
+        for (const item of op.ids?.map(element) ?? [building, ...parts]) {
+          const tags = roundedTags(item, step);
+          if (Object.keys(tags).length) queued.push({ action: "set_tags", id: item.id, tags });
+        }
+        flush();
+      } else if (op.action === "split_building" || op.action === "add_part") {
+        let plan;
+        if (op.action === "split_building") {
+          let reason = "The cut could not be applied.";
+          if (op.closed !== undefined && typeof op.closed !== "boolean")
+            throw Error("closed must be a boolean.");
+          const closed = op.closed ?? false;
+          const path = cutPath(building, parts, op.path, closed, frame);
+          const result = sliceBuilding(building, parts, path, closed, (message) => {
+            reason = message;
+          });
+          if (!result) throw Error(reason);
+          plan = planSliceGeometry(state, building, parts, result, nextId);
+        } else {
+          const path = exteriorPath(building, op.path, frame);
+          const result = addPartToBuilding(building, parts.length, path);
+          if (!result)
+            throw Error(
+              "The new part must stay outside and share a boundary segment with the building outline.",
+            );
+          plan = planAddPartGeometry(
+            state,
+            building,
+            parts,
+            result,
+            [path[0], path[path.length - 1]],
+            nextId,
+          );
+        }
+        const ids: string[] = [];
+        for (; nextId < plan.nextPartId; nextId++) ids.push(drawnRef("way", nextId));
+        bindOutputs(refs, op.refs, ids);
+        created.push(...ids);
+        if (!parts.length) {
+          const clear = Object.fromEntries(PART_ROOF_KEYS.map((key) => [key, ""]));
+          queued.push({ action: "set_tags", id: building.id, tags: clear });
+          flush();
+        }
+        state = { ...state, geometryEdits: plan.geometryEdits, createdParts: plan.createdParts };
+      } else throw Error("Unsupported operation.");
+    }
+    flush();
+    results.push({
+      building: batch.building,
+      created: created.filter((id) => state.createdParts[id]),
+      refs: Object.fromEntries([...refs].filter(([, id]) => state.createdParts[id])),
+    });
+  }
+  checkFinalTags(features, state, tagged);
+  const problem = geometryTransactionIssue(features, before, state);
+  if (problem) throw Error(problem);
+  return { state, results, nextId };
 }

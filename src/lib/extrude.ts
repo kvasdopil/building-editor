@@ -1,3 +1,5 @@
+import { sampleRoofSurfaces } from "./roof-sampling";
+import type { SurfaceGrid } from "./surface-grid";
 import * as THREE from "three";
 import { elementBounds, pointInRing, type Bounds } from "./geometry";
 import { levelHeight, verticalExtent } from "./heights";
@@ -282,6 +284,52 @@ function extrudeBuildingWithParts(
     }
   }
   return { group, elements: objects, pickTargets };
+}
+
+/** Sample the viewport's meshes, retaining the entity ID for support checks. */
+export function renderedRoofSampler(entity: BuildingWithParts, grid: SurfaceGrid) {
+  const { lon0, lat0, theta } = grid.frame;
+  const { pickTargets } = extrudeBuildingWithParts(
+    entity,
+    makeProjector([lon0, lat0]),
+    () => 0,
+    0,
+    0,
+  );
+  const surfaces: {
+    entity: string;
+    positions: Float32Array;
+    indices?: Uint16Array | Uint32Array;
+  }[] = [];
+  const materials = new Set<THREE.Material>();
+  for (const target of pickTargets) {
+    const id: unknown = target.userData.entityId;
+    if (typeof id !== "string") continue;
+    target.traverse((object) => {
+      if (!(object instanceof THREE.Mesh || object instanceof THREE.LineSegments)) return;
+      const geometry: THREE.BufferGeometry = object.geometry;
+      const material: THREE.Material | THREE.Material[] = object.material;
+      for (const item of Array.isArray(material) ? material : [material]) materials.add(item);
+      const positions = geometry.getAttribute("position").array;
+      const indices = geometry.getIndex()?.array;
+      if (object instanceof THREE.Mesh && positions instanceof Float32Array) {
+        surfaces.push({
+          entity: id,
+          positions,
+          indices:
+            indices instanceof Uint32Array || indices instanceof Uint16Array ? indices : undefined,
+        });
+      }
+      geometry.dispose();
+    });
+  }
+  for (const material of materials) material.dispose();
+  return (include?: (id: string) => boolean) =>
+    sampleRoofSurfaces(
+      include ? surfaces.filter(({ entity: id }) => include(id)) : surfaces,
+      grid.points,
+      theta,
+    );
 }
 
 function footprintCenter(element: BuildingElement): LngLat {

@@ -133,6 +133,7 @@ interface GridPoints {
   vs: Float32Array;
   /** Absolute height in the survey's published orthometric metres. */
   zs: Float32Array;
+  classes: Uint8Array;
 }
 
 /** Everything needed to turn a grid-frame (u, v) back into lon/lat. */
@@ -252,7 +253,11 @@ function boxSum(grid: Float64Array, columns: number, rows: number): Float64Array
  * Build the aligned cell raster for one building's outline over its cloud.
  * Returns null when there is nothing to grid — no rings, or no points.
  */
-export function buildSurfaceGrid(cloud: LidarCloud, polygons: Footprint[]): SurfaceGrid | null {
+export function buildSurfaceGrid(
+  cloud: LidarCloud,
+  polygons: Footprint[],
+  allowUnfitted = false,
+): SurfaceGrid | null {
   const lonLatRings = polygons.flatMap((polygon) => [polygon.outer, ...polygon.holes]);
   if (lonLatRings.length === 0 || cloud.count === 0) return null;
 
@@ -308,6 +313,7 @@ export function buildSurfaceGrid(cloud: LidarCloud, polygons: Footprint[]): Surf
   // search can widen when the near ring holds too few.
   const groundLevels: { distance: number; z: number }[] = [];
   // The same returns that feed the moments, kept for the roof fitting.
+  const pointClasses: number[] = [];
   const pointUs: number[] = [];
   const pointVs: number[] = [];
   const pointZs: number[] = [];
@@ -329,6 +335,7 @@ export function buildSurfaceGrid(cloud: LidarCloud, polygons: Footprint[]): Surf
     if (u < uMin || u >= uMin + columns * cell || v < vMin || v >= vMin + rows * cell) continue;
     if (!insideRings(rings, u, v) || distanceToRings(rings, u, v) < EDGE_MARGIN_M) continue;
     pointUs.push(u);
+    pointClasses.push(classOf(cloud.classes[i]));
     pointVs.push(v);
     pointZs.push(cloud.z[i]);
     const z = cloud.z[i] - cloud.groundZ;
@@ -392,7 +399,12 @@ export function buildSurfaceGrid(cloud: LidarCloud, polygons: Footprint[]): Surf
     if (height[at] < low) low = height[at];
     if (height[at] > high) high = height[at];
   }
-  if (low === Infinity) return null;
+  if (low === Infinity) {
+    // Residual scoring uses isolated individual returns even when the survey
+    // is too sparse to fit a continuous surface.
+    if (!allowUnfitted || pointZs.length === 0) return null;
+    low = high = ground;
+  }
 
   const frame: GridFrame = { lon0, lat0, cosLat, theta, uMin, vMin };
   const cornerLonLat = (u: number, v: number): LngLat => gridToLonLat(frame, u, v);
@@ -420,6 +432,7 @@ export function buildSurfaceGrid(cloud: LidarCloud, polygons: Footprint[]): Surf
     points: {
       count: pointUs.length,
       us: Float32Array.from(pointUs),
+      classes: Uint8Array.from(pointClasses),
       vs: Float32Array.from(pointVs),
       zs: Float32Array.from(pointZs),
     },

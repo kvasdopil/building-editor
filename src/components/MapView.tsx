@@ -21,7 +21,9 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { BuildingPanel } from "./BuildingPanel";
 import { ChangesSidebar } from "./ChangesSidebar";
 import { useAiGateway } from "@/lib/use-ai-gateway";
-import { planGatewayEdits } from "@/lib/gateway-edits";
+import { gatewayRevision, planGatewayBatch } from "@/lib/gateway-edits";
+import { deleteOutlineNode, edgeId, metricFrame } from "@/lib/gateway-geometry";
+import { movePartBoundary, partAcrossEdge, preparePartBoundary } from "@/lib/part-boundary";
 import { SubmitDialog } from "./SubmitDialog";
 import {
   EDGE_SNAP_PIXELS,
@@ -39,11 +41,13 @@ import { addPartToBuilding } from "@/lib/add-part";
 import { type MaterializedEditState, useEditHistory } from "@/lib/edit-history";
 import {
   geometryTransactionIssue,
+  planAddPartGeometry,
   planGeometryGesture,
   planSliceGeometry,
 } from "@/lib/geometry-transaction";
 import { installDevRafShim } from "@/lib/dev-raf-shim";
 import {
+  applyEditsToBuilding,
   applyEditsToFeatureCollection,
   applyEditsToSelection,
   type EditMap,
@@ -93,7 +97,7 @@ import {
   weldVerticesIntoGeometries,
 } from "@/lib/geometry-edits";
 import { createTileLoader, type LoaderStatus, type TileLoader } from "@/lib/osm/client";
-import { drawnId, drawnRef, parseOsmRef } from "@/lib/osm/ref";
+import { drawnId, parseOsmRef } from "@/lib/osm/ref";
 import { relationMemberWays } from "@/lib/osm/member-way";
 import { NODE_REUSE_METERS } from "@/lib/osm/nodes";
 import {
@@ -757,6 +761,12 @@ interface NodeDrag {
 
 /** A whole stretch of wall being dragged, with every footprint that shares it. */
 interface EdgeDrag {
+  shared?: {
+    sibling: BuildingElement;
+    edge: string;
+    project: (offset: [number, number]) => LngLat[];
+    offsetVector: (distance: number) => [number, number];
+  };
   /** The run's nodes as they stood when the drag began, in ring order. */
   originalCoordinates: LngLat[];
   /** Where they sit now; absent until the pointer has moved. */
@@ -891,6 +901,7 @@ interface EdgeRun {
   normal: [number, number];
   /** The grabbed segment's midpoint, which is where Add node mode grabs it. */
   midpoint: LngLat;
+  edge: string;
 }
 
 function edgeRunFor(selection: BuildingSelection, segment: SelectionSegment): EdgeRun | null {
@@ -910,6 +921,7 @@ function edgeRunFor(selection: BuildingSelection, segment: SelectionSegment): Ed
     coordinates: run.map((index) => nodes[index]),
     normal,
     midpoint: [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2],
+    edge: edgeId(start, end),
   };
 }
 
@@ -2191,6 +2203,31 @@ export function MapView() {
     },
     [],
   );
+  const publishDrawingGeometry = useCallback(
+    (
+      targetId: string,
+      nextGeometryEdits: GeometryEditMap,
+      nextCreatedParts: CreatedPartMap,
+      bearing: number,
+    ) => {
+      geometryEditsRef.current = nextGeometryEdits;
+      createdPartsRef.current = nextCreatedParts;
+      setGeometryEdits(nextGeometryEdits);
+      setCreatedParts(nextCreatedParts);
+      refreshDisplayedFeatures(nextGeometryEdits, nextCreatedParts);
+      const nextSelection = selectFromLocalGeometry(
+        liveFeaturesRef.current,
+        targetId,
+        nextGeometryEdits,
+        nextCreatedParts,
+      );
+      if (nextSelection) {
+        setSelectionBearing(bearing);
+        setSelection(nextSelection);
+      }
+    },
+    [refreshDisplayedFeatures],
+  );
   const editHistoryBlocked =
     cutHoleActive ||
     sliceActive ||
@@ -2199,35 +2236,92 @@ export function MapView() {
     dragActiveRef.current ||
     editHistory.grouping;
 
+  const readAiDraft = () => {
+    if (!editHistory.ready) throw Error("The local draft is still loading.");
+    const selected = selectionRef.current;
+    return {
+      features: liveFeaturesRef.current,
+      state: {
+        edits: editsRef.current,
+        geometryEdits: geometryEditsRef.current,
+        createdParts: createdPartsRef.current,
+      },
+      nextId: nextPartIdRef.current,
+      geometryRevertReason,
+      selected: selected?.selected.id,
+      parent: selected?.building.id,
+    };
+  };
   useAiGateway({
-    selection: editHistory.ready ? selection : null,
-    edits: edits.edits,
-    apply(operations) {
-      if (!selection || editHistoryBlocked || dragActiveRef.current || submitOpen)
+    read: readAiDraft,
+    apply(batches) {
+      if (editHistoryBlocked || dragActiveRef.current || submitOpen)
         throw Error("Finish the active edit or review first.");
-      const { state, created } = planGatewayEdits(
-        liveFeaturesRef.current,
-        selection,
-        pendingState,
-        nextPartIdRef.current,
-        operations,
-        geometryRevertReason,
+      const draft = readAiDraft();
+      const { state, results, nextId } = planGatewayBatch(
+        draft.features,
+        draft.state,
+        draft.nextId,
+        batches,
+        draft.geometryRevertReason,
       );
+      nextPartIdRef.current = nextId;
       applyHistoryState(state);
-      if (createdParts[selection.selected.id] && !state.createdParts[selection.selected.id]) {
+      if (
+        draft.parent &&
+        draft.selected &&
+        draft.state.createdParts[draft.selected] &&
+        !state.createdParts[draft.selected]
+      ) {
         setSelection(
           selectFromLocalGeometry(
-            liveFeaturesRef.current,
-            selection.building.id,
+            draft.features,
+            draft.parent,
             state.geometryEdits,
             state.createdParts,
           ),
         );
       }
       setNotice("Applied local building edits");
-      return created;
+      return results;
     },
   });
+
+  const roundSelectedHeights = (step: number): string | null => {
+    if (editHistoryBlocked || dragActiveRef.current || submitOpen)
+      return "Finish the active edit or review first.";
+    const selected = selectionRef.current;
+    if (!selected) return "Select a building or part first.";
+    try {
+      const draft = readAiDraft();
+      const model = applyEditsToBuilding(selected, draft.state.edits);
+      const { state } = planGatewayBatch(
+        draft.features,
+        draft.state,
+        draft.nextId,
+        [
+          {
+            building: model.building.id,
+            revision: gatewayRevision(model),
+            operations: [
+              {
+                action: "round_heights",
+                step,
+                ids:
+                  selected.selected.id === model.building.id ? undefined : [selected.selected.id],
+              },
+            ],
+          },
+        ],
+        geometryRevertReason,
+      );
+      applyHistoryState(state);
+      setNotice("Rounded heights");
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : "Could not round heights.";
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2752,21 +2846,7 @@ export function MapView() {
       };
     }
     if (!acceptGeometryTransaction(nextGeometryEdits, nextCreatedParts)) return;
-    geometryEditsRef.current = nextGeometryEdits;
-    createdPartsRef.current = nextCreatedParts;
-    setGeometryEdits(nextGeometryEdits);
-    setCreatedParts(nextCreatedParts);
-    refreshDisplayedFeatures(nextGeometryEdits, nextCreatedParts);
-    const nextSelection = selectFromLocalGeometry(
-      liveFeaturesRef.current,
-      targetId,
-      nextGeometryEdits,
-      nextCreatedParts,
-    );
-    if (nextSelection) {
-      setSelectionBearing(map.getBearing());
-      setSelection(nextSelection);
-    }
+    publishDrawingGeometry(targetId, nextGeometryEdits, nextCreatedParts, map.getBearing());
     updateHoleDraft(EMPTY_HOLE_DRAFT);
     setCutHoleActive(false);
     setNotice(
@@ -2774,7 +2854,7 @@ export function MapView() {
         ? "Building footprint cut"
         : `Building footprint and ${partCuts.size} underlying ${partCuts.size === 1 ? "part" : "parts"} cut`,
     );
-  }, [acceptGeometryTransaction, refreshDisplayedFeatures, updateHoleDraft]);
+  }, [acceptGeometryTransaction, publishDrawingGeometry, updateHoleDraft]);
 
   const finishSliceDrawing = useCallback(() => {
     const map = mapRef.current;
@@ -2833,21 +2913,7 @@ export function MapView() {
     if (!acceptGeometryTransaction(nextGeometryEdits, nextCreatedParts)) return;
     nextPartIdRef.current = nextPartId;
     if (target.parts.length === 0) clearTransferredRoofTags(target.building);
-    geometryEditsRef.current = nextGeometryEdits;
-    createdPartsRef.current = nextCreatedParts;
-    setGeometryEdits(nextGeometryEdits);
-    setCreatedParts(nextCreatedParts);
-    refreshDisplayedFeatures(nextGeometryEdits, nextCreatedParts);
-    const nextSelection = selectFromLocalGeometry(
-      liveFeaturesRef.current,
-      targetId,
-      nextGeometryEdits,
-      nextCreatedParts,
-    );
-    if (nextSelection) {
-      setSelectionBearing(map.getBearing());
-      setSelection(nextSelection);
-    }
+    publishDrawingGeometry(targetId, nextGeometryEdits, nextCreatedParts, map.getBearing());
     sliceBoundaryCacheRef.current = null;
     updateSliceDraft(EMPTY_SLICE_DRAFT);
     setSliceActive(false);
@@ -2857,7 +2923,7 @@ export function MapView() {
   }, [
     acceptGeometryTransaction,
     clearTransferredRoofTags,
-    refreshDisplayedFeatures,
+    publishDrawingGeometry,
     updateSliceDraft,
   ]);
 
@@ -2894,74 +2960,23 @@ export function MapView() {
         return;
       }
 
-      const previousOverride = geometryEditsRef.current[targetId];
-      const nextGeometryEdits: GeometryEditMap = {
-        ...geometryEditsRef.current,
-        [targetId]: {
-          geometry: result.outline,
-          kind: "add-part",
-          movedNodes: previousOverride?.movedNodes,
-        },
-      };
-      const nextCreatedParts = { ...createdPartsRef.current };
-      const additions = result.base ? [result.base, result.addition] : [result.addition];
-      const createdIds: string[] = [];
-      let nextPartId = nextPartIdRef.current;
-      for (const addition of additions) {
-        const id = drawnRef("way", nextPartId++);
-        createdIds.push(id);
-        nextCreatedParts[id] = createPartFeature(id, targetId, addition.geometry, addition.tags);
-      }
-
-      // The two attachment points belong to every part wall that follows the
-      // same outline edge, not only to the expanded building and the new part.
-      // Weld them locally now so an existing sibling (or the new base part)
-      // references the same nodes in the upload rather than merely crossing
-      // them at coincident coordinates.
-      const candidates = Object.fromEntries([
-        ...target.parts.map((part) => [part.id, geometryOf(part)] as const),
-        ...createdIds.map(
-          (id) => [id, nextCreatedParts[id].geometry] as [string, EditableGeometry],
-        ),
-      ]);
-      const welds = weldVerticesIntoGeometries({
-        candidates,
-        // These are the exact snapped attachment points, including a point that
-        // was already a node of another element but not yet of this part.
-        points: [nodes[0], nodes[nodes.length - 1]],
-        tolerance: NODE_REUSE_METERS,
-      });
-      for (const [id, geometry] of Object.entries(welds)) {
-        const created = nextCreatedParts[id];
-        if (created) nextCreatedParts[id] = { ...created, geometry };
-        else {
-          const previous = nextGeometryEdits[id];
-          nextGeometryEdits[id] = {
-            geometry,
-            kind: previous?.kind ?? "glue",
-            movedNodes: previous?.movedNodes,
-          };
-        }
-      }
+      const {
+        geometryEdits: nextGeometryEdits,
+        createdParts: nextCreatedParts,
+        nextPartId,
+      } = planAddPartGeometry(
+        { geometryEdits: geometryEditsRef.current, createdParts: createdPartsRef.current },
+        target.building,
+        target.parts,
+        result,
+        [nodes[0], nodes[nodes.length - 1]],
+        nextPartIdRef.current,
+      );
 
       if (!acceptGeometryTransaction(nextGeometryEdits, nextCreatedParts)) return;
       nextPartIdRef.current = nextPartId;
       if (target.parts.length === 0) clearTransferredRoofTags(target.building);
-      geometryEditsRef.current = nextGeometryEdits;
-      createdPartsRef.current = nextCreatedParts;
-      setGeometryEdits(nextGeometryEdits);
-      setCreatedParts(nextCreatedParts);
-      refreshDisplayedFeatures(nextGeometryEdits, nextCreatedParts);
-      const nextSelection = selectFromLocalGeometry(
-        liveFeaturesRef.current,
-        targetId,
-        nextGeometryEdits,
-        nextCreatedParts,
-      );
-      if (nextSelection) {
-        setSelectionBearing(map.getBearing());
-        setSelection(nextSelection);
-      }
+      publishDrawingGeometry(targetId, nextGeometryEdits, nextCreatedParts, map.getBearing());
       addPartBoundaryCacheRef.current = null;
       updateAddPartDraft(EMPTY_ADD_PART_DRAFT);
       setAddPartActive(false);
@@ -2972,7 +2987,7 @@ export function MapView() {
     [
       acceptGeometryTransaction,
       clearTransferredRoofTags,
-      refreshDisplayedFeatures,
+      publishDrawingGeometry,
       updateAddPartDraft,
     ],
   );
@@ -3667,6 +3682,18 @@ export function MapView() {
     const referenceNodes = lod1Visible ? lod1Nodes(lod1Match) : [];
     let drag: NodeDrag | null = null;
     let edgeDrag: EdgeDrag | null = null;
+    const suppressNextSelectionClick = () => {
+      suppressSelectionClickRef.current = true;
+      setTimeout(() => {
+        suppressSelectionClickRef.current = false;
+      }, 0);
+    };
+    let hoveredNode: LngLat | null = null;
+    const draftState = () => ({
+      edits: editsRef.current,
+      geometryEdits: geometryEditsRef.current,
+      createdParts: createdPartsRef.current,
+    });
 
     /** Put the map back on the last committed geometry, discarding a preview. */
     const restorePreview = () => {
@@ -3856,9 +3883,22 @@ export function MapView() {
       const offset = east * normalEast + north * normalNorth;
       const offsetLng = (offset * normalEast) / (METERS_PER_DEG_LAT * cosLat);
       const offsetLat = (offset * normalNorth) / METERS_PER_DEG_LAT;
-      const coordinates = active.originalCoordinates.map((node): LngLat =>
-        roundToOsmGrid([node[0] + offsetLng, node[1] + offsetLat]),
-      );
+      let coordinates: LngLat[];
+      if (active.shared) {
+        try {
+          coordinates = active.shared.project(active.shared.offsetVector(offset));
+        } catch (error) {
+          edgeDrag = { ...active, coordinates: null };
+          restorePreview();
+          setEdgeHover(null);
+          setNotice(error instanceof Error ? error.message : "Invalid wall position.");
+          return;
+        }
+      } else {
+        coordinates = active.originalCoordinates.map((node): LngLat =>
+          roundToOsmGrid([node[0] + offsetLng, node[1] + offsetLat]),
+        );
+      }
       const moves = new Map(
         active.originalCoordinates.map((node, index) => [coordinateKey(node), coordinates[index]]),
       );
@@ -3885,16 +3925,32 @@ export function MapView() {
       const moved = finished.coordinates;
       if (!moved) return;
 
-      suppressSelectionClickRef.current = true;
-      setTimeout(() => {
-        suppressSelectionClickRef.current = false;
-      }, 0);
+      suppressNextSelectionClick();
 
       const moves = finished.originalCoordinates
         .map((from, index) => ({ from, to: moved[index] }))
         .filter((move) => coordinateKey(move.from) !== coordinateKey(move.to));
       if (moves.length === 0) {
         preview(finished.originalGeometries);
+        return;
+      }
+      if (finished.shared) {
+        const { sibling, edge, offsetVector } = finished.shared;
+        try {
+          const state = movePartBoundary(
+            liveFeaturesRef.current,
+            draftState(),
+            [selection.selected, sibling],
+            edge,
+            offsetVector(finished.offset),
+            metricFrame(selection.building),
+          );
+          applyHistoryState(state);
+          setNotice("Shared wall moved");
+        } catch (error) {
+          restorePreview();
+          setNotice(error instanceof Error ? error.message : "Could not move the shared wall.");
+        }
         return;
       }
       const affected = Object.keys(finished.geometries).length;
@@ -3916,18 +3972,54 @@ export function MapView() {
       if (addNodeActiveRef.current && !withinEdgeHandle(map, run.midpoint, event.point)) {
         return false;
       }
-      const originalGeometries: GeometryByEntity = {};
-      for (const node of run.coordinates) {
-        Object.assign(
-          originalGeometries,
-          geometriesSharingVertex(displayedFeaturesRef.current, node),
-        );
-      }
-      if (!originalGeometries[selection.selected.id]) {
-        originalGeometries[selection.selected.id] = currentGeometry();
+      const sibling =
+        selection.selected.id !== selection.building.id
+          ? partAcrossEdge(selection.selected, selection.parts, run.edge)
+          : undefined;
+      let shared: EdgeDrag["shared"];
+      let originalCoordinates = run.coordinates;
+      let originalGeometries: GeometryByEntity = {};
+      if (sibling) {
+        const frame = metricFrame(selection.building);
+        const { theta } = frame;
+        const [east, north] = run.normal;
+        try {
+          const wall = preparePartBoundary(
+            liveFeaturesRef.current,
+            draftState(),
+            [selection.selected, sibling],
+            run.edge,
+            frame,
+          );
+          originalGeometries = wall.affected;
+          originalCoordinates = wall.seam;
+          shared = {
+            sibling,
+            edge: run.edge,
+            project: wall.project,
+            offsetVector: (distance) => [
+              distance * (east * Math.cos(theta) + north * Math.sin(theta)),
+              distance * (north * Math.cos(theta) - east * Math.sin(theta)),
+            ],
+          };
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : "Cannot move this shared wall.");
+          return true;
+        }
+      } else {
+        for (const node of run.coordinates) {
+          Object.assign(
+            originalGeometries,
+            geometriesSharingVertex(displayedFeaturesRef.current, node),
+          );
+        }
+        if (!originalGeometries[selection.selected.id]) {
+          originalGeometries[selection.selected.id] = currentGeometry();
+        }
       }
       edgeDrag = {
-        originalCoordinates: run.coordinates,
+        shared,
+        originalCoordinates,
         coordinates: null,
         normal: run.normal,
         origin: [event.lngLat.lng, event.lngLat.lat],
@@ -3937,7 +4029,7 @@ export function MapView() {
       };
       dragActiveRef.current = true;
       setNodeHover(null);
-      setEdgeHover(run.coordinates);
+      setEdgeHover(originalCoordinates);
       map.dragPan.disable();
       canvas.style.cursor = "grabbing";
       map.on("mousemove", onEdgeDragMove);
@@ -3959,10 +4051,7 @@ export function MapView() {
 
       // A drag generates a click after mouseup in some browsers. Let the node
       // edit land without that click selecting whatever is under its new point.
-      suppressSelectionClickRef.current = true;
-      setTimeout(() => {
-        suppressSelectionClickRef.current = false;
-      }, 0);
+      suppressNextSelectionClick();
 
       const affected = Object.keys(finished.geometries).length;
       const action = finished.created
@@ -4002,22 +4091,48 @@ export function MapView() {
       setNotice("Drag cancelled");
       // The button is still down. Keep the click its release generates from
       // selecting whatever the pointer wandered over.
-      window.addEventListener(
-        "mouseup",
-        () => {
-          suppressSelectionClickRef.current = true;
-          setTimeout(() => {
-            suppressSelectionClickRef.current = false;
-          }, 0);
-        },
-        { once: true },
-      );
+      window.addEventListener("mouseup", suppressNextSelectionClick, { once: true });
     };
 
+    const canDeleteNode = () =>
+      live &&
+      !cutHoleActiveRef.current &&
+      !sliceActiveRef.current &&
+      !addPartActiveRef.current &&
+      !addNodeActiveRef.current &&
+      !photoAdjustActiveRef.current &&
+      !editHistory.grouping &&
+      !submitOpen &&
+      !dragActiveRef.current;
+    const deleteNode = (point: LngLat) => {
+      try {
+        const state = deleteOutlineNode(
+          liveFeaturesRef.current,
+          draftState(),
+          selection.selected,
+          coordinateKey(point),
+        );
+        applyHistoryState(state);
+        setNotice("Node deleted");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not delete the node.");
+      }
+    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || (!drag && !edgeDrag)) return;
+      if (event.key === "Escape" && (drag || edgeDrag)) {
+        event.preventDefault();
+        cancelDrag();
+        return;
+      }
+      if (event.key !== "Delete" || !hoveredNode || !canDeleteNode()) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input,textarea,select,dialog"))
+      )
+        return;
       event.preventDefault();
-      cancelDrag();
+      deleteNode(hoveredNode);
     };
 
     const onMouseDown = (event: MapMouseEvent) => {
@@ -4030,6 +4145,13 @@ export function MapView() {
       )
         return;
       const handle = nearestSelectionNode(map, selection, event.point);
+      if (handle && event.originalEvent.altKey && canDeleteNode()) {
+        event.preventDefault();
+        window.addEventListener("mouseup", suppressNextSelectionClick, { once: true });
+        deleteNode(handle.coordinates);
+        return;
+      }
+
       // A midpoint handle moves the whole wall it belongs to. Corner handles
       // still win, so a single node stays draggable where the two are close.
       if (!handle && startEdgeDrag(event)) {
@@ -4185,7 +4307,8 @@ export function MapView() {
         map.queryRenderedFeatures(event.point, {
           layers: ["live-building-fill", "live-part-fill"],
         }).length > 0;
-      setNodeHover(handle?.coordinates ?? null);
+      hoveredNode = handle?.coordinates ?? null;
+      setNodeHover(hoveredNode);
       // The highlight is the whole affordance: it shows up exactly where a
       // press would take the wall, and nowhere else.
       setEdgeHover(grabbable ? run.coordinates : null);
@@ -4197,6 +4320,7 @@ export function MapView() {
     };
 
     const clearNodeHover = () => {
+      hoveredNode = null;
       if (drag || edgeDrag) return;
       setNodeHover(null);
       setEdgeHover(null);
@@ -4240,7 +4364,10 @@ export function MapView() {
     acceptGeometryTransaction,
     addNodeActive,
     addPartActive,
+    applyHistoryState,
     cutHoleActive,
+    editHistory.grouping,
+    live,
     lod1Match,
     lod1Visible,
     mapReady,
@@ -4248,6 +4375,7 @@ export function MapView() {
     refreshDisplayedFeatures,
     selection,
     sliceActive,
+    submitOpen,
   ]);
 
   // Clear the transient hint on its own, so it never sticks around.
@@ -4858,6 +4986,7 @@ export function MapView() {
         initialHeading={selectionBearing}
         edits={edits}
         onEditTag={editEntityTag}
+        onRoundHeights={roundSelectedHeights}
         onLidarCloudChange={onLidarCloudChange}
         onLidarDifferences={onLidarDifferences}
         wantLidarDifferences={lidar && lidarColourMode === "diff"}

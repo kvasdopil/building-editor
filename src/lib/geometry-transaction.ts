@@ -1,6 +1,8 @@
 import type { FeatureCollection } from "geojson";
-import type { BuildingElement } from "./buildings";
+import type { AddPartResult } from "./add-part";
+import type { BuildingElement, LngLat } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
+import { elementFeature } from "./geometry";
 import {
   applyGeometryEdits,
   createPartFeature,
@@ -13,12 +15,30 @@ import {
   type NodeMove,
   recordNodeMoves,
   weldNewVertices,
+  weldVerticesIntoGeometries,
 } from "./geometry-edits";
 import { buildChangeset } from "./osm/changeset";
 import { buildNodeIndex, nodeAt, NODE_REUSE_METERS } from "./osm/nodes";
 import { coordinateKey, roundToOsmGrid } from "./osm/precision";
 import { drawnRef } from "./osm/ref";
 import type { sliceBuilding } from "./slice";
+
+function applyWelds(
+  geometryEdits: GeometryEditMap,
+  createdParts: CreatedPartMap,
+  welds: Record<string, EditableGeometry>,
+) {
+  for (const [id, geometry] of Object.entries(welds)) {
+    const created = createdParts[id];
+    if (created) createdParts[id] = { ...created, geometry };
+    else
+      geometryEdits[id] = {
+        ...geometryEdits[id],
+        geometry,
+        kind: geometryEdits[id]?.kind ?? "glue",
+      };
+  }
+}
 
 /** Materialize all Slice effects together, preserving existing node provenance. */
 export function planSliceGeometry(
@@ -58,16 +78,43 @@ export function planSliceGeometry(
     ],
     tolerance: NODE_REUSE_METERS,
   });
-  for (const [id, geometry] of Object.entries(welds)) {
-    const created = createdParts[id];
-    if (created) createdParts[id] = { ...created, geometry };
-    else
-      geometryEdits[id] = {
-        geometry,
-        kind: geometryEdits[id]?.kind ?? "glue",
-        movedNodes: geometryEdits[id]?.movedNodes,
-      };
+  applyWelds(geometryEdits, createdParts, welds);
+  return { geometryEdits, createdParts, nextPartId };
+}
+
+/** Stage Add part's new outline, new parts and shared attachment corners together. */
+export function planAddPartGeometry(
+  before: Pick<MaterializedEditState, "geometryEdits" | "createdParts">,
+  building: BuildingElement,
+  parts: BuildingElement[],
+  result: AddPartResult,
+  attachments: [LngLat, LngLat],
+  nextPartId: number,
+) {
+  const geometryEdits: GeometryEditMap = {
+    ...before.geometryEdits,
+    [building.id]: {
+      geometry: result.outline,
+      kind: "add-part",
+      movedNodes: before.geometryEdits[building.id]?.movedNodes,
+    },
+  };
+  const createdParts = { ...before.createdParts };
+  const additions = result.base ? [result.base, result.addition] : [result.addition];
+  const candidates: Record<string, EditableGeometry> = Object.fromEntries(
+    parts.map((part) => [part.id, elementFeature(part).geometry]),
+  );
+  for (const addition of additions) {
+    const id = drawnRef("way", nextPartId++);
+    createdParts[id] = createPartFeature(id, building.id, addition.geometry, addition.tags);
+    candidates[id] = addition.geometry;
   }
+  const welds = weldVerticesIntoGeometries({
+    candidates,
+    points: attachments,
+    tolerance: NODE_REUSE_METERS,
+  });
+  applyWelds(geometryEdits, createdParts, welds);
   return { geometryEdits, createdParts, nextPartId };
 }
 

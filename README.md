@@ -16,7 +16,9 @@ Browse a map, click a building or one of its parts, inspect it in 3D.
 
 - **Reshape**: at live-OSM zoom, every corner of the selected building or part is a black dot; a node carrying its own OSM tags is a white dot with a black outline, and an entrance (`entrance=*`) is a larger black disc with a white arrow in it. Within nine pixels a corner grows a purple halo and can be dragged. It snaps to every visible building or part node and edge: landing on a node merges the edited footprints onto that node, while landing on an edge inserts the node into every coincident wall, including the parent outline. A dragged node also snaps when any pair of its incident footprint edges reaches 90°, shown by a small purple right-angle square. Double-clicking an empty stretch of a ring adds the same shared corner to every coincident wall too. A freely moved corner shared with other loaded buildings and parts moves in all of them at once, and on upload the OSM **node itself moves** — so a fence, a path, or a neighbouring outline this editor never loaded keeps the corner too, instead of being left behind on an abandoned node.
 - **Add node**: with a live building or part selected, activate the plus-circle toolbar tool. Pressing an empty outer or inner footprint edge inserts a node into every coincident loaded wall and immediately starts dragging it; releasing without moving keeps it at the pressed edge position. Pressing an existing node starts the normal node drag and never creates a duplicate. Both kinds of drag include the same visible-boundary, LOD1 and right-angle snapping. Clicking another building or part selects it and retargets the still-active tool, while clicking the map background preserves the current selection. Escape abandons a drag in flight — corner or wall — discarding its preview and any node the gesture had just inserted; with no drag running it exits the mode. A newly inserted node remains a new OSM node even when it is moved during the same gesture; existing nodes retain the normal move/merge semantics.
+- **Delete a node**: hover a corner of the selected footprint and press Delete, or Alt/Option-click it. The editor keeps corners shared with other loaded footprints, tagged OSM nodes, and relation-member anchors. It rejects a deletion that would collapse or cross a ring.
 - **Move a wall**: hovering an edge of the selected footprint highlights the stretch of wall it belongs to in violet — that segment extended both ways for as long as the outline turns by no more than 15° at the node between, so a wall broken into several segments by party walls or a survey moves as one — and the cursor changes to show it can be dragged. The highlight is the whole affordance: nothing is drawn until you hover, and it appears exactly where a press would take the wall. Dragging slides the run along its own normal: the sideways component of the pointer's travel is the whole intent, and the component along the wall is discarded, so the wall stays parallel to where it was and only its distance changes. Every node of the run takes the same offset, including the same nodes in any other loaded footprint that shares them, so a party wall stays attached to its neighbour, and the notice names how far it moved. Corner handles keep priority. With no tool active the whole hovered edge grabs the wall; in Add node mode only the middle of a segment does, so the rest of the edge still inserts a node.
+- **Move a shared part wall**: drag the wall from either part. Its ends slide along the fixed perimeter of the pair where they meet it. Both parts receive identical junctions, and the editor rejects moves that change their combined coverage or create a new overlap.
 - **Cut hole**: at live-OSM zoom, select a building and activate the top toolbar tool, then place square nodes anywhere to draw a cutting mask; without a selection, the first node must be inside or snapped to the target building. Every visible building and part node attracts within nine screen pixels and every edge within twelve, reusing the exact snapped coordinate. Click the first node or press Enter to close a valid loop; Escape or pressing **Cut hole** again cancels the entire draft. A mask fully inside the footprint makes a hole, while one crossing its boundary clips that portion from the footprint. The map footprint and 3D extrusion update immediately, including visible vertical inner walls through the building's full height. The same area is subtracted from every underlying part, whether the part is an existing OSM element or was drawn locally. The building and affected parts turn purple and appear in the changes sidebar.
 - **Slice**: at live-OSM zoom, use the crosshair to start on any outer or interior building boundary and draw a straight or multi-node polyline to another boundary — which divides what it crosses — or start inside and draw a closed loop. When outlines share a wall, the already selected building is preferred as the target. An interior loop creates a new tower part covering the loop while the original `building=*` outline stays unchanged. If the building had no parts, it also creates one complete-footprint base part; otherwise its existing parts remain the base and only the tower is added. The tower copies the outline's `height` and `min_height` tags when available; those editable values determine how it stacks in 3D. A purple **X** previews an edge snap; a hollow square previews exact reuse of an existing footprint node, including hole and part nodes. Existing parts crossed by an open slice are split too. When that slice generates a base/remainder, only part groups connected to an outer or inner building boundary are cut out of it; isolated groups remain stacked over the base, while holes already present in the building outline remain holes. Escape or pressing **Slice** again cancels the draft.
 - **First parts own the roof**: when Slice or Add part divides an outline that had no parts, every generated part copies `roof:shape`, `roof:direction`, `roof:orientation`, and `roof:height`, and those tags are removed from the parent outline in the same pending change.
@@ -31,6 +33,7 @@ Browse a map, click a building or one of its parts, inspect it in 3D.
 - **External maps**: links at the bottom of the properties list open the selected building in Bing 3D, Google Maps satellite view, or OpenStreetMap. Bing follows the local camera's heading, tilt, and approximate range; Google Maps follows its target and approximate zoom; OpenStreetMap opens the selected OSM element. No third-party request is made until a link is opened.
 - **Linkable selection and view**: the URL hash carries both what is selected and how the map is being looked at, as `&`-separated segments — `/#way/42764754&normals&lines=1&lod1=0`. `/#way/42764754` opens the app on that building, selecting one writes its id back, and deselecting clears it. The view segments are `photos`, `lidar`, `height`, `normals` or `diff` (`map` is the default and is left out), plus `lines=1` to draw the LiDAR links (default off) and `lod1=0` to hide the LOD1 outline (default on). Only what differs from the defaults is written, so an ordinary link stays `/#way/42764754`. A LiDAR view needs a building, so it is honoured only when the hash also names one. Hash writes use `replaceState`, so the back button is not filled with buildings.
 - **Inspector**: below the 3D view the panel starts with the selected feature id, then lists every OSM tag on the selected building or part, with frequently edited height and roof properties grouped first. There is no separate building/part header or panel-level close/revert toolbar. A part's `building:part` row includes a parent control. Hovering `height`, `building:levels`, `min_height`, or `building:min_level` reveals a pencil; its modal saves with Enter and cancels with Escape. Horizontal handles adjust `height`, `min_height`, and `roof:height` in 0.5 m steps. Shaped roofs use a type select; gabled, gambrel, and round roofs add a `roof:orientation` select, while skillion roofs add a compass drag handle beside a clickable `roof:direction` degree value. Accepted values update the map and 3D view immediately. Pending edits are stored against that exact OSM entity; LOD1 advice remains building-outline only.
+- **Round heights**: choose **Round heights** in the inspector and enter a step in metres. The default is 0.5 m. Selecting a part rounds its explicit `height`, `min_height` and `roof:height` tags. Selecting the parent rounds those tags on the outline and all its parts in one undo step.
 - **Skillion direction**: a selected building or part with an effective `roof:shape=skillion` shows a purple, white-cased V over its footprint centroid. Its sharp corner points downhill. Without `roof:direction`, the slope is perpendicular to the longest side of the footprint's minimum-area bounding rectangle. Dragging the inspector compass toward any screen direction casts a matching ray from the centroid, finds the first footprint edge, and stores that edge's outward-facing normal as whole numeric degrees, so the modeled plane stays perpendicular to a real wall. Clicking the value opens the numeric editor for an exact manual bearing.
 - **Complex shaped roofs**: `roof:shape=hipped` uses an interior straight skeleton to turn the complete footprint into one equal-pitch roof. Concave L-, H- and T-shaped outlines form their own connected hips, ridges and valleys instead of being split into rectangular roofs; invalid skeletons fall back to the pyramidal surface rather than disappearing. `gabled` and `gambrel` build on the same skeleton once an outline turns inward, with the walls that would have carried a hip end suppressed, so every wing gets a ridge running out to its own gable wall; convex outlines and rectangles keep the bounding-rectangle construction byte for byte.
 - **Mansard roofs**: `roof:shape=mansard` uses that same complete-footprint straight skeleton, with a hard break at 30% of each face's run and 60% of its rise. The result has steep lower panels and shallow upper panels across complex outlines and holes, with the same pyramidal fallback when skeleton geometry is unavailable.
@@ -41,32 +44,72 @@ Browse a map, click a building or one of its parts, inspect it in 3D.
 
 ## WebMCP
 
-In browsers with `document.modelContext`, the map automatically registers three tools for the lifetime of the tab. Select a live building or part first.
+The editor automatically registers its tools with `document.modelContext` where available. The same
+handlers are always available on `window.mcp` and return plain JavaScript data. Edits use the
+browser-local draft and undo history. Submitting to OSM is a separate action in the editor UI.
 
-- `get_building({})` returns the parent and parts with effective tags and WGS84 GeoJSON.
-- `get_lidar({building: "way/24210110"})` returns survey points within the building bounds plus 3 m. Pass the returned `nextOffset` as `offset` until null. The survey elevation and nearby ground estimate are in metres. The 3D view also applies terrain alignment.
-- `apply_edits` accepts the parent ID and an ordered array of operations. Use `create_part` with a simple GeoJSON Polygon, `set_tags` with an element ID, or `replace_outline` and `remove_part` with an existing local part ID. Like Revert, those two refuse a part that shares pending geometry with its parent or siblings; that needs Undo in the editor. Supply height and roof tag values as strings. Each batch appears as one local undo step. When creating the first parts include the base coverage in the same batch.
+Start a reconstruction with `await window.mcp.get_instructions()` or the read-only WebMCP
+tool `get_instructions({})`. Both return the same [reconstruction guide](public/RECONSTRUCTION.md)
+as Markdown, including the recommended workflow and dry-run examples. No selection is needed.
+Use `window.mcp.listTools()` to inspect the available operations and their input schemas.
 
-```json
-{
-  "building": "way/24210110",
-  "operations": [{ "action": "set_tags", "id": "way/24210110", "tags": { "height": "35.5" } }]
-}
-```
+- `get_building({building})` returns the parent and parts with pending state, WGS84 GeoJSON and a
+  revision. Omit the argument to read the current selection.
+- `get_area({bbox, offset?, limit?})` returns matching loaded buildings and their parts and revisions.
+  Use `[west, south, east, north]` in WGS84 and follow `nextOffset`. Zoom to the target area at
+  live OSM zoom and keep the viewport steady while paging. Explicit reads and edits do not change
+  the map selection or fetch buildings outside the loaded tiles.
+- `get_lidar({building, offset?, limit?})` returns survey points within the building bounds plus
+  3 m. Follow `nextOffset` until null. Elevations and the nearby ground estimate are in metres.
+- `apply_edits({building, operations, revision?})` accepts `create_part`, `set_tags`, and
+  `replace_outline` or `remove_part` for local parts. When creating the first parts, include the
+  base coverage in the same batch. Replacing and removing local parts use the same guard as the
+  editor's Revert. Use `{batches: [{building, revision, operations}, ...]}` for multiple buildings in
+  one undo step. A stale revision or failed operation rejects the whole transaction. Give a
+  `create_part` a `ref: "west"` and use `id: "$west"` in later operations on that building. Slice
+  and Add part accept `refs` in creation order, with `null` to skip a slot. The result returns
+  the assigned OSM draft IDs under `refs`.
+- `update_outline({building, revision, id?, change})` supports
+  `{kind: "move_node", node, to}`, `{kind: "move_wall", edge, offset}`,
+  `{kind: "insert_corner", edge, fraction, to?}` and `{kind: "delete_node", node}`.
+  Omit `id` to edit the parent. Use the node and edge IDs in the target's `metric` from
+  `get_building`. The insertion fraction runs from the returned edge's start to its end.
+- `move_part_boundary({building, revision, parts: [first, second], edge, offset})` slides
+  a shared wall sideways. Use `edge` from the first part's `metric.edges`. The metric offset
+  is projected onto the wall normal. The pair keeps its combined footprint, with endpoint
+  attachments rounded to the OSM grid.
+- `split_building({building, revision, path, closed?, refs?})` uses Slice. An open path
+  starts and ends at an outline or part boundary. An interior closed loop creates a tower part,
+  with a base preceding the tower in creation order when the building had no parts.
+- `add_part({building, revision, path, refs?})` follows the editor's Add part operation.
+  Provide at least three metric points, with the first and last on the parent exterior and the
+  remaining points outside. If the operation creates a base, it allocates the base before the
+  addition.
+- `round_heights({building, revision, ids?, step?})` rounds explicit, parseable `height`,
+  `min_height` and `roof:height` tags to the nearest multiple of `step` in metres (default 0.5).
+  Omit `ids` for the whole building. An invalid result, such as a minimum at the total height,
+  rejects the transaction.
+  These tools also work as actions in an edit batch. Its metric frame stays fixed at the start
+  of the batch. Refresh the building and revision after a geometry edit.
+- `evaluate_model({building, revision?, operations?, includeImage?})` compares the current or
+  proposed model with LiDAR in a dry run. It reports median and p90 absolute vertical error,
+  sampled and unmatched return counts, footprint gaps and overlap, and elevated parts with weak
+  evidence of contact. The heatmap uses median signed residual per measured cell. Red means the
+  survey is higher, blue means the model is higher, and transparent means no paired sample.
+  The PNG data URL is optional and its four WGS84 corners are returned in image order.
 
-The same tools are always available on `window.mcp` while the editor is mounted, including in browsers without WebMCP. They return plain JS data. Any script running in the editor page can read and modify the draft through this bridge.
+The local frame uses the outline centre and its dominant edge direction. For `[u,v]` metres, compute
+`east = u*cos(theta) - v*sin(theta)` and `north = u*sin(theta) + v*cos(theta)`. Longitude is
+`lon0 + east/(111320*cosLat)` and latitude is `lat0 + north/111320`. Read the full-precision
+coordinates in `metric.nodes` before editing a shared wall.
 
 ```js
-window.mcp.listTools(); // names, descriptions and input schemas
-const { building } = window.mcp.get_building();
-const page = await window.mcp.get_lidar({ building: building.id, limit: 50 });
-window.mcp.apply_edits({
-  building: building.id,
-  operations: [{ action: "set_tags", id: building.id, tags: { height: "35.5" } }],
-});
+const { building, revision } = window.mcp.get_building({ building: "way/24210110" });
+const operations = [{ action: "set_tags", id: building.id, tags: { height: "35.5" } }];
+const score = await window.mcp.evaluate_model({ building: building.id, revision, operations });
+// After reviewing the fit:
+window.mcp.apply_edits({ building: building.id, revision, operations });
 ```
-
-Tools only edit the local draft. Review and submission remain in the editor UI.
 
 ## Data sources
 

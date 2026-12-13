@@ -13,10 +13,12 @@ import {
 import { Building3D, type CameraView, type CloudStatus, type TerrainStatus } from "./Building3D";
 import { ExternalMapLinks } from "./External3DLinks";
 import { Photoreal3D } from "./Photoreal3D";
+import { ValueEditDialog } from "./ValueEditDialog";
 import { EDITABLE_DIMENSION_KEYS, OPTIONAL_ROOF_KEYS, type TagRow, TagRows } from "./TagRows";
 import type { BuildingProperties, BuildingSelection } from "@/lib/buildings";
 import { applyEditsToSelection, type EditsApi } from "@/lib/edits";
 import { LOD1_ENABLED } from "@/lib/features";
+import { DEFAULT_HEIGHT_STEP } from "@/lib/gateway-edits";
 import { boundsCenter, boundsRadiusMeters, elementBounds } from "@/lib/geometry";
 import { type Lod1Match, type Suggestion, suggestionsFor } from "@/lib/lod1";
 import type { LidarCloud } from "@/lib/lidar";
@@ -89,6 +91,7 @@ export function BuildingPanel({
   initialHeading,
   edits,
   onEditTag,
+  onRoundHeights,
   onLidarCloudChange,
   onLidarDifferences,
   wantLidarDifferences,
@@ -104,6 +107,7 @@ export function BuildingPanel({
   lod1Match: Lod1Match | null;
   initialHeading: number;
   edits: EditsApi;
+  onRoundHeights: (step: number) => string | null;
   onEditTag: (entity: string, key: string, value: string, currentValue?: string) => void;
   onLidarCloudChange?: (buildingId: string, cloud: LidarCloud | null) => void;
   onLidarDifferences?: (buildingId: string, differences: Float32Array | null) => void;
@@ -113,6 +117,11 @@ export function BuildingPanel({
   onEndEditGesture?: () => void;
 }) {
   const match = lod1Match;
+  const [rounding, setRounding] = useState<{
+    selected: string;
+    step: string;
+    error: string | null;
+  } | null>(null);
   const [camera, setCamera] = useState<CameraView | null>(null);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null);
   const [cloud, setCloud] = useState<LidarCloud | null>(null);
@@ -524,6 +533,44 @@ export function BuildingPanel({
             onBeginEditGesture={onBeginEditGesture}
             onEndEditGesture={onEndEditGesture}
           />
+          <div className="px-4 py-2">
+            <button
+              type="button"
+              className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              onClick={() =>
+                setRounding({
+                  selected: selectedId,
+                  step: String(DEFAULT_HEIGHT_STEP),
+                  error: null,
+                })
+              }
+            >
+              Round heights
+            </button>
+          </div>
+          {rounding && rounding.selected === selectedId && (
+            <ValueEditDialog
+              title={
+                selectedIsPart ? "Round heights for this part" : "Round heights for this building"
+              }
+              subtitle="Increment in metres"
+              value={rounding.step}
+              numeric
+              unchanged={false}
+              error={
+                rounding.error ??
+                (Number.isFinite(+rounding.step) && +rounding.step > 0
+                  ? null
+                  : "Enter a positive increment.")
+              }
+              onChange={(step) => setRounding({ ...rounding, step, error: null })}
+              onCancel={() => setRounding(null)}
+              onApply={() => {
+                const error = onRoundHeights(+rounding.step);
+                setRounding(error ? { ...rounding, error } : null);
+              }}
+            />
+          )}
           <ExternalMapLinks
             center={boundsCenter(elementBounds(edited.selected))}
             camera={camera}

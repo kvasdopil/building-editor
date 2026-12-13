@@ -921,7 +921,11 @@ exactly where a press would take the wall and nowhere else. So on a hundred-node
 drawn until an edge is hovered, and inside Add node mode — where only the middle of a segment grabs
 the wall — the highlight appears only while the pointer is over that middle.
 
-A run is that segment extended in both directions for as long as the ring turns by no more than **15°** at the
+For a wall shared by two building parts, the drag follows the common stretch up to a
+3° turn. Its endpoints slide along the combined perimeter during preview and on release.
+See [local reconstruction tools](#local-reconstruction-tools) for the coverage checks.
+
+For other walls, a run is that segment extended in both directions for as long as the ring turns by no more than **15°** at the
 node between. A wall is rarely one segment — party walls, bay windows and surveyed facades leave
 nodes along an otherwise straight stretch — and a mapper moving "the wall" means all of them,
 stopping at the first corner that is actually a corner. The turn is measured in local metres, so it
@@ -934,7 +938,7 @@ with a kink in it has no single direction, and the piece the mapper aimed at is 
 The pointer's travel is measured on the ground from where the press landed and projected onto that
 normal, so the component along the wall is discarded: dragging parallel to a wall would only shuffle
 its nodes along a line they already sit on. Measuring on the ground rather than on screen keeps the
-distance honest under rotation and pitch. Every node of the run takes the same offset, rounded
+distance honest under rotation and pitch. For ordinary walls, every node takes the same offset, rounded
 through the normal OSM grid, and every loaded footprint sharing any of them moves too, which keeps a
 party wall attached to its neighbour.
 
@@ -1058,3 +1062,47 @@ Mapterhorn z13 terrain is read through the app's fixed-grid `/api/terrain` route
 tags.
 
 Height and color logic follows OSM tags as delivered in FT-03 of [EP-001](../../plans/epics/EP-001-osm-editing/index.md).
+
+## Local reconstruction tools
+
+The read-only `get_instructions` tool returns the [reconstruction guide](../../../public/RECONSTRUCTION.md)
+as Markdown through WebMCP and `window.mcp` before a building is selected. It requires no draft
+or survey data. The guide owns the recommended workflow and examples for agents.
+
+The [browser bridge](../../../README.md#webmcp) accepts explicit parent IDs from the loaded map
+and returns current local geometry, effective tags and revisions. Area reads page over that same
+loaded collection. Multi-building edits check every revision against the draft at the beginning
+of the call, then publish the complete batch as one undoable change. The parent and part
+geometry use one metric frame, fixed at the start of the building batch. A part created by
+Create part, Slice or Add part can bind its draft ID to a name. Later operations on the same
+building resolve a `$name` reference to that ID. A forward or duplicate reference rejects the
+whole batch.
+
+Outline moves record shared OSM node identity through the same transaction planner as map
+gestures. To delete a node, hover a selected footprint's corner and press Delete or Alt/Option-click
+it. Deletion removes the way's reference and retains the OSM node. The editor keeps tagged nodes,
+nodes shared by loaded ways or rings, pending OSM moves and merges, and relation-member anchors.
+It also preserves simple rings with at least three vertices and the containment of their holes.
+
+A shared part wall slides along its normal. The ends slide where they meet straight stretches
+of the pair's combined perimeter. Both sides receive the same coordinates and share the same
+OSM node identities. The editor checks the pair for changed coverage or new overlaps and checks
+attached third footprints for shape changes. Shifts that require breaking a fixed corner or
+detaching another footprint are rejected. The checks account for the coordinate rounding
+required at slanted perimeter attachments.
+
+Metric slices and exterior extensions use the editor's Slice and Add part operations respectively.
+An Add part path starts and ends on the parent exterior. At the first partition or extension, the
+existing operation transfers the outline roof tags to the new parts.
+
+Height rounding uses explicit existing `height`, `min_height` and `roof:height` values convertible to
+metres. A caller selects individual targets by ID or rounds the parent and all parts together.
+In the inspector, selecting a part scopes the action to that part, while selecting the parent
+scopes it to the whole building. The operator supplies a positive increment in metres (0.5 m by
+default). The editor preserves inherited values unless their source is in scope. Invalid rounded
+dimension relationships reject the whole transaction.
+
+Dry-run scoring uses the roof and cap meshes the 3D viewport builds. It compares with filtered
+LiDAR returns on the building's survey ground datum and reports footprint fit separately from
+vertical fit. Missing survey evidence is excluded from error percentiles. Support warnings
+describe observed contact under elevated parts, which may be intentional architectural features.

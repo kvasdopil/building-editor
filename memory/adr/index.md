@@ -42,3 +42,6 @@ Related documents:
   Memory, then a shared Blob store (disk in development), then the producer for `/api/skog` and
   `/api/ign`; 30-day freshness, failures cached nowhere, CDN kept longer than browsers. Read this
   before changing point-tile caching, its headers, or adding another on-demand survey.
+- [0015 - Reconstruction tools use the editor's local draft](0015-local-reconstruction.md):
+  Keeps browser tools on the editor's undo path and uses rendered roofs for dry runs.
+  Read before changing agent instructions, revision checks, batch references or model scoring.

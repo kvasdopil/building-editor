@@ -93,7 +93,7 @@ function applyEditToElement(
 }
 
 /** Apply pending edits to an outline and all of its parts. */
-function applyEditsToBuilding(
+export function applyEditsToBuilding(
   subject: BuildingWithParts,
   edits: EditsApi["edits"],
 ): BuildingWithParts {
