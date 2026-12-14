@@ -1079,12 +1079,20 @@ Reviewers independently check the street perimeter and each courtyard.
 coverage and residuals together and compares each building and its parts against
 autosuggest separately. Its flags identify unmatched features, possible
 counterparts, missing evidence, high errors and better autosuggest metrics.
+Observations with no clear owner remain in the block's `unassignedFeatures`.
+Each part score identifies its jointly staged ID alongside any named reference.
+Only identical nonempty sets of visible returns can establish a per-part win.
+A change of visibility is flagged separately and both counts are reported.
 
 `fit_tower` ranks square, circular, oval and diamond footprints and proposes
 roof and height tags. Only locally drawn parts can be reshaped by the fit.
 `round_corner` uses one tangent elliptical arc for an exterior corner and a
 new or existing drawn tower. It can also round the façade alone. Both tools
-return candidate operations for review.
+return candidate operations for review. When setting an explicit tower roof,
+they transfer the parent shape to parts that relied on it and clear it from
+the outline. If a clipped part shares a pitched roof with the parent, they
+decline a transfer that would give that part its own ridge. A geometry-only
+reshape leaves roof tags intact.
 `render_comparison` compares the current or proposed model with LiDAR in a
 north-up plan and four cardinal obliques. All five tools are read-only.
 

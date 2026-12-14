@@ -1225,3 +1225,34 @@ test("joint review links isolated part scores to the IDs of a multi-building pre
     assert.deepEqual(refs, results[i].refs);
   });
 });
+
+test("autosuggest cannot win by hiding difficult returns behind a taller tower", async () => {
+  const api = blockReader((x) => (x > 12 ? 18 : 9));
+  const { revision } = api.get_building({ building: parent });
+  const operations = [
+    {
+      action: "create_part",
+      ref: "base",
+      geometry: rectangle(0, 0, 12 / 111320, blockBox[3]),
+      tags: { height: "12", "roof:shape": "flat" },
+    },
+    {
+      action: "create_part",
+      ref: "turret",
+      geometry: rectangle(9 / 111320, 2 / 111320, 20 / 111320, 10 / 111320),
+      tags: { min_height: "8", height: "10", "roof:shape": "flat" },
+    },
+  ];
+  const {
+    reports: [report],
+  } = await api.review_block({
+    bbox: blockBox,
+    batches: [{ building: parent, revision, operations }],
+  });
+  const base = report.parts.find((p) => p.part === "$base");
+  assert.ok(base.visibleReturns > base.autosuggestVisibleReturns, JSON.stringify(report.parts));
+  assert.ok(base.model.median > base.autosuggest.median);
+  assert.equal(base.comparable, false);
+  assert.deepEqual(base.autosuggestWins, []);
+  assert.ok(report.flags.some((f) => f.kind === "visibility_changed" && f.part === "$base"));
+});

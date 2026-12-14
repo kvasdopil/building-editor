@@ -122,7 +122,8 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   `outlines`. Set `images: true` for bare and overlaid PNGs in `maps`.
 - `review_block({bbox, buildings?, batches?, images?})` checks proposed
   revisioned batches together, or the current draft if omitted. Each entry in
-  `reports` includes feature matches and `flags` for follow-up. Check `area`
+  `reports` includes feature matches and `flags` for follow-up. Check
+  `unassignedFeatures` for observations without a clear parent. Check `area`
   for coverage, overlap, support and error regions. Compare `model` against
   `autosuggest` for each parent and part in isolation. Use `refs` and each
   part’s `stagedId` to match the joint preview. Set `images: true`

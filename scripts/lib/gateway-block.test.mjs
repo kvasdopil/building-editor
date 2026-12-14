@@ -187,3 +187,11 @@ test("missing evidence is visible and stale or out-of-scope requests abort", asy
     /changed/,
   );
 });
+
+test("block review keeps courtyard peaks beyond the nearest outline as unassigned leads", async () => {
+  const gateway = fixture((x, y) => Math.max(7, 17 - 2 * Math.hypot(x + 2.75, y - 10)));
+  const { unassignedFeatures } = await reviewBlock(gateway.blockReader(), { bbox });
+  assert.equal(unassignedFeatures.length, 1);
+  assert.equal(unassignedFeatures[0].kind, "pointed_tower");
+  assert.equal(unassignedFeatures[0].building, null);
+});

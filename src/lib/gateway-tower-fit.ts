@@ -8,11 +8,11 @@ import { levelHeight, verticalExtent } from "./heights";
 import { drawnId } from "./osm/ref";
 import { roundToOsmGrid } from "./osm/precision";
 import { overlapFraction } from "./parts";
-import { ROOF_SHAPES } from "./part-tags";
 import { sampleRoofSurfaces } from "./roof-sampling";
 import {
   initializeHippedRoofGeometry,
   minimumRoofHeight,
+  resolvedRoofPlan,
   roofSurface,
   type RoofPlan,
 } from "./roofs";
@@ -364,6 +364,33 @@ export function freeTowerRef(operations: GatewayOperation[], name: string) {
   return ref;
 }
 
+// A part roof clears the parent shape. Keep inherited roofs on the parts that use them,
+// addressing new parts by name so a preceding building batch cannot redirect the edit.
+export function transferTowerRoof(
+  { model, reference, refs }: Pick<Analysis, "model" | "reference" | "refs">,
+  towerId?: string,
+) {
+  const shape = model.building.properties.roof_shape;
+  const operations: GatewayOperation[] = [];
+  if (!shape) return operations;
+  const names = new Map(Object.entries(refs).map(([name, id]) => [id, "$" + name]));
+  for (const part of model.parts) {
+    if (part.id === towerId || part.properties.roof_shape) continue;
+    // A clipped piece of a continuous gable would acquire its own ridge if retagged.
+    if (
+      resolvedRoofPlan(part, model.building, levelHeight(model.building.properties))?.shared &&
+      (overlapFraction(model.building, part) < 0.999 ||
+        overlapFraction(part, model.building) < 0.999)
+    )
+      throw Error("Resolve the shared roof frame before tagging a separate tower roof.");
+    const id =
+      names.get(part.id) ?? reference.parts.find((original) => original.id === part.id)?.id;
+    if (!id) throw Error("Give each staged part inheriting the parent roof a named reference.");
+    operations.push({ action: "set_tags", id, tags: { "roof:shape": shape } });
+  }
+  return operations;
+}
+
 function operationsForTower(
   context: Analysis,
   input: TowerInput,
@@ -391,13 +418,7 @@ function operationsForTower(
     operations.push({ action: "reshape_part", id, geometry });
   }
   operations.push({ action: "set_tags", id, tags });
-  const roof = model.building.properties.roof_shape;
-  if (
-    (target || model.parts.length) &&
-    roof &&
-    (["flat", ...ROOF_SHAPES] as readonly string[]).includes(roof)
-  )
-    operations.push({ action: "set_tags", id: input.building, tags: { "roof:shape": roof } });
+  operations.push(...transferTowerRoof(context, target?.id));
   return operations;
 }
 

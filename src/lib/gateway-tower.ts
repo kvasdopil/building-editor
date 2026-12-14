@@ -12,7 +12,12 @@ import { drawnId } from "./osm/ref";
 import { overlapFraction } from "./parts";
 import { ROOF_SHAPES } from "./part-tags";
 import { gridToLonLat, lonLatToGrid } from "./surface-grid";
-import { fitTowerProposal, freeTowerRef, towerShapes } from "./gateway-tower-fit";
+import {
+  fitTowerProposal,
+  freeTowerRef,
+  towerShapes,
+  transferTowerRoof,
+} from "./gateway-tower-fit";
 
 export type { TowerInput } from "./gateway-tower-fit";
 export const fitTower = fitTowerProposal;
@@ -197,8 +202,13 @@ function cornerTowerTags(
     );
   const top = height ?? prior?.top;
   const bottom = minHeight ?? prior?.base;
+  const effectiveShape =
+    roofShape ??
+    (tower
+      ? (tower.properties.roof_shape ?? model.building.properties.roof_shape ?? "flat")
+      : "flat");
   const rise =
-    roofHeight ?? (roofShape === "flat" || !tower ? 0 : (tower.properties.roof_height ?? 0));
+    roofHeight ?? (effectiveShape === "flat" || !tower ? 0 : (tower.properties.roof_height ?? 0));
   if (top === undefined || bottom === undefined)
     throw Error("Provide height and minHeight to create a tower.");
   if (
@@ -215,7 +225,7 @@ function cornerTowerTags(
     !Number.isFinite(rise) ||
     rise < 0 ||
     rise > top - bottom ||
-    (roofShape === "flat" && rise > 0)
+    (effectiveShape === "flat" && rise > 0)
   )
     throw Error("Use a roofHeight from zero to the tower's total rise.");
   if (height !== undefined) tags.height = String(height);
@@ -272,14 +282,14 @@ export function roundCorner(context: CornerContext, input: CornerInput) {
       });
     }
     operations.push({ action: "create_part", ref: towerRef, geometry: corner.geometry, tags });
+    if (model.parts.length && model.building.properties.roof_shape) {
+      operations.push(...transferTowerRoof(context));
+      operations.push({ action: "set_tags", id: building, tags: { "roof:shape": "" } });
+    }
   } else if (tower !== undefined) {
     operations.push({ action: "reshape_part", id: tower, geometry: corner.geometry });
-    if (Object.keys(tags).length) {
-      operations.push({ action: "set_tags", id: tower, tags });
-      const parentRoof = model.building.properties.roof_shape;
-      if (tags["roof:shape"] && parentRoof && roofShapes.includes(parentRoof))
-        operations.push({ action: "set_tags", id: building, tags: { "roof:shape": parentRoof } });
-    }
+    if (Object.keys(tags).length) operations.push({ action: "set_tags", id: tower, tags });
+    if (tags["roof:shape"]) operations.push(...transferTowerRoof(context, target?.id));
   }
   const staged = withTower ? stage(operations) : outlinePlan;
   signal.throwIfAborted();

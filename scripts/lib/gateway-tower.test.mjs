@@ -170,7 +170,8 @@ test("retains staged local part identity and rejects a uniform roof", async () =
     operations: fit.operations,
   });
   assert.equal(refs.chosen, "way/-1");
-  assert.equal(read(bridge).building.tags["roof:shape"], "gabled");
+  assert.equal(read(bridge).building.tags["roof:shape"], "");
+  assert.equal(read(bridge).parts.find(({ id }) => id === "way/11").tags["roof:shape"], "gabled");
   assert.equal(read(bridge).parts.find(({ id }) => id === refs.chosen).tags.min_height, "14");
   const uniform = testGateway(async () => surveyedCloud(false), features()).bridge;
   await assert.rejects(uniform.fit_tower({ building, center }), /distinct elevated roof/);
@@ -292,5 +293,54 @@ test("round_corner can add a tower over a roof-owning base or round the outline 
     async () =>
       other.round_corner({ ...input, revision: read(other).revision, width: 60, depth: 60 }),
     /reaches an adjacent/,
+  );
+});
+
+test("a new corner tower over an existing part transfers the inherited gable to that part", async () => {
+  const bridge = testGateway(async () => null, features(true, "gabled")).bridge;
+  const revision = read(bridge).revision;
+  const input = {
+    building,
+    revision,
+    node: coordinateKey(footprint[0]),
+    width: 6.2,
+    depth: 4.4,
+    height: 23,
+    minHeight: 14,
+  };
+  await assert.rejects(bridge.round_corner({ ...input, roofHeight: 3 }), /roofHeight/);
+  const { operations } = await bridge.round_corner({ ...input, roofShape: "dome", roofHeight: 3 });
+  const { refs } = bridge.apply_edits({ building, revision, operations });
+  const result = read(bridge);
+  assert.equal(result.building.tags["roof:shape"], "");
+  assert.equal(result.parts.find((p) => p.id === "way/11").tags["roof:shape"], "gabled");
+  assert.equal(result.parts.find((p) => p.id === refs.tower).tags["roof:shape"], "dome");
+});
+
+test("untagged drawn towers cannot take a flat rise, and clipped shared roofs keep their frame", async () => {
+  const corner = { building, node: coordinateKey(footprint[0]), width: 6.2, depth: 4.4 };
+  const geometry = {
+    type: "Polygon",
+    coordinates: [
+      [
+        [10, 2],
+        [28, 2],
+        [28, 22],
+        [10, 22],
+        [10, 2],
+      ].map(([x, y]) => ll(x, y)),
+    ],
+  };
+  const operations = [{ action: "create_part", geometry, ref: "piece", tags: { height: "14" } }];
+  const flat = testGateway(async () => null, features(true, "")).bridge;
+  const gable = testGateway(async () => null, features(true, "gabled")).bridge;
+  const query = (api) => ({ ...corner, operations, revision: read(api).revision });
+  await assert.rejects(
+    flat.round_corner({ ...query(flat), tower: "$piece", roofHeight: 2 }),
+    /roofHeight/,
+  );
+  await assert.rejects(
+    gable.round_corner({ ...query(gable), height: 22, minHeight: 14 }),
+    /shared roof frame/,
   );
 });

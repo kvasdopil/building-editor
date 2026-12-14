@@ -189,7 +189,7 @@ console.table(survey.features);
 console.log(survey.patterns, survey.possibleMissingCounterparts, survey.outlines, survey.maps);
 // After preparing revisioned batches, preview them together.
 const preview = await api.review_block({ ...scope, batches });
-console.log(preview.reports, preview.residual);
+console.log(preview.reports, preview.unassignedFeatures, preview.residual);
 // After a separate reviewed edit, omit batches to check the saved draft.
 const saved = await api.review_block(scope);
 ```
@@ -215,11 +215,14 @@ const saved = await api.review_block(scope);
    with measured full dimensions in metres and the drawn tower ID. For a
    new tower, omit `tower` and supply measured `height` and `minHeight`.
    Confirm the tower and façade reuse the same exterior points. Preserve
-   any continuous roof below a suspended tower.
+   any continuous roof below a suspended tower. If a transfer would turn
+   one shared ridge into multiple roofs, resolve the base geometry first.
 4. **Review twice.** Use `render_comparison({building, revision, operations})`
    for the plan and all four obliques. Compare the model, LiDAR and overlay
    panels. Check the legend, ground datum and sample counts. Inspect every
-   `flags` entry and `autosuggestWins` metric. Area scores include interactions
+   `flags` entry and `autosuggestWins` metric. Revisit `unassignedFeatures`
+   at shared walls and in open yards. A `visibility_changed` flag means the
+   two scores use different points. Inspect the overlap in 3D before choosing. Area scores include interactions
    between batches. Per-building comparisons test each batch in isolation.
    Use named references for new parts. After applying, rerun the review on
    fresh revisions, recount the inventory and inspect courtyard-facing views.

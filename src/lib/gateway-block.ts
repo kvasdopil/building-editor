@@ -152,16 +152,17 @@ function errors(score: Score) {
   return { median: score.medianErrorM, p90: score.p90ErrorM };
 }
 
-function compare(proposed: Score, auto: Score) {
+function compare(proposed: Score, auto: Score, comparable: boolean) {
   const model = errors(proposed);
   const autosuggest = errors(auto);
   return {
     model,
     autosuggest,
+    comparable,
     autosuggestWins: metrics.filter((key) => {
       const a = autosuggest[key];
       const b = model[key];
-      return a !== null && b !== null && a < b;
+      return comparable && a !== null && b !== null && a < b;
     }),
   };
 }
@@ -169,7 +170,7 @@ function compare(proposed: Score, auto: Score) {
 type BatchResult = ReturnType<typeof planGatewayBatch>["results"][number];
 
 function partReport(
-  { proposed, autosuggest, recommendations, refs, created }: Comparison,
+  { proposed, autosuggest, recommendations, refs, created, visibilityChanged }: Comparison,
   batch?: BatchResult,
 ) {
   const advice = new Map(recommendations.map((row) => [row.id, row.advice]));
@@ -184,9 +185,10 @@ function partReport(
       part: names.get(p.id) ?? stagedId,
       stagedId,
       visibleReturns: p.visibleReturns,
+      autosuggestVisibleReturns: suggested.visibleReturns,
       medianBiasM: p.medianBiasM,
       advice: advice.get(p.id),
-      ...compare(p, suggested),
+      ...compare(p, suggested, p.visibleReturns > 0 && !visibilityChanged.includes(p.id)),
     };
   });
 }
@@ -198,6 +200,7 @@ type ReviewFlag =
       reason: string;
       part?: string;
     }
+  | { kind: "visibility_changed"; part: string }
   | { kind: "high_error"; metrics: Metric[]; part?: string }
   | { kind: "autosuggest_wins"; metrics: Metric[]; part?: string }
   | { kind: "unmatched_feature" | "possible_missing_counterpart"; feature: string };
@@ -294,7 +297,14 @@ export async function reviewBlock(
     if (unavailable)
       flags.push({ kind: "missing_evidence", scope: "comparison", reason: unavailable });
     const parts = comparison && partReport(comparison, planned.get(id));
-    const summary = comparison && compare(comparison.proposed, comparison.autosuggest);
+    const summary =
+      comparison &&
+      compare(
+        comparison.proposed,
+        comparison.autosuggest,
+        comparison.proposed.sampledReturns > 0 &&
+          comparison.proposed.sampledReturns === comparison.autosuggest.sampledReturns,
+      );
     const areaReport =
       score && "footprint" in score
         ? {
@@ -313,7 +323,16 @@ export async function reviewBlock(
       flags.push({ kind: "missing_evidence", scope: "area", reason: "No paired returns." });
     const model = areaReport ?? summary?.model;
     if (model) flags.push(...errorFlags(model, summary?.autosuggestWins ?? []));
-    for (const { part, visibleReturns, model, autosuggestWins } of parts ?? []) {
+    for (const {
+      part,
+      visibleReturns,
+      autosuggestVisibleReturns,
+      comparable,
+      model,
+      autosuggestWins,
+    } of parts ?? []) {
+      if (!comparable && (visibleReturns || autosuggestVisibleReturns))
+        flags.push({ kind: "visibility_changed", part });
       if (!visibleReturns)
         flags.push({
           kind: "missing_evidence",
@@ -338,5 +357,7 @@ export async function reviewBlock(
     });
   }
   scope.check();
-  return { reports, residual: area?.heatmap.png ?? null };
+  // A peak between buildings or in a yard may have no defensible owner.
+  const unassignedFeatures = detected.features.filter((feature) => feature.building === null);
+  return { reports, unassignedFeatures, residual: area?.heatmap.png ?? null };
 }

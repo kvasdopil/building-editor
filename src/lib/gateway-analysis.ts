@@ -1,7 +1,7 @@
 import type { BuildingWithParts, Footprint } from "./buildings";
 import { applyEditsToBuilding } from "./edits";
 import { resolveRef, type GatewayOperation } from "./gateway-edits";
-import { evaluateGatewayModel } from "./gateway-evaluation";
+import { evaluateGatewayModel, type EvaluationOptions } from "./gateway-evaluation";
 import { fitTags, type FitInput } from "./gateway-fit";
 import { MAX_FIT_PARTS } from "./gateway-limits";
 import type { LidarCloud } from "./lidar";
@@ -111,19 +111,30 @@ export async function compareModels(context: Analysis) {
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
   );
-  const score = async (target: BuildingWithParts) => {
+  const score = async (target: BuildingWithParts, onVisible?: EvaluationOptions["onVisible"]) => {
     const result = await evaluateGatewayModel(reference, target, cloud, {
       includeImage: false,
       includeParts: true,
+      onVisible,
       grid: context.grid(reference.building.polygons),
     });
     signal.throwIfAborted();
     return result;
   };
-  const current = await score(reference);
-  const autosuggest = await score(applyEditsToBuilding(model, edits));
-  const proposed = reference === model ? current : await score(model);
+  // Raising a turret can hide a difficult patch of the lower roof. Equal counts
+  // alone do not prove that the two errors describe the same measured points.
+  const visible = new Map<string, number[]>();
+  const proposed = await score(model, (id, indices) => visible.set(id, indices));
+  const visibilityChanged: string[] = [];
+  const autosuggest = await score(applyEditsToBuilding(model, edits), (id, indices) => {
+    const original = visible.get(id);
+    if (original?.length !== indices.length || indices.some((value, i) => original[i] !== value))
+      visibilityChanged.push(id);
+    visible.delete(id);
+  });
+  const current = reference === model ? proposed : await score(reference);
   return {
+    visibilityChanged,
     building: model.building.id,
     revision,
     refs,

@@ -23,7 +23,9 @@ Use one typed draft reader for the low-level tools and block passes on both
 interfaces. A block can span several asynchronous reads, so check the loaded IDs
 and revisions again before returning. Stage the batches together to match
 features and evaluate coverage. Compare each proposal with autosuggest in
-isolation so named references and scores stay local to its building.
+isolation so named references and scores stay local to its building. Check
+the exact visible sample indices before declaring a per-part win. A higher
+tower can hide a poorly fitted roof and improve its score through occlusion.
 
 Keep detection separate from fitting. An isolated peak can be a chimney, a
 flat-topped tower can lack a peak and identical ends of a façade can have

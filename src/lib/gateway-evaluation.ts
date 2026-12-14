@@ -160,6 +160,7 @@ export interface EvaluationOptions {
   includeImage?: boolean;
   onResidual?: (lon: number, lat: number, metres: number) => void;
   includeParts?: boolean;
+  onVisible?: (id: string, indices: number[]) => void;
   /** The surface grid over `reference`'s outline, when the caller already built it. */
   grid?: SurfaceGrid | null;
 }
@@ -172,6 +173,7 @@ export async function evaluateGatewayModel(
     includeImage = true,
     onResidual,
     includeParts = false,
+    onVisible,
     grid = buildSurfaceGrid(cloud, reference.building.polygons, true),
   }: EvaluationOptions = {},
 ) {
@@ -242,6 +244,7 @@ export async function evaluateGatewayModel(
     ? (model.parts.length ? model.parts : [model.building]).map(({ id }) => {
         const own = sample((key) => key === id);
         const signed: number[] = [];
+        const indices: number[] = [];
         for (let i = 0; i < points.count; i++) {
           if (
             points.classes[i] === 2 ||
@@ -250,8 +253,10 @@ export async function evaluateGatewayModel(
             own[i] < predicted[i] - 0.01
           )
             continue;
+          if (onVisible) indices.push(i);
           signed.push(points.zs[i] - ground - own[i]);
         }
+        onVisible?.(id, indices);
         return {
           id,
           visibleReturns: signed.length,
