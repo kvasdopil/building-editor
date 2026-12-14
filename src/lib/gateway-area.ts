@@ -40,6 +40,7 @@ export async function evaluateArea(
   draft: { features: FeatureCollection; state: MaterializedEditState; nextId: number },
   signal: AbortSignal,
   load = fetchLidarBounds,
+  onPreview?: (plan: ReturnType<typeof planGatewayBatch>) => void,
 ) {
   signal.throwIfAborted();
   const layout = surveyLayout({ bbox, cell, buffer });
@@ -60,7 +61,9 @@ export async function evaluateArea(
     )
   )
     throw Error("Use revisioned building batches within the requested area.");
-  const staged = edits.length ? planGatewayBatch(features, state, nextId, edits).state : state;
+  const plan = edits.length ? planGatewayBatch(features, state, nextId, edits) : undefined;
+  if (plan) onPreview?.(plan);
+  const staged = plan?.state ?? state;
   const proposed = gatewayLookup(features, staged);
   const bounds: Bounds = [...layout.bbox];
   for (const item of matches) {

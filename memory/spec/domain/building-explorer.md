@@ -1069,6 +1069,25 @@ The read-only `get_instructions` tool returns the [reconstruction guide](../../.
 as Markdown through WebMCP and `window.mcp` before a building is selected. It requires no draft
 or survey data. The guide owns the recommended workflow and examples for agents.
 
+The [block tools](../../../README.md#block-surveys-and-fitting) work on a loaded
+box with up to 50 parents and recheck membership and revisions before returning.
+`detect_features` combines buffered LiDAR observations of pointed and flat-topped
+roofs with outline projections and rounded stair bays. It reports evidence,
+confidence, draft matches, repeated details and possible missing counterparts.
+Reviewers independently check the street perimeter and each courtyard.
+`review_block` matches against the current or jointly staged geometry, evaluates
+coverage and residuals together and compares each building and its parts against
+autosuggest separately. Its flags identify unmatched features, possible
+counterparts, missing evidence, high errors and better autosuggest metrics.
+
+`fit_tower` ranks square, circular, oval and diamond footprints and proposes
+roof and height tags. Only locally drawn parts can be reshaped by the fit.
+`round_corner` uses one tangent elliptical arc for an exterior corner and a
+new or existing drawn tower. It can also round the façade alone. Both tools
+return candidate operations for review.
+`render_comparison` compares the current or proposed model with LiDAR in a
+north-up plan and four cardinal obliques. All five tools are read-only.
+
 The [browser bridge](../../../README.md#webmcp) accepts explicit parent IDs from the loaded map
 and returns current local geometry, effective tags and revisions. Area reads page over that same
 loaded collection. Multi-building edits check every revision against the draft at the beginning

@@ -266,3 +266,17 @@ export const structure = objectSchema(
   { building, revision, part: target, edge: { type: "string" } },
   ["building"],
 );
+
+const block = {
+  bbox,
+  buildings: {
+    type: "array",
+    items: building,
+    uniqueItems: true,
+    minItems: 1,
+    maxItems: MAX_BUILDINGS,
+  },
+  images: { type: "boolean", default: false },
+};
+export const detectFeatures = objectSchema(block, ["bbox"]);
+export const reviewBlock = objectSchema({ ...block, batches }, ["bbox"]);

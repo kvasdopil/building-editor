@@ -232,13 +232,17 @@ export function lidarHeights(layout: Layout, cloud: LidarCloud, stat: Statistic)
   };
 }
 
-export async function sampleSurvey(input: SurveyInput, signal: AbortSignal) {
+export async function sampleSurvey(
+  input: SurveyInput,
+  signal: AbortSignal,
+  load = fetchLidarBounds,
+) {
   const layout = surveyLayout(input);
   const { source = "lidar", stat = "p95" } = input;
   if (!statistics.includes(stat) || !["lidar", "mesh"].includes(source))
     throw Error("Unknown survey source or statistic.");
   signal.throwIfAborted();
-  const cloud = source === "lidar" ? await fetchLidarBounds(layout.bbox, signal) : null;
+  const cloud = source === "lidar" ? await load(layout.bbox, signal) : null;
   signal.throwIfAborted();
   if (!cloud && source === "lidar") throw Error("LiDAR unavailable in the requested area.");
   const samples = cloud ? lidarHeights(layout, cloud, stat) : meshHeights(layout, input.mesh);

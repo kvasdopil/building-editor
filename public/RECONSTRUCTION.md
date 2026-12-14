@@ -8,6 +8,11 @@ for a proposal or comparison, stop after the dry run.
 
 ## Recommended workflow
 
+For a block, use [detect_features and review_block](#survey-and-review-a-block)
+for a survey, outline checks and before/after comparisons. When sharing
+work, give one editor responsibility for the draft. Other reviewers can
+check the tower count and courtyard evidence without changing the map.
+
 1. **Read the current draft.** Load the target at editing zoom (15.5 or closer).
    Call `get_building({building: "way/120023281"})` with the requested parent ID.
    Check the ID, geometry, existing parts, pending edits and revision. Preserve
@@ -49,8 +54,8 @@ for a proposal or comparison, stop after the dry run.
    unmatched points even when the overall median looks excellent. Refit or
    explain why the measurements support a different choice. Use
    `evaluate_model` for the detailed residual image.
-   For a block, use `evaluate_area({bbox, batches})` to inspect all scores and one
-   signed heatmap. Omit batches to see the current draft.
+   For a block, `review_block({bbox, batches, images: true})` runs the per-building
+   comparisons and `evaluate_area` together. Omit batches for the current draft.
    Split large areas into boxes of at most 50 loaded buildings. Check for
    opposite slopes that can [share one gable](#merge-two-slopes-into-one-gable).
    Compare median and p90 errors, sample and unmatched counts, `unexplainedRegions`,
@@ -65,8 +70,13 @@ for a proposal or comparison, stop after the dry run.
    stale, reread and reconcile the user's changes before retrying. Never bypass
    a rejected edit by modifying browser storage or undo history. Read back the
    parts and effective tags, checking for pending inspector edits, and rerun
-   evaluation. Inspect the outline from above and
-   orbit the 3D preview from street to courtyard with LiDAR visible. Check
+   evaluation. Run `compare_models` again on each saved revision without
+   operations. A changed outline can change which samples are scored and
+   which roof is suggested. Report both scores from this same call. Even
+   when the two roofs tie, check for a consistent signed bias across a
+   large surface and try a bounded height fit if warranted.
+   Inspect the outline from above and orbit the 3D preview from street
+   to courtyard with LiDAR visible. Check
    balcony setbacks, ridge joins and eaves against the cloud and neighbours.
    Check shared-node topology alongside coverage. In the local review, inspect
    the member ways on both sides of each shared wall. Resolve unjoined-node
@@ -75,6 +85,23 @@ for a proposal or comparison, stop after the dry run.
    levels before changing tags. Report changes, uncertainties and local draft status.
 
 ## Corners, bays and balconies
+
+- **Count the towers twice.** First circle the street perimeter on the bare
+  heightmap. Check every corner independently, including opposite ends of
+  the same façade. Check where adjoining buildings meet along a straight
+  street, too. A pair of towers can flank a central building several
+  metres inside the neighbouring roofs. Match each prominent peak to a
+  part or record why it was excluded. Then walk **each inner yard** in
+  the other direction.
+  Trace both ends of each rear wing, the spaces between wings, and both
+  sides of any central connector. Look for paired stair towers, round or
+  faceted bays, narrow central projections with setbacks on either side,
+  low roofs, balconies and open passages. A tower can sit at one end of
+  a lower roof. Measure the two separately. Check each potential tower
+  against low wall returns and a radial roof profile. A dark patch can
+  mean sparse returns. Neither a missing peak nor a clean score rules out
+  a tower. Compare dimensions with similar nearby towers as a sanity check.
+  Recount from above and in the courtyard-facing 3D view after applying.
 
 - **Trace the wall around each turn.** Compare the buffered heightmap with
   and without outlines. Check for a chamfered street corner, a faceted
@@ -147,6 +174,57 @@ for a proposal or comparison, stop after the dry run.
 These examples only preview changes. Substitute measured values and the actual
 building ID. An open slice needs endpoints on boundaries. A closed loop must
 lie inside the footprint.
+
+### Survey and review a block
+
+In the editor console, pass a WGS84 box enclosing the block and the loaded
+parent IDs you intend to review. Keep the viewport steady. Split boxes with
+more than 50 loaded parents, even if you select fewer IDs.
+
+```js
+const api = window.mcp;
+const scope = { bbox, buildings, images: true };
+const survey = await api.detect_features(scope);
+console.table(survey.features);
+console.log(survey.patterns, survey.possibleMissingCounterparts, survey.outlines, survey.maps);
+// After preparing revisioned batches, preview them together.
+const preview = await api.review_block({ ...scope, batches });
+console.log(preview.reports, preview.residual);
+// After a separate reviewed edit, omit batches to check the saved draft.
+const saved = await api.review_block(scope);
+```
+
+1. **Make an inventory before fitting.** Walk the street perimeter and then each
+   yard on the bare map. Compare with the parts overlay. Check every corner,
+   both ends of each façade, shared boundaries and low wings for flat-topped
+   towers, balconies and stairs. Peaks use absolute elevations and can belong
+   to trees, chimneys or neighbours. Record each feature's location, evidence
+   and matching part, or why it was excluded or remains uncertain. Check
+   sparse walls and possible counterparts manually. Symmetry alone is weak
+   evidence. A matched part can still have the wrong footprint or height.
+2. **Fit the footprint and verify the silhouette.** Pass the measured centre
+   inside the parent to `fit_tower({building, revision, center: [lon, lat]})`.
+   Inspect square, circle, oval and diamond alternatives. Compare orientation
+   with the adjoining walls and dimensions with nearby towers. Inspect the
+   base and roof separately. Use an existing `part` when correcting a tower.
+   Check `geometryApplied` and skipped reasons before using a candidate.
+   A paired square tower can have a smaller lantern. Confirm it independently.
+3. **Check the façade.** Where a curved wall continues into an oval tower,
+   choose the original convex corner ID from `metric.nodes`. Preview
+   `round_corner({building, revision, node, width: 6.2, depth: 4.4, tower})`
+   with measured full dimensions in metres and the drawn tower ID. For a
+   new tower, omit `tower` and supply measured `height` and `minHeight`.
+   Confirm the tower and façade reuse the same exterior points. Preserve
+   any continuous roof below a suspended tower.
+4. **Review twice.** Use `render_comparison({building, revision, operations})`
+   for the plan and all four obliques. Compare the model, LiDAR and overlay
+   panels. Check the legend, ground datum and sample counts. Inspect every
+   `flags` entry and `autosuggestWins` metric. Area scores include interactions
+   between batches. Per-building comparisons test each batch in isolation.
+   Use named references for new parts. After applying, rerun the review on
+   fresh revisions, recount the inventory and inspect courtyard-facing views.
+   Report unresolved items. If the draft changes during a scan, reread and
+   reconcile before repeating.
 
 ### Compare a proposed roof with the rest of the block
 

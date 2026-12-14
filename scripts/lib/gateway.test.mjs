@@ -13,24 +13,14 @@ const { applyGeometryEdits } = await import("../../src/lib/geometry-edits.ts");
 const { appendHistory, geometryRevertReason, historyStateAt } =
   await import("../../src/lib/edit-history.ts");
 
+const { testBuilding, testGateway } = await import("./gateway-fixture.mjs");
 const nodes = [
   [0, 0],
   [0.001, 0],
   [0.001, 0.001],
   [0, 0.001],
 ];
-const features = osmToBuildings({
-  elements: [
-    ...nodes.map(([lon, lat], i) => ({ type: "node", id: i + 1, version: 1, lon, lat })),
-    {
-      type: "way",
-      id: 12,
-      version: 1,
-      nodes: [1, 2, 3, 4, 1],
-      tags: { building: "yes", height: "9", "roof:shape": "hipped" },
-    },
-  ],
-});
+const features = testBuilding(nodes, { height: "9", "roof:shape": "hipped" });
 const empty = { edits: {}, geometryEdits: {}, createdParts: {} };
 function plan(ops, before = empty) {
   const selection = selectFromOsm(
@@ -625,18 +615,7 @@ test("slides a shared wall against slanted perimeter edges with no gap or overla
     [0.00115, 0.0012],
     [-0.0001, 0.001],
   ];
-  const source = osmToBuildings({
-    elements: [
-      ...outline.map(([lon, lat], index) => ({
-        type: "node",
-        id: index + 1,
-        version: 1,
-        lon,
-        lat,
-      })),
-      { type: "way", id: 12, version: 1, tags: { building: "yes" }, nodes: [1, 2, 3, 4, 1] },
-    ],
-  });
+  const source = testBuilding(outline);
   const initial = applyBatch(source, ({ uv }) => [
     {
       action: "split_building",
@@ -725,27 +704,12 @@ test("moves a shared wall ending at a third part while retaining the third part'
   assert.ok(rings[2].every(([, lat]) => lat === 0.0005 || lat === 0.001));
 });
 
-const { createGateway } = await import("../../src/lib/use-ai-gateway.ts");
+const { detectFeatures, reviewBlock } = await import("../../src/lib/gateway-block.ts");
 const { surveyLayout, lidarHeights } = await import("../../src/lib/gateway-survey.ts");
 const { evaluateArea } = await import("../../src/lib/gateway-area.ts");
 const active = new AbortController().signal;
-function testGateway(load, source = features) {
-  let draft = { features: source, state: empty, nextId: 1 };
-  return createGateway(
-    {
-      read: () => draft,
-      apply: (batches) => {
-        const result = planGatewayBatch(source, draft.state, draft.nextId, batches);
-        draft = { features: source, state: result.state, nextId: result.nextId };
-        return result.results;
-      },
-    },
-    active,
-    load,
-  );
-}
 test("every registered tool has a matching bridge handler, and repair is revision guarded", async () => {
-  const { bridge, tools } = testGateway();
+  const { bridge, tools } = testGateway(undefined, features);
   const names = bridge.listTools().map((t) => t.name);
   assert.deepEqual(
     names.sort(),
@@ -812,7 +776,7 @@ test("survey grid is north-up, includes buffer, distinguishes empty cells from z
 });
 
 test("inline mesh uses the highest triangle and never requests LiDAR", async () => {
-  const { bridge, tools } = testGateway();
+  const { bridge, tools } = testGateway(undefined, features);
   const bbox = [0, 0, 0.0001, 0.0001];
   const mesh = {
     name: "synthetic",
@@ -946,7 +910,7 @@ test("disconnected parts cannot be merged and a rejected merge leaves both in pl
   assert.deepEqual(Object.keys(state.createdParts), ids);
 });
 
-function surveyed(height, source = features) {
+function surveyCloud(height) {
   const points = [];
   for (let i = -16; i < 105; i++)
     for (let j = -16; j < 66; j++) {
@@ -963,26 +927,16 @@ function surveyed(height, source = features) {
     groundZ: 20,
     source: "test",
   };
+  return cloud;
+}
+function surveyed(height, source = features) {
+  const cloud = surveyCloud(height);
   return testGateway(async () => cloud, source).bridge;
 }
-const small = osmToBuildings({
-  elements: [
-    ...nodes.map(([lon, lat], i) => ({
-      type: "node",
-      id: i + 1,
-      version: 1,
-      lon: lon * 0.2,
-      lat: lat * 0.11,
-    })),
-    {
-      type: "way",
-      id: 12,
-      version: 1,
-      nodes: [1, 2, 3, 4, 1],
-      tags: { building: "yes", height: "9" },
-    },
-  ],
-});
+const small = testBuilding(
+  nodes.map(([lon, lat]) => [lon * 0.2, lat * 0.11]),
+  { height: "9" },
+);
 const parent = "way/12";
 test("fit uncommitted parts by reference and compare three models without writing", async () => {
   const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
@@ -1058,7 +1012,7 @@ test("inspect chamfers, round and straight bays, and courtyard recesses on both 
   assert.equal(candidates.length, 2);
 });
 test("the 50-building limit applies to both area analysis and edits", () => {
-  const { tools } = testGateway();
+  const { tools } = testGateway(undefined, features);
   for (const name of ["apply_edits", "evaluate_area"]) {
     const tool = tools.find((t) => t.name === name);
     assert.equal((tool.inputSchema.oneOf?.[1] ?? tool.inputSchema).properties.batches.maxItems, 50);
@@ -1075,4 +1029,199 @@ test("the 50-building limit applies to both area analysis and edits", () => {
       ),
     /one batch/,
   );
+});
+
+const blockBox = [0, 0, 0.0002, 0.00011];
+
+function blockReader(height) {
+  const cloud = surveyCloud(height);
+  const load = async () => cloud;
+  return testGateway(load, small, load).bridge;
+}
+
+test("block survey separates a pointed roof from a continuous ridge and a lone high return", async () => {
+  const api = blockReader((x, y) => {
+    if (x === 18.125 && y === 8.125) return 50;
+    return Math.max(10, 17 - 2 * Math.hypot(x - 5, y - 5), 16 - 2 * Math.abs(x - 12));
+  });
+  const result = await api.detect_features({ bbox: blockBox });
+  assert.equal(result.outlines[0].wallCount, 4);
+  assert.equal(result.peaks.length, 1);
+  const [lon, lat] = result.peaks[0].lonLat;
+  assert.ok(Math.hypot(lon * 111320 - 5, lat * 111320 - 5) < 0.5);
+  assert.ok(result.peaks[0].dropM > 2);
+  assert.ok(result.missingCells > 0);
+  assert.deepEqual(result.maps, {});
+});
+
+test("block review preserves named references and flags autosuggest wins without applying the split", async () => {
+  const api = blockReader((x) => (x < 11 ? 12 : 14));
+  const before = api.get_building({ building: parent });
+  const operations = ["west", "east"].map((ref, i) => ({
+    action: "create_part",
+    geometry: rectangle(i * 0.0001, 0, (i + 1) * 0.0001, 0.00011),
+    ref,
+    tags: { height: "12", "roof:shape": "flat" },
+  }));
+  const batch = { building: parent, revision: before.revision, operations };
+  const { reports } = await api.review_block({ bbox: blockBox, batches: [batch] });
+  assert.equal(reports[0].area.coverage, 1);
+  assert.deepEqual(
+    reports[0].parts.map((p) => p.part),
+    ["$west", "$east"],
+  );
+  assert.deepEqual(reports[0].parts[0].autosuggestWins, []);
+  assert.ok(reports[0].parts[1].autosuggestWins.includes("median"));
+  assert.deepEqual(api.get_building({ building: parent }), before);
+  const draft = await api.review_block({ bbox: blockBox });
+  assert.deepEqual(draft.reports[0].model, draft.reports[0].current);
+  await assert.rejects(
+    api.review_block({ bbox: blockBox, batches: [{ ...batch, revision: "stale" }] }),
+    /stale/i,
+  );
+  await assert.rejects(api.review_block({ bbox: blockBox, batches: [batch, batch] }), /one batch/);
+});
+
+test("missing single-building data preserves pending IDs and the independent area score", async () => {
+  const api = blockReader(() => 10);
+  const bbox = blockBox;
+  const page = api.get_area({ bbox });
+  page.buildings[0].building.pendingGeometry = true;
+  const reader = {
+    ...api,
+    get_area: () => page,
+    analyze_outline: async () => {
+      throw Error("LiDAR unavailable.");
+    },
+    compare_models: async () => {
+      throw Error("No usable LiDAR grid.");
+    },
+  };
+  const { outlines } = await detectFeatures(reader, { bbox });
+  assert.deepEqual(outlines[0].pending, [parent]);
+  assert.equal(outlines[0].unavailable, "LiDAR unavailable.");
+  const { reports } = await reviewBlock(reader, { bbox });
+  assert.ok(reports[0].area.samples > 0);
+  assert.equal(reports[0].unavailable, "No usable LiDAR grid.");
+  await assert.rejects(
+    reviewBlock(
+      {
+        ...reader,
+        compare_models: async () => {
+          throw Error("Stale revision.");
+        },
+      },
+      { bbox },
+    ),
+    /Stale revision/,
+  );
+});
+
+test("a block scan cannot silently omit unloaded buildings, a second page or a concurrent edit", async () => {
+  const api = blockReader(() => 10);
+  const bbox = blockBox;
+  await assert.rejects(detectFeatures(api, { bbox, buildings: ["way/999"] }), /not loaded/);
+  const page = api.get_area({ bbox });
+  await assert.rejects(
+    detectFeatures({ ...api, get_area: () => ({ ...page, nextOffset: 50 }) }, { bbox }),
+    /Split/,
+  );
+  let reads = 0;
+  const changed = structuredClone(page);
+  changed.buildings[0].revision = "new";
+  await assert.rejects(
+    detectFeatures({ ...api, get_area: () => (reads++ ? changed : page) }, { bbox }),
+    /changed/,
+  );
+});
+
+test("both harnesses expose the five read-only tools and honour cancellation before loading", async () => {
+  const unexpected = () => assert.fail("Cancelled analysis loaded survey data");
+  const { bridge, tools } = testGateway(unexpected, small, unexpected);
+  const building = parent;
+  const before = bridge.get_building({ building });
+  const requests = {
+    detect_features: { bbox: blockBox },
+    review_block: { bbox: blockBox },
+    fit_tower: { building, center: [0.0001, 0.00005] },
+    round_corner: { building, node: before.metric.nodes[0].id, width: 5, depth: 4 },
+    render_comparison: { building },
+  };
+  for (const [name, request] of Object.entries(requests)) {
+    const tool = tools.find((entry) => entry.name === name);
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.deepEqual(
+      bridge.listTools().find((entry) => entry.name === name).inputSchema,
+      tool.inputSchema,
+    );
+    await assert.rejects(tool.execute(request, { signal: AbortSignal.abort() }), {
+      name: "AbortError",
+    });
+  }
+  assert.deepEqual(bridge.get_building({ building }), before);
+});
+
+test("a review snapshots its proposal while waiting for the survey", async () => {
+  const api = blockReader(() => 12);
+  const { revision } = api.get_building({ building: parent });
+  const batch = {
+    building: parent,
+    revision,
+    operations: [{ action: "set_tags", id: parent, tags: { height: "12" } }],
+  };
+  const expected = await api.review_block({ bbox: blockBox, batches: [batch] });
+  const pending = api.review_block({ bbox: blockBox, batches: [batch] });
+  batch.operations[0].tags.height = "20";
+  assert.deepEqual(await pending, expected);
+  assert.equal(api.get_building({ building: parent }).revision, revision);
+});
+
+test("detection and both maps share one survey grid through WebMCP", async () => {
+  const cloud = surveyCloud(() => 10);
+  let reads = 0;
+  const { tools } = testGateway(
+    async () => cloud,
+    small,
+    async () => {
+      reads++;
+      return cloud;
+    },
+  );
+  const result = JSON.parse(
+    await tools.find((t) => t.name === "detect_features").execute({ bbox: blockBox, images: true }),
+  );
+  assert.deepEqual(Object.keys(result.maps), ["none", "parts"]);
+  assert.equal(reads, 1);
+});
+
+test("joint review links isolated part scores to the IDs of a multi-building preview", async () => {
+  const footprints = [rectangle(0, 0, 0.00009, 0.00011), rectangle(0.00011, 0, 0.0002, 0.00011)];
+  const source = {
+    type: "FeatureCollection",
+    features: footprints.flatMap(
+      (geometry, i) =>
+        testBuilding(geometry.coordinates[0].slice(0, -1), { height: "9" }, i + 12).features,
+    ),
+  };
+  const sample = surveyCloud(() => 10);
+  const load = async () => sample;
+  const { bridge } = testGateway(load, source, load);
+  const batches = footprints.map((geometry, i) => {
+    const building = "way/" + (12 + i);
+    const { revision } = bridge.get_building({ building });
+    return {
+      building,
+      revision,
+      operations: [{ action: "create_part", geometry, ref: "roof", tags: { height: "10" } }],
+    };
+  });
+  const { reports } = await bridge.review_block({ bbox: blockBox, batches });
+  const { results } = bridge.apply_edits({ batches });
+  assert.equal(reports.length, 2);
+  assert.notEqual(reports[0].refs.roof, reports[1].refs.roof);
+  reports.forEach(({ refs, parts }, i) => {
+    assert.equal(parts[0].part, "$roof");
+    assert.equal(parts[0].stagedId, refs.roof);
+    assert.deepEqual(refs, results[i].refs);
+  });
 });
