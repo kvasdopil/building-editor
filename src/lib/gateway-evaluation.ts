@@ -6,11 +6,11 @@ import union from "@turf/union";
 import { featureCollection } from "@turf/helpers";
 import type { BuildingWithParts } from "./buildings";
 import { renderedRoofSampler } from "./extrude";
-import { elementFeature, pointInRing } from "./geometry";
+import { elementFeature, pointInElement } from "./geometry";
 import { levelHeight, verticalExtent } from "./heights";
 import type { LidarCloud } from "./lidar";
 import { initializeHippedRoofGeometry } from "./roofs";
-import { buildSurfaceGrid, gridToLonLat } from "./surface-grid";
+import { buildSurfaceGrid, gridToLonLat, type SurfaceGrid } from "./surface-grid";
 
 const rounded = (metres: number) => +metres.toFixed(3);
 const ABS_RESIDUAL_THRESHOLD_M = 1;
@@ -72,6 +72,12 @@ function median(values: number[]) {
   values.sort((a, b) => a - b);
   const mid = Math.floor(values.length / 2);
   return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+}
+
+function errorStats(absolute: number[]) {
+  if (!absolute.length) return { medianErrorM: null, p90ErrorM: null };
+  const medianErrorM = rounded(median(absolute));
+  return { medianErrorM, p90ErrorM: rounded(absolute[Math.ceil(absolute.length * 0.9) - 1]) };
 }
 
 function largestRegions(
@@ -150,14 +156,25 @@ function heatmapImage(cells: Map<number, number>, columns: number, rows: number)
 
 export class MissingSurveyGrid extends Error {}
 
+export interface EvaluationOptions {
+  includeImage?: boolean;
+  onResidual?: (lon: number, lat: number, metres: number) => void;
+  includeParts?: boolean;
+  /** The surface grid over `reference`'s outline, when the caller already built it. */
+  grid?: SurfaceGrid | null;
+}
+
 export async function evaluateGatewayModel(
   reference: BuildingWithParts,
   model: BuildingWithParts,
   cloud: LidarCloud,
-  includeImage = true,
-  onResidual?: (lon: number, lat: number, metres: number) => void,
+  {
+    includeImage = true,
+    onResidual,
+    includeParts = false,
+    grid = buildSurfaceGrid(cloud, reference.building.polygons, true),
+  }: EvaluationOptions = {},
 ) {
-  const grid = buildSurfaceGrid(cloud, reference.building.polygons, true);
   if (!grid) throw new MissingSurveyGrid("No usable LiDAR grid.");
   const skeletonReady = await initializeHippedRoofGeometry();
   const sample = renderedRoofSampler(model, grid);
@@ -185,10 +202,6 @@ export async function evaluateGatewayModel(
   const cells = new Map(Array.from(buckets, ([index, errors]) => [index, median(errors)]));
   const location = (column: number, row: number) =>
     gridToLonLat(frame, frame.uMin + column * cell, frame.vMin + row * cell);
-  const medianError = residuals.length ? rounded(median(residuals)) : null;
-  const p90Error = residuals.length
-    ? rounded(residuals[Math.ceil(residuals.length * 0.9) - 1])
-    : null;
 
   const levels = levelHeight(model.building.properties);
   const lowerHeights = new Map(
@@ -208,14 +221,7 @@ export async function evaluateGatewayModel(
     let touching = 0;
     for (let i = 0; i < points.count; i++) {
       if (points.classes[i] === 2 || points.zs[i] <= heightFloor) continue;
-      const point = gridToLonLat(frame, points.us[i], points.vs[i]);
-      if (
-        !part.polygons.some(
-          ({ outer, holes }) =>
-            pointInRing(point, outer) && !holes.some((hole) => pointInRing(point, hole)),
-        )
-      )
-        continue;
+      if (!pointInElement(gridToLonLat(frame, points.us[i], points.vs[i]), part)) continue;
       sampled++;
       if (support[i] >= base - 0.25) touching++;
     }
@@ -232,12 +238,34 @@ export async function evaluateGatewayModel(
           : "no_samples",
       });
   }
+  const perPart = includeParts
+    ? (model.parts.length ? model.parts : [model.building]).map(({ id }) => {
+        const own = sample((key) => key === id);
+        const signed: number[] = [];
+        for (let i = 0; i < points.count; i++) {
+          if (
+            points.classes[i] === 2 ||
+            points.zs[i] <= heightFloor ||
+            !Number.isFinite(own[i]) ||
+            own[i] < predicted[i] - 0.01
+          )
+            continue;
+          signed.push(points.zs[i] - ground - own[i]);
+        }
+        return {
+          id,
+          visibleReturns: signed.length,
+          medianBiasM: signed.length ? rounded(median(signed)) : null,
+          ...errorStats(signed.map(Math.abs)),
+        };
+      })
+    : undefined;
   return {
+    ...(perPart ? { perPart } : {}),
     survey: cloud.source,
     skeletonReady,
     groundZ: ground,
-    medianErrorM: medianError,
-    p90ErrorM: p90Error,
+    ...errorStats(residuals),
     sampledReturns: residuals.length,
     unmatchedReturns: usable - residuals.length,
     partCount: model.parts.length,

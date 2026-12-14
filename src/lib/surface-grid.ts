@@ -75,7 +75,7 @@ const METERS_PER_DEG_LAT = 111320;
  * is a canopy point, and water's sparse specular returns fit wild planes that
  * would paint a calm bay in loud colours.
  */
-function isSurfaceReturn(stored: number): boolean {
+export function isSurfaceReturn(stored: number): boolean {
   const cls = classOf(stored);
   if (cls === 1) return isSingleReturn(stored);
   // Ground, buildings where the survey labels them, and bridge decks.

@@ -151,12 +151,12 @@ function snapPathEnds(path: LngLat[], edges: ReturnType<typeof boundary>) {
 }
 
 export function allGeometries(features: FeatureCollection, before: MaterializedEditState) {
+  return geometriesById(applyGeometryEdits(features, before.geometryEdits, before.createdParts));
+}
+
+export function geometriesById(collection: FeatureCollection) {
   const geometries: Record<string, EditableGeometry> = {};
-  for (const { geometry, properties } of applyGeometryEdits(
-    features,
-    before.geometryEdits,
-    before.createdParts,
-  ).features) {
+  for (const { geometry, properties } of collection.features) {
     const id: unknown = properties?.id;
     if (typeof id === "string" && (geometry.type === "Polygon" || geometry.type === "MultiPolygon"))
       geometries[id] = geometry;

@@ -39,6 +39,14 @@ position. Survey images and numbers need the same projection to locate features 
 while a single ground level across a slope would bias building heights. The two heatmaps share
 a signed colour scale so a model error has the same meaning at either zoom.
 
+A whole-roof median can hide a narrow balcony, a missing corner or a low wing.
+Compare visible surfaces individually and check both sides of walls. Fit proposed
+parts in the same transaction planner so a measured setback can be reviewed
+before any edit. Use the same block size for scoring and applying. During changeset
+planning a coincident point alone cannot establish that two neighbouring buildings
+share a wall. Require overlapping segments and a unique member before joining
+nodes across groups.
+
 ## Trade-offs
 
 Tools can only edit loaded buildings. A stale revision requires another read.

@@ -2,13 +2,13 @@ import type { BuildingWithParts } from "./buildings";
 import { applyEditsToBuilding } from "./edits";
 import { renderedRoofSampler } from "./extrude";
 import { gatewayRevision, type GatewayBatch } from "./gateway-edits";
-import { pointInRing } from "./geometry";
+import { pointInElement } from "./geometry";
 import { levelHeight, verticalExtent } from "./heights";
 import type { LidarCloud } from "./lidar";
 import { ROOF_SHAPES } from "./part-tags";
 import { roofAdviceFor } from "./roof-advice";
 import { initializeHippedRoofGeometry } from "./roofs";
-import { buildSurfaceGrid, gridToLonLat } from "./surface-grid";
+import { buildSurfaceGrid, gridToLonLat, type SurfaceGrid } from "./surface-grid";
 
 type Interval = [number, number];
 export interface FitInput {
@@ -52,9 +52,11 @@ export async function fitTags(
   cloud: LidarCloud,
   input: FitInput,
   signal: AbortSignal,
+  /** `grid` over the model's outline and `revision` of `model`, when the caller has them. */
+  known: { grid?: SurfaceGrid | null; revision?: string } = {},
 ) {
   const { building, part = building, step = 0.5, top = 3 } = input;
-  const revision = gatewayRevision(model);
+  const revision = known.revision ?? gatewayRevision(model);
   const target = [model.building, ...model.parts].find((e) => e.id === part);
   if (!target || building !== model.building.id) throw Error("Choose a part of this building.");
   if (input.revision !== undefined && input.revision !== revision)
@@ -69,19 +71,14 @@ export async function fitTags(
   )
     throw Error("Use step 0.01–100 m and top 1–20.");
   signal.throwIfAborted();
-  const grid = buildSurfaceGrid(cloud, model.building.polygons, true);
+  const grid =
+    known.grid === undefined ? buildSurfaceGrid(cloud, model.building.polygons, true) : known.grid;
   if (!grid) throw Error("No usable LiDAR grid.");
   const { frame, points, ground } = grid;
   const indices: number[] = [];
   for (let i = 0; i < points.count; i++) {
     if (points.classes[i] === 2 || points.zs[i] <= ground + 1) continue;
-    const ll = gridToLonLat(frame, points.us[i], points.vs[i]);
-    if (
-      target.polygons.some(
-        (p) => pointInRing(ll, p.outer) && !p.holes.some((h) => pointInRing(ll, h)),
-      )
-    )
-      indices.push(i);
+    if (pointInElement(gridToLonLat(frame, points.us[i], points.vs[i]), target)) indices.push(i);
   }
   if (!indices.length) throw Error("No roof returns over the requested target.");
   // Sample only the target footprint, with the full model still present for occlusion.
@@ -148,7 +145,9 @@ export async function fitTags(
         "roof:shape": shape,
         "roof:height": String(rise),
       };
-      if (orientation) tags["roof:orientation"] = orientation;
+      if (orientation || target.properties.roof_orientation)
+        tags["roof:orientation"] = orientation ?? "";
+      if (target.properties.roof_direction) tags["roof:direction"] = "";
       const trial = applyEditsToBuilding(model, {
         ...(part === building ? {} : { [building]: edit({ "roof:shape": "" }) }),
         [part]: edit(tags),

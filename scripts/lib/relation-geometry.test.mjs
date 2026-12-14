@@ -218,3 +218,65 @@ test("a sliced relation member transfers retired anchors to the new sibling part
   assert.ok(plan.ways.find((way) => way.ref === "way/21").nodes.includes(105));
   assert.ok(plan.ways.find((way) => way.ref === "way/-1").nodes.includes(106));
 });
+
+function withDrawnWall(raw, ring, parent = "relation/1") {
+  const ref = "way/-1";
+  const plan = buildChangeset({
+    features: { type: "FeatureCollection", features: [raw] },
+    tagEdits: {},
+    geometryEdits: {},
+    createdParts: {
+      [ref]: {
+        type: "Feature",
+        id: ref,
+        geometry: { type: "Polygon", coordinates: [ring] },
+        properties: {
+          ...normalizeOsmTags({ "building:part": "yes", height: "9" }, "part"),
+          id: ref,
+          parent_id: parent,
+          osm_type: "way",
+          osm_id: -1,
+        },
+      },
+    },
+  });
+  return plan;
+}
+const contact = [
+  [0.0007, 0],
+  [0.0003, 0],
+  [0.0003, -0.0002],
+  [0.0007, -0.0002],
+  [0.0007, 0],
+];
+test("join adjacent wall nodes in member order without rewriting the relation or losing tags", () => {
+  const raw = relation();
+  const wall = member(11, [102, 101], first.slice(0, 2).reverse());
+  wall.tags = { source: "survey" };
+  raw.properties.member_ways.splice(0, 1, wall, member(13, [102, 103, 104, 101], first.slice(1)));
+  raw.properties.members.push({ type: "way", role: "outer", ref: 13 });
+  const plan = withDrawnWall(raw, contact, "way/123");
+  const host = plan.ways.find((w) => w.ref === "way/11");
+  const sibling = plan.ways.find((w) => w.ref === "way/-1");
+  assert.deepEqual(host.nodes, [102, ...sibling.nodes.slice(0, 2), 101]);
+  assert.equal(host.area, false);
+  assert.equal(host.version, 2);
+  assert.deepEqual(host.tags, wall.tags);
+  assert.equal(plan.relations.length, 0);
+  assert.equal(
+    plan.issues.some((i) => i.check === "node-not-joined-to-host"),
+    false,
+  );
+  const touching = withDrawnWall(raw, [contact[0], ...contact.slice(2)], "way/123");
+  assert.ok(!touching.ways.some((w) => w.ref === "way/11"));
+});
+test("unversioned or ambiguous members retain a shared wall warning", () => {
+  for (const ambiguous of [true, false]) {
+    const raw = relation();
+    if (ambiguous) raw.properties.member_ways.push(member(13, [101, 102], first.slice(0, 2)));
+    else raw.properties.member_ways[0].version = 0;
+    const plan = withDrawnWall(raw, contact);
+    assert.ok(plan.issues.some((i) => i.check === "node-not-joined-to-host"));
+    assert.ok(!plan.ways.some((w) => w.ref === "way/11"));
+  }
+});

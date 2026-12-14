@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_BUILDINGS } from "./gateway-limits";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { FeatureCollection } from "geojson";
@@ -23,7 +24,9 @@ import { objectSchema } from "./gateway-schema";
 import { sampleSurvey, type SurveyInput } from "./gateway-survey";
 import { surveyImage, type Overlay } from "./survey-image";
 import { evaluateArea, type AreaEvaluation } from "./gateway-area";
-import { fitTags, type FitInput } from "./gateway-fit";
+import { compareModels, fitProposal, surfaceGrids, type FitRequest } from "./gateway-analysis";
+import { analyzeOutline } from "./gateway-walls";
+import { fitStructure } from "./gateway-structure";
 
 type EditInput = GatewayBatch | { batches: GatewayBatch[] };
 type ToolInput<Action> = Omit<
@@ -136,7 +139,7 @@ export function useAiGateway(editor: Editor) {
 }
 
 /** The bridge and WebMCP registrations share one set of handlers and one editor lifetime. */
-export function createGateway(editor: Editor, lifetime: AbortSignal) {
+export function createGateway(editor: Editor, lifetime: AbortSignal, loadCloud = fetchLidarCloud) {
   const read = () => {
     lifetime.throwIfAborted();
     return editor.read();
@@ -155,7 +158,7 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
     if (offset > 0 && lidar?.key === key) return lidar.box;
     const entry = {
       key,
-      box: fetchLidarCloud(target, lifetime).then((cloud) => cloud && lidarBox(cloud, bounds)),
+      box: loadCloud(target, lifetime).then((cloud) => cloud && lidarBox(cloud, bounds)),
     };
     entry.box.catch(() => {
       if (lidar === entry) lidar = undefined;
@@ -198,10 +201,10 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
       offset < 0 ||
       !Number.isInteger(limit) ||
       limit < 1 ||
-      limit > 50
+      limit > MAX_BUILDINGS
     )
       throw Error(
-        "Provide a WGS84 bbox [west, south, east, north] and optional offset and limit (1–50).",
+        `Provide a WGS84 bbox [west, south, east, north] and optional offset and limit (1–${MAX_BUILDINGS}).`,
       );
     const draft = read();
     const lookup = gatewayLookup(draft.features, draft.state);
@@ -289,29 +292,62 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
     });
   const roundHeights = ({ building, revision, ...operation }: RoundHeightsInput) =>
     applyEdits({ building, revision, operations: [{ ...operation, action: "round_heights" }] });
-  const evaluateModel = async (input: EvaluationInput, signal = lifetime) => {
-    const { building, revision, operations, includeImage } = input;
-    const draft = read();
-    const reference = current(draft, building);
-    if (revision !== undefined && revision !== gatewayRevision(reference))
-      throw Error("Building changed. Read get_building again.");
-    const staged = operations
-      ? planGatewayBatch(draft.features, draft.state, draft.nextId, [
-          { building, revision, operations },
-        ]).state
-      : draft.state;
-    const model = current({ ...draft, state: staged }, building);
-    const requestSignal = AbortSignal.any([signal, lifetime]);
-    const cloud = await fetchLidarCloud(reference.building, requestSignal);
-    requestSignal.throwIfAborted();
-    if (!cloud) throw Error("LiDAR unavailable.");
-    const score = await evaluateGatewayModel(reference, model, cloud, includeImage);
-    requestSignal.throwIfAborted();
-    return { building, revision: gatewayRevision(reference), ...score };
-  };
-
   const requestSignal = (signal?: AbortSignal) =>
     signal ? AbortSignal.any([lifetime, signal]) : lifetime;
+  const analysis = async (
+    { building, revision, operations }: EvaluationInput,
+    signal?: AbortSignal,
+  ) => {
+    const draft = read();
+    const reference = current(draft, building);
+    const original = gatewayRevision(reference);
+    if (revision !== undefined && revision !== original)
+      throw Error("Stale revision. Read get_building again.");
+    const stage = (ops: GatewayBatch["operations"], guard: string | undefined) => {
+      const { state, results } = planGatewayBatch(draft.features, draft.state, draft.nextId, [
+        { building, revision: guard, operations: ops },
+      ]);
+      return { model: current({ ...draft, state }, building), ...results[0] };
+    };
+    const proposal = operations ? stage(operations, revision) : { model: reference, refs: {} };
+    const abort = requestSignal(signal);
+    abort.throwIfAborted();
+    const cloud = await loadCloud(reference.building, abort);
+    abort.throwIfAborted();
+    if (!cloud) throw Error("LiDAR unavailable.");
+    return {
+      reference,
+      ...proposal,
+      stage: (ops: GatewayBatch["operations"]) => stage(ops, original),
+      revision: original,
+      cloud,
+      grid: surfaceGrids(cloud),
+      signal: abort,
+      draft,
+    };
+  };
+  const evaluateModel = async (input: EvaluationInput, signal?: AbortSignal) => {
+    const { reference, model, revision, cloud, signal: abort } = await analysis(input, signal);
+    const score = await evaluateGatewayModel(reference, model, cloud, {
+      includeImage: input.includeImage,
+    });
+    abort.throwIfAborted();
+    return { building: input.building, revision, ...score };
+  };
+  const compare = async (input: EvaluationInput, signal?: AbortSignal) =>
+    compareModels(await analysis(input, signal));
+  const structure = async (
+    input: Pick<GatewayBatch, "building" | "revision"> & { part?: string; edge?: string },
+    signal?: AbortSignal,
+  ) => fitStructure(await analysis(input, signal), input.part, input.edge);
+  const outline = async (
+    input: Pick<GatewayBatch, "building" | "revision"> & { buffer?: number },
+    signal?: AbortSignal,
+  ) => {
+    const context = await analysis(input, signal);
+    const { features, state } = context.draft;
+    return analyzeOutline(context, gatewayLookup(features, state).buildings, input.buffer);
+  };
   const survey = (input: SurveyInput, signal?: AbortSignal) =>
     sampleSurvey(input, requestSignal(signal));
   const grid = (input: SurveyInput, signal?: AbortSignal) => {
@@ -338,14 +374,8 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
   };
   const area = (input: AreaEvaluation, signal?: AbortSignal) =>
     evaluateArea(input, read(), requestSignal(signal));
-  const fit = async (input: FitInput, signal?: AbortSignal) => {
-    const model = current(read(), input.building);
-    const abort = requestSignal(signal);
-    const cloud = await fetchLidarCloud(model.building, abort);
-    abort.throwIfAborted();
-    if (!cloud) throw Error("LiDAR unavailable.");
-    return fitTags(model, cloud, input, abort);
-  };
+  const fit = async (input: FitRequest, signal?: AbortSignal) =>
+    fitProposal(await analysis(input, signal), input);
   function repair(
     { building, revision }: Pick<GatewayBatch, "building" | "revision">,
     operation: GatewayBatch["operations"][number],
@@ -462,8 +492,26 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
       render,
     ),
     analysisTool(
+      "analyze_outline",
+      "Inspect both sides of walls for clipped corners, recesses and projections. Review evidence before editing.",
+      schema.outlineAnalysis,
+      outline,
+    ),
+    analysisTool(
+      "fit_structure",
+      "Compare gable, gambrel and measured balcony setbacks. Choose a part for divided buildings.",
+      schema.structure,
+      structure,
+    ),
+    analysisTool(
+      "compare_models",
+      "Score current, autosuggest on proposed geometry, and proposed models with per-part errors.",
+      schema.comparison,
+      compare,
+    ),
+    analysisTool(
       "fit_tags",
-      "Rank roof candidates for a building or part against LiDAR. Returns tag operations without applying them.",
+      "Fit one target or several parts against LiDAR, optionally after staging operations. Use $refs for proposed parts.",
       schema.fit,
       fit,
     ),
@@ -498,7 +546,7 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
         {
           bbox: schema.bbox,
           offset: { type: "integer", minimum: 0 },
-          limit: { type: "integer", minimum: 1, maximum: 50 },
+          limit: { type: "integer", minimum: 1, maximum: MAX_BUILDINGS },
         },
         ["bbox"],
       ),
@@ -535,10 +583,7 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
             },
             ["building", "operations"],
           ),
-          objectSchema(
-            { batches: { type: "array", minItems: 1, maxItems: 25, items: schema.batch } },
-            ["batches"],
-          ),
+          objectSchema({ batches: { ...schema.batches, minItems: 1 } }, ["batches"]),
         ],
       },
       execute: (input: EditInput) => JSON.stringify(applyEdits(input)),
@@ -651,6 +696,9 @@ export function createGateway(editor: Editor, lifetime: AbortSignal) {
     sample_heights: survey,
     sample_profile: profile,
     render_heightmap: render,
+    analyze_outline: outline,
+    compare_models: compare,
+    fit_structure: structure,
     fit_tags: fit,
     evaluate_area: area,
     get_building: (input?: { building?: string }) => structuredClone(getBuilding(input)),

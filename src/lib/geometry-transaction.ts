@@ -23,7 +23,7 @@ import { coordinateKey, roundToOsmGrid } from "./osm/precision";
 import { drawnRef } from "./osm/ref";
 import type { sliceBuilding } from "./slice";
 
-function applyWelds(
+export function applyWelds(
   geometryEdits: GeometryEditMap,
   createdParts: CreatedPartMap,
   welds: Record<string, EditableGeometry>,

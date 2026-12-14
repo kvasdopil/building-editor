@@ -1,3 +1,4 @@
+import { MAX_BUILDINGS, MAX_FIT_PARTS } from "./gateway-limits";
 import { statistics } from "./gateway-survey";
 import { ROOF_SHAPES } from "./part-tags";
 const point = {
@@ -216,7 +217,7 @@ export const heights = {
   oneOf: [{ required: ["bbox"] }, { required: ["line"], properties: { buffer: profileBuffer } }],
 };
 export const heightmap = objectSchema({ ...survey, bbox, overlay }, ["bbox"]);
-const batches = { type: "array", items: batch, maxItems: 25 };
+export const batches = { type: "array", items: batch, maxItems: MAX_BUILDINGS };
 export const areaEvaluation = objectSchema(
   {
     bbox,
@@ -234,6 +235,14 @@ export const fit = objectSchema(
     building,
     revision,
     part: target,
+    parts: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_FIT_PARTS,
+      items: target,
+      uniqueItems: true,
+    },
+    operations,
     shapes: {
       type: "array",
       minItems: 1,
@@ -245,5 +254,15 @@ export const fit = objectSchema(
     step: { type: "number", minimum: 0.01, maximum: 100, default: 0.5 },
     top: { type: "integer", minimum: 1, maximum: 20, default: 3 },
   },
+  ["building"],
+);
+
+export const comparison = objectSchema({ building, revision, operations }, ["building"]);
+export const outlineAnalysis = objectSchema(
+  { building, revision, buffer: { type: "number", minimum: 1, maximum: 10, default: 5 } },
+  ["building"],
+);
+export const structure = objectSchema(
+  { building, revision, part: target, edge: { type: "string" } },
   ["building"],
 );

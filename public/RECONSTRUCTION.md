@@ -14,10 +14,12 @@ for a proposal or comparison, stop after the dry run.
    manual work. For a block, use `get_area({bbox: [west, south, east, north]})`
    and page with `offset: nextOffset` until null. Keep the viewport steady.
    Only loaded buildings are returned. Read each target separately for metric geometry.
-2. **Verify the footprint first.** Compare long walls, corners, courtyards and
-   recesses with survey points inside and outside the boundary. Check adjacent
-   ways before extending an outline. A roof over a passage or a canopy does
-   not establish a ground wall. Keep uncertain changes separate from the draft.
+2. **Verify the footprint first.** Walk the street and courtyard edges of
+   each building, including small rear wings. [Check corners, bays and
+   balconies](#corners-bays-and-balconies) before choosing a roof. Check
+   adjacent ways before extending an outline. A roof over a passage or a
+   canopy does not establish a ground wall. Keep uncertain changes separate
+   from the draft.
 3. **Measure with LiDAR.** Start with `render_heightmap({bbox, buffer: 5, overlay: "parts"})`
    to find breaks, towers and missing wings. Use `get_survey` or `sample_heights` with a
    bbox for numeric elevations. Use `sample_profile({line: [start, end], cell: 0.5, buffer: 1})`
@@ -25,42 +27,108 @@ for a proposal or comparison, stop after the dry run.
    missing cells. Subtract each building's local ground when measuring height on a slope.
    If raw returns are needed, page through `get_lidar({building, offset: 0, limit: 1000})`
    until `nextOffset` is null. The raw point box includes a 3 m margin.
-4. **Check the architecture.** Use LiDAR as the primary measurement source.
-   Inspect available imagery, the photorealistic view or an aligned reference mesh
-   for ridge directions, roof breaks and stacked volumes. Check alignment and
-   survey dates where possible. Report conflicts and unavailable references.
+4. **Check the architecture.** Run `analyze_outline({building, revision, buffer: 5})`.
+   Inspect every exterior corner and courtyard projection independently on the
+   bare heightmap, including edges with few samples or no findings. A flagged
+   curve may be a stair bay, a roof overhang or a neighbour. Confirm the wall
+   before changing it. Use LiDAR as the primary measurement source.
+   Check ridge directions, roof breaks and stacked volumes against permitted
+   references. Use the photorealistic view for orientation only. Check alignment
+   and survey dates where possible. Report conflicts and unavailable references.
 5. **Propose the simplest faithful parts.** Follow the modelling rules below.
    Start with the ground footprint, then add supported upper volumes. Use one
    operation list with named references so geometry and tags undo together.
-   For an existing part, constrain `fit_tags` to plausible shapes and dimensions.
+   Constrain `fit_tags` to plausible shapes and dimensions. For a proposed split,
+   pass `operations` and `parts: ["$west", "$east"]` using the names bound by the
+   cut. Review each fit and evaluate the returned combined operations together.
    Check its visible sample count before trusting a candidate hidden under another roof.
-6. **Evaluate before writing.** Call `evaluate_model({building, revision})`
-   for the baseline, then pass the same inputs plus `operations` for the proposal.
+6. **Evaluate before writing.** Always run `compare_models({building, revision, operations})`
+   for each building. Compare your height, roof height and shape with each
+   recommendation. Investigate every case where autosuggest wins on median or
+   p90, including individual parts. Check signed biases, localized errors and
+   unmatched points even when the overall median looks excellent. Refit or
+   explain why the measurements support a different choice. Use
+   `evaluate_model` for the detailed residual image.
    For a block, use `evaluate_area({bbox, batches})` to inspect all scores and one
    signed heatmap. Omit batches to see the current draft.
+   Split large areas into boxes of at most 50 loaded buildings. Check for
+   opposite slopes that can [share one gable](#merge-two-slopes-into-one-gable).
    Compare median and p90 errors, sample and unmatched counts, `unexplainedRegions`,
    gaps, outside area, overlaps and elevated support warnings. Inspect the heatmap
    and 3D view. Red means the survey is higher, blue means the model is higher.
-   A low median can hide a missing tower. Coverage measures how parts fill
-   the chosen polygon. The dry run samples the original outline, so check new
+   A low median can hide a missing tower or balcony. Even 100% coverage can
+   fill the wrong outline. The dry run samples the original outline, so check new
    exterior areas independently. If LiDAR is unavailable, state that limitation.
 7. **Apply and verify.** When edits are requested, send the reviewed operations
    with the same parent ID and revision to `apply_edits`. For several buildings
    use `{batches: [{building, revision, operations}, ...]}`. If the revision is
    stale, reread and reconcile the user's changes before retrying. Never bypass
    a rejected edit by modifying browser storage or undo history. Read back the
-   parts and tags, rerun evaluation, inspect the preview and report what changed,
-   what remains uncertain and that the draft is local.
+   parts and effective tags, checking for pending inspector edits, and rerun
+   evaluation. Inspect the outline from above and
+   orbit the 3D preview from street to courtyard with LiDAR visible. Check
+   balcony setbacks, ridge joins and eaves against the cloud and neighbours.
+   Check shared-node topology alongside coverage. In the local review, inspect
+   the member ways on both sides of each shared wall. Resolve unjoined-node
+   warnings before considering the block finished. Leave submission to the mapper.
+   If a whole roof looks too low or high, compare the survey and preview ground
+   levels before changing tags. Report changes, uncertainties and local draft status.
+
+## Corners, bays and balconies
+
+- **Trace the wall around each turn.** Compare the buffered heightmap with
+  and without outlines. Check for a chamfered street corner, a faceted
+  stair bay or a step in the side of a wing. Follow both side walls to the
+  end of a projection. Before accepting a triangle, check for a fourth
+  corner beyond the diagonal roof seam. Where one continuous roof turns
+  the corner, preview a merge that preserves the measured exterior.
+- **Look between projections.** Sample across the courtyard face and back
+  toward the main wall. Repeated returns at courtyard level between two
+  roof masses indicate an open recess. Empty cells alone prove nothing.
+  Correct the parent with `update_outline` when the exterior wall changes.
+  For a misplaced internal cut, adjust both adjoining draft parts with
+  `reshape_part` or move their shared wall with `move_part_boundary`.
+- **Check short courtyard walls between wings.** Sample a buffer outside the
+  full face in 0.5 m cells. A row of high returns that projects farthest in
+  the middle and tapers at both ends can reveal a semicircular stair tower.
+  Check low wall returns and the roof slope separately. Use `add_part` for
+  a missing exterior bay and keep the main ridge continuous. For an existing
+  bay, adjust the shared outline and measure the drop from wall to outer edge.
+- **Check every street-facing roof for a balcony.** Compare repeated façades
+  next door, measuring each independently. Use `fit_structure({building, revision, part})`
+  to compare gable, gambrel and measured setback candidates. Omit `part` for
+  an undivided building. Inspect skipped cuts and sparse edges. Run `sample_profile`
+  perpendicular to the façade near both ends and the middle, from beyond
+  the wall across the ridge. Start with 0.5 m cells. A narrow, level shelf
+  followed by a step up to a straight roof slope suggests a recessed balcony
+  or terrace. A gambrel has two connected slopes on each side. Check sample
+  counts and follow the shelf along the façade to find where it starts and
+  stops. Recheck neighbouring façades independently. Compare the full-width
+  roof and the setback in `evaluate_model`, especially along the eaves.
+- **Model the measured setback.** Where the lower storeys fill the strip,
+  keep the outer wall, set the `gabled` part back to the upper wall and
+  give the strip its own `flat` part at deck height. Share the boundary
+  exactly. Measure `roof:height` from the gable eaves, which may sit above
+  the deck. A projecting balcony with open space below needs separate
+  evidence for its underside before adding an elevated part. Leave
+  uncertain projections out.
 
 ## Modelling rules
 
-- Use one `gabled` part for an ordinary two-slope roof. Choose the closest
-  supported profile. Reserve `skillion` for a true single slope. For a gable,
-  `roof:orientation` is `along` or `across` the long axis. For a skillion,
-  `roof:direction` is the downhill bearing clockwise from north in degrees.
+- Model a continuous two-slope roof as one `gabled` footprint, including a
+  cross gable where it meets the main roof. Keep the two faces together even
+  when the footprint narrows to a point. Use `roof:orientation` to run the
+  ridge `along` or `across` the long axis. Inspect the ridge in 3D, especially
+  on triangles where several bounding rectangles can have the same area.
+- Use `skillion` for a single slope. Its `roof:direction` is the downhill bearing
+  clockwise from north in degrees. Keep separate faces only when repeated
+  profiles show a meaningful ridge offset, different eaves or a roof step
+  that one gable misses. A small drop in median error alone is insufficient.
 - For a ground-level corner tower, partition the adjoining roofs with an open
   slice so they stop at its walls. A closed slice stacks an interior part.
-  Use `min_height` for a genuinely elevated volume. Put a `pyramidal` roof
+  For a turret hanging from a wall, keep the roof below continuous and give
+  the turret its own footprint and measured `min_height`. Check support and
+  inspect any overlap warning in 3D before changing the base. Put a `pyramidal` roof
   directly on a tower unless a distinct lantern or setback warrants another part.
 - Preserve major masses and the silhouette. Omit small dormers, vents, chimneys
   and finials unless requested. Avoid redundant caps and overlapping ground parts.
@@ -98,9 +166,44 @@ async function previewFit(bbox, building, part) {
   });
   const batches = [{ building, revision, operations: fit.candidates[0].operations }];
   const score = await api.evaluate_area({ bbox, batches });
-  return { fit, batches, score };
+  const comparison = await api.compare_models(batches[0]);
+  return { fit, batches, score, comparison };
 }
 ```
+
+### Merge two slopes into one gable
+
+Look for adjacent `skillion` parts with opposite downhill bearings, a shared
+high edge and matching eaves (`height` minus `roof:height`). Check both sides
+of the ridge with `sample_profile`. Preserve separate towers, flat landings
+and unrelated roof breaks. Prefer the single gable when it preserves the
+silhouette and the local residuals show no systematic miss.
+
+`merge_parts` keeps the survivor's tags. In the same batch, set the gable
+orientation and clear the old downhill bearing. Only local parts can be
+consumed. Keep the upstream ID if one member is an existing OSM part.
+
+```js
+async function previewGable(building, keep, other, orientation = "along") {
+  const api = window.mcp;
+  const { revision } = api.get_building({ building });
+  const operations = [
+    { action: "merge_parts", ids: [keep, other], keep },
+    {
+      action: "set_tags",
+      id: keep,
+      tags: { "roof:shape": "gabled", "roof:orientation": orientation, "roof:direction": "" },
+    },
+  ];
+  const request = { building, revision, operations };
+  const score = await api.evaluate_model({ ...request, includeImage: true });
+  return { request, score };
+}
+```
+
+Compare both orientations against the original. Check the join at the main
+ridge, shared walls, gaps and overlaps. Keep surveyed corners intact if the
+renderer picks a tilted axis. Report any remaining mismatch.
 
 ### Repair an earlier cut
 

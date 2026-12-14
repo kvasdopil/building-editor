@@ -105,9 +105,19 @@ into every existing, edited, or newly created base-part ring whose segment share
 This includes a snap that already existed as a node of another element: sharing its coordinate does
 not make it part of the sibling way until that sibling's node list also includes it.
 
+The gateway also checks new draft part corners against adjacent plain ways and drawn parts.
+A junction is shared locally when an incident edge follows the neighbouring wall. An isolated
+point touching that wall leaves the neighbouring way unchanged.
+
 The changeset pass stays as the backstop, and it is narrower in one way that matters: it can only
 insert into ways it loaded from OSM, so a part drawn in this session is out of its reach. The local
 pass has no such limit.
+
+For a new node on a multipolygon wall, the changeset pass looks for one owning
+member segment in the effective node lists at their final positions. It inserts nodes
+in member order, retaining the way version, tags and closure. An adjacent relation outside
+the edited group needs a shared stretch of wall. A single point of contact is insufficient.
+An ambiguous or unversioned match raises `node-not-joined-to-host`.
 
 A relation host delegates boundary changes to its member ways. The parsed feature retains each
 member's coordinates, node identities, direction, version and tags. During submission, every old

@@ -1,3 +1,4 @@
+import { MAX_BUILDINGS } from "./gateway-limits";
 import type { FeatureCollection } from "geojson";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToBuilding } from "./edits";
@@ -47,8 +48,8 @@ export async function evaluateArea(
   const matches = original.buildings
     .filter((e) => boundsOverlap(elementBounds(e), bbox))
     .sort((a, b) => a.id.localeCompare(b.id));
-  if (!matches.length || matches.length > 50)
-    throw Error("Select an area with 1–50 loaded buildings.");
+  if (!matches.length || matches.length > MAX_BUILDINGS)
+    throw Error(`Select an area with 1–${MAX_BUILDINGS} loaded buildings.`);
   if (operations && batches) throw Error("Provide operations or batches once.");
   const edits = operations ?? batches ?? [];
   if (
@@ -86,13 +87,10 @@ export async function evaluateArea(
   for (const item of matches) {
     const reference = applyEditsToBuilding(original.groupForBuilding(item), state.edits);
     const model = applyEditsToBuilding(gatewayTarget(proposed, item.id), staged.edits);
-    const score = await evaluateGatewayModel(
-      reference,
-      model,
-      cloud,
-      false,
-      includeImage || includeGrid ? collect : undefined,
-    ).catch((error: unknown) => {
+    const score = await evaluateGatewayModel(reference, model, cloud, {
+      includeImage: false,
+      onResidual: includeImage || includeGrid ? collect : undefined,
+    }).catch((error: unknown) => {
       if (!(error instanceof MissingSurveyGrid)) throw error;
       return {
         unavailable: error.message,

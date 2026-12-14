@@ -23,6 +23,10 @@ function footprintsBounds(footprints: Footprint[]): Bounds {
   return footprints.reduce<Bounds>((bounds, f) => growBounds(bounds, f.outer), EMPTY_BOUNDS);
 }
 
+export function pointsBounds(points: LngLat[]): Bounds {
+  return growBounds(EMPTY_BOUNDS, points);
+}
+
 export function elementBounds(element: BuildingElement): Bounds {
   return footprintsBounds(element.polygons);
 }
@@ -62,6 +66,13 @@ export function pointInRing(point: LngLat, ring: LngLat[]): boolean {
     }
   }
   return inside;
+}
+
+/** Inside one of the element's polygons and outside that polygon's holes. */
+export function pointInElement(point: LngLat, { polygons }: Pick<BuildingElement, "polygons">) {
+  return polygons.some(
+    ({ outer, holes }) => pointInRing(point, outer) && !holes.some((h) => pointInRing(point, h)),
+  );
 }
 
 export function ringCenter(ring: LngLat[]): LngLat {

@@ -1076,7 +1076,8 @@ of the call, then publish the complete batch as one undoable change. The parent 
 geometry use one metric frame, fixed at the start of the building batch. A part created by
 Create part, Slice or Add part can bind its draft ID to a name. Later operations on the same
 building resolve a `$name` reference to that ID. A forward or duplicate reference rejects the
-whole batch.
+whole batch. On a drawn part, a tool tag write supersedes any pending inspector edit for
+that key. Other inspector edits remain in effect, including during final height validation.
 
 Outline moves record shared OSM node identity through the same transaction planner as map
 gestures. To delete a node, hover a selected footprint's corner and press Delete or Alt/Option-click
@@ -1105,7 +1106,13 @@ A block survey reads absolute elevations in one north-up frame or along a direct
 The grid and PNG share the same samples. Unmeasured cells stay distinct from zero and a missing
 ground measurement stays unknown. Survey callers can supply aligned reference triangles directly.
 Fitting and model scoring use LiDAR. Fit results report target coverage and visibility with
-candidate edits. Area scoring stages the same building batches as editing, retains local ground
+candidate edits. A fit may stage geometry and resolve several named parts in one call.
+Outline analysis reports evidence and sample coverage on both sides of walls. Structure
+fitting tests a plain gable and gambrel and proposes a flat balcony only when multiple
+façade sections show a level deck followed by a step and rising roof. Comparison scores
+the draft, the proposal and laser recommendations on the proposed geometry against the same
+original survey footprint, including residuals for visible parts. Both area evaluation
+and local application accept up to 50 revisioned building batches. Area scoring stages the same building batches as editing, retains local ground
 for each building and combines signed residuals into one georeferenced heatmap. Neither operation
 writes to the draft. See [the bridge contract](../../../README.md#block-surveys-and-fitting)
 for parameters, limits and result fields.

@@ -1,11 +1,22 @@
+import { MAX_BUILDINGS } from "./gateway-limits";
 import { addPartToBuilding } from "./add-part";
 import type { FeatureCollection, Polygon } from "geojson";
 import type { BuildingElement, BuildingProperties, BuildingWithParts } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToBuilding } from "./edits";
-import { closeRing, elementFeature, toFootprints } from "./geometry";
+import {
+  boundsOverlap,
+  elementBounds,
+  padBounds,
+  closeRing,
+  elementFeature,
+  toFootprints,
+} from "./geometry";
 import {
   applyGeometryEdits,
+  continuesAlongWall,
+  geometryHasVertex,
+  positionOnSegment,
   createPartFeature,
   geometryVertices,
   ringIsSimple,
@@ -13,6 +24,7 @@ import {
   type EditableGeometry,
 } from "./geometry-edits";
 import {
+  applyWelds,
   geometryTransactionIssue,
   planAddPartGeometry,
   planSliceGeometry,
@@ -25,6 +37,8 @@ import { drawnRef } from "./osm/ref";
 import { LEVELS_VALUE } from "./osm/validate";
 import { firstPartTags, inheritedPartTags, PART_ROOF_KEYS, ROOF_SHAPES } from "./part-tags";
 import {
+  geometriesById,
+  boundary,
   cutPath,
   exteriorPath,
   metricFrame,
@@ -201,9 +215,10 @@ function checkFinalTags(
   );
   for (const id of tagged) {
     const drawn = state.createdParts[id];
-    const tags = drawn
-      ? tagsOf(drawn.properties)
-      : mergeTags(tagsOf(raw.get(id) ?? undefined), state.edits[id]?.changed);
+    const tags = mergeTags(
+      tagsOf(drawn?.properties ?? raw.get(id) ?? undefined),
+      state.edits[id]?.changed,
+    );
     const conflict = tagConflict(id, tags);
     if (conflict) throw Error(conflict);
   }
@@ -232,6 +247,19 @@ export function planGatewayEdits(
     tagged.add(id);
     const drawn = createdParts[id];
     if (drawn) {
+      // Inspector fixes can override a drawn part separately. Replace only
+      // the requested keys so an old override cannot mask a new tool edit.
+      const pending = edits[id];
+      if (pending) {
+        const original = { ...pending.original },
+          changed = { ...pending.changed };
+        for (const key of Object.keys(tags)) {
+          delete original[key];
+          delete changed[key];
+        }
+        if (Object.keys(changed).length) edits[id] = { ...pending, changed, original };
+        else delete edits[id];
+      }
       const updated = mergeTags(tagsOf(drawn.properties), tags);
       createdParts[id] = createPartFeature(id, building.id, drawn.geometry, updated);
       return;
@@ -314,15 +342,7 @@ export function planGatewayEdits(
         tolerance: NODE_REUSE_METERS,
       }),
     };
-    for (const [id, geometry] of Object.entries(welded)) {
-      if (createdParts[id]) createdParts[id] = { ...createdParts[id], geometry };
-      else
-        geometryEdits[id] = {
-          ...geometryEdits[id],
-          kind: geometryEdits[id]?.kind ?? "glue",
-          geometry,
-        };
-    }
+    applyWelds(geometryEdits, createdParts, welded);
   }
   const state = { edits, geometryEdits, createdParts };
   if (!stage) checkFinalTags(features, state, tagged);
@@ -340,7 +360,7 @@ function bindRef(refs: Map<string, string>, name: string, id: string) {
   refs.set(name, id);
 }
 
-function resolveRef(refs: Map<string, string> | undefined, id: string) {
+export function resolveRef(refs: Map<string, string> | undefined, id: string) {
   if (typeof id !== "string") throw Error("Use a building ID or a named part reference.");
   if (!id.startsWith("$")) return id;
   const resolved = refs?.get(id.slice(1));
@@ -368,6 +388,71 @@ function isPartOperation(op: GatewayOperation): op is PartOperation {
   return ["create_part", "replace_outline", "remove_part", "set_tags"].includes(op.action);
 }
 
+/** Join a new part junction to a neighbouring way only along a common wall.
+ * Relation member ownership is resolved by the changeset planner. */
+function shareJunctions(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  state: MaterializedEditState,
+) {
+  const changed = new Set(
+    Object.keys(state.createdParts).filter(
+      (id) => state.createdParts[id].geometry !== before.createdParts[id]?.geometry,
+    ),
+  );
+  if (!changed.size) return state;
+  const applied = applyGeometryEdits(features, state.geometryEdits, state.createdParts);
+  const lookup = new OsmBuildingLookup(applied);
+  const geometries = geometriesById(applied);
+  const sources = lookup.parts
+    .filter((p) => changed.has(p.id))
+    .map((p) => {
+      const previous = before.createdParts[p.id]?.geometry;
+      return {
+        id: p.id,
+        box: padBounds(elementBounds(p), NODE_REUSE_METERS),
+        corners: boundary(p).filter(
+          ({ start }) => !previous || !geometryHasVertex(previous, start),
+        ),
+      };
+    });
+  const next = {
+    ...state,
+    geometryEdits: { ...state.geometryEdits },
+    createdParts: { ...state.createdParts },
+  };
+  for (const host of [...lookup.buildings, ...lookup.parts]) {
+    if (host.properties.osm_type !== "way") continue;
+    const box = elementBounds(host);
+    const nearby = sources.filter((s) => s.id !== host.id && boundsOverlap(s.box, box));
+    if (!nearby.length) continue;
+    const walls = boundary(host);
+    const points = nearby.flatMap(({ corners }) =>
+      corners
+        .filter(({ start, end, vertices, index }) => {
+          const prior = vertices[(index + vertices.length - 1) % vertices.length];
+          return walls.some(
+            ({ start: a, end: b }) =>
+              positionOnSegment(start, a, b, NODE_REUSE_METERS) !== null &&
+              continuesAlongWall(start, [prior, end], a, b, NODE_REUSE_METERS),
+          );
+        })
+        .map((c) => c.start),
+    );
+    if (points.length)
+      applyWelds(
+        next.geometryEdits,
+        next.createdParts,
+        weldVerticesIntoGeometries({
+          candidates: { [host.id]: geometries[host.id] },
+          points,
+          tolerance: NODE_REUSE_METERS,
+        }),
+      );
+  }
+  return next;
+}
+
 /** Check all guards against the same snapshot, then stage in order without touching editor state. */
 export function planGatewayBatch(
   features: FeatureCollection,
@@ -375,8 +460,8 @@ export function planGatewayBatch(
   nextId: number,
   batches: GatewayBatch[],
 ) {
-  if (!Array.isArray(batches) || !batches.length || batches.length > 25)
-    throw Error("Provide 1 to 25 building batches.");
+  if (!Array.isArray(batches) || !batches.length || batches.length > MAX_BUILDINGS)
+    throw Error(`Provide 1 to ${MAX_BUILDINGS} building batches.`);
   const initial = gatewayLookup(features, before);
   const resets = new Set<string>();
   const seen = new Set<string>();
@@ -545,6 +630,7 @@ export function planGatewayBatch(
       refs: Object.fromEntries([...refs].filter(([, id]) => state.createdParts[id])),
     });
   }
+  state = shareJunctions(features, before, state);
   checkFinalTags(features, state, tagged);
   const problem = geometryTransactionIssue(features, before, state);
   if (problem) throw Error(problem);

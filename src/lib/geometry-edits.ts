@@ -411,6 +411,25 @@ export function positionOnSegment(
   return metersBetween(point, closest) <= tolerance ? at : null;
 }
 
+/** At a junction inside a host segment, a ring neighbour on the same line establishes a shared wall. */
+export function continuesAlongWall(
+  point: LngLat,
+  neighbours: LngLat[],
+  a: LngLat,
+  b: LngLat,
+  tolerance: number,
+) {
+  return neighbours.some(
+    (next) =>
+      metersBetween(next, point) > tolerance &&
+      (metersBetween(next, a) <= tolerance ||
+        metersBetween(next, b) <= tolerance ||
+        positionOnSegment(next, a, b, tolerance) !== null ||
+        positionOnSegment(a, point, next, tolerance) !== null ||
+        positionOnSegment(b, point, next, tolerance) !== null),
+  );
+}
+
 interface Insertion {
   at: number;
   point: LngLat;

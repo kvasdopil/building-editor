@@ -66,6 +66,28 @@ test("new parts inherit staged values while revert retains the OSM baseline", ()
   assert.equal(pending.edits["way/12"].changed.height, "10");
 });
 
+test("gateway edits replace only the requested inspector overrides on a drawn part", () => {
+  const before = plan(split).state;
+  const id = "way/-1";
+  before.edits[id] = {
+    original: { min_height: undefined, height: "13" },
+    changed: { min_height: "7", height: "14" },
+    updatedAt: 1,
+  };
+  const set = (tags) => plan([{ action: "set_tags", id, tags }], before).state;
+  assert.throws(() => set({ height: "6" }), /min_height/);
+  const after = set({ min_height: "" });
+  assert.deepEqual(after.edits[id], {
+    original: { height: "13" },
+    changed: { height: "14" },
+    updatedAt: 1,
+  });
+  assert.equal(before.edits[id].changed.min_height, "7");
+  const replaced = set({ height: "6", min_height: "" });
+  assert.equal(replaced.edits[id], undefined);
+  assert.equal(replaced.createdParts[id].properties.height, 6);
+});
+
 test("local part changes keep the same identity and don't mutate earlier snapshots", () => {
   const { state } = plan(split);
   const next = plan(
@@ -244,8 +266,8 @@ test("metric slicing and a wall move preserve shared junctions and the upstream 
     );
 });
 
-test("inserting an offset corner shares the new coordinate between both sides of a wall", () => {
-  const source = osmToBuildings({
+function adjacentBuildings() {
+  return osmToBuildings({
     elements: [
       ...[...nodes, [0.002, 0], [0.002, 0.001]].map(([lon, lat], i) => ({
         type: "node",
@@ -258,6 +280,42 @@ test("inserting an offset corner shares the new coordinate between both sides of
       { type: "way", id: 22, nodes: [2, 5, 6, 3, 2], version: 1, tags: { building: "yes" } },
     ],
   });
+}
+
+test("a new part junction joins the adjacent way only for a shared stretch of wall", () => {
+  const source = adjacentBuildings();
+  const draw = (geometry) =>
+    planGatewayBatch(source, empty, 1, [
+      { building: "way/12", operations: [{ action: "create_part", geometry }] },
+    ]).state;
+  const state = draw(rectangle(0, 0, 0.001, 0.0005));
+  const other = gatewayTarget(gatewayLookup(source, state), "way/22").building;
+  assert.ok(other.polygons[0].outer.some(([x, y]) => x === 0.001 && y === 0.0005));
+  const tip = draw({
+    type: "Polygon",
+    coordinates: [
+      [
+        [0, 0],
+        [0.001, 0.0005],
+        [0, 0.001],
+        [0, 0],
+      ],
+    ],
+  });
+  assert.equal(tip.geometryEdits["way/22"], undefined);
+  const plan = buildChangeset({
+    features: source,
+    tagEdits: state.edits,
+    geometryEdits: state.geometryEdits,
+    createdParts: state.createdParts,
+  });
+  const host = plan.ways.find((w) => w.ref === "way/22");
+  const part = plan.ways.find((w) => w.ref === "way/-1");
+  assert.ok(host.nodes.some((id) => id < 0 && part.nodes.includes(id)));
+});
+
+test("inserting an offset corner shares the new coordinate between both sides of a wall", () => {
+  const source = adjacentBuildings();
   const group = gatewayTarget(gatewayLookup(source, empty), "way/12");
   const { frame, edges } = describeMetricOutline(group.building);
   const edge = edges.find(({ start, end }) =>
@@ -338,8 +396,8 @@ test("dry-run scoring distinguishes a rendered gable from a flat roof over the s
     },
   ]).state;
   const flat = applyEditsToBuilding(group, staged.edits);
-  const good = await evaluateGatewayModel(group, group, cloud, false);
-  const bad = await evaluateGatewayModel(group, flat, cloud, false);
+  const good = await evaluateGatewayModel(group, group, cloud, { includeImage: false });
+  const bad = await evaluateGatewayModel(group, flat, cloud, { includeImage: false });
   assert.ok(good.p90ErrorM < 0.001, JSON.stringify(good));
   assert.ok(bad.p90ErrorM > 3, JSON.stringify(bad));
   assert.ok(bad.unexplainedRegions.length > 0);
@@ -671,18 +729,19 @@ const { createGateway } = await import("../../src/lib/use-ai-gateway.ts");
 const { surveyLayout, lidarHeights } = await import("../../src/lib/gateway-survey.ts");
 const { evaluateArea } = await import("../../src/lib/gateway-area.ts");
 const active = new AbortController().signal;
-function testGateway() {
-  let draft = { features, state: empty, nextId: 1 };
+function testGateway(load, source = features) {
+  let draft = { features: source, state: empty, nextId: 1 };
   return createGateway(
     {
       read: () => draft,
       apply: (batches) => {
-        const result = planGatewayBatch(features, draft.state, draft.nextId, batches);
-        draft = { features, state: result.state, nextId: result.nextId };
+        const result = planGatewayBatch(source, draft.state, draft.nextId, batches);
+        draft = { features: source, state: result.state, nextId: result.nextId };
         return result.results;
       },
     },
     active,
+    load,
   );
 }
 test("every registered tool has a matching bridge handler, and repair is revision guarded", async () => {
@@ -885,4 +944,135 @@ test("disconnected parts cannot be merged and a rejected merge leaves both in pl
     /connected/,
   );
   assert.deepEqual(Object.keys(state.createdParts), ids);
+});
+
+function surveyed(height, source = features) {
+  const points = [];
+  for (let i = -16; i < 105; i++)
+    for (let j = -16; j < 66; j++) {
+      const x = (i + 0.5) / 4,
+        y = (j + 0.5) / 4;
+      points.push([x / 111320, y / 111320, height(x, y)]);
+    }
+  const cloud = {
+    count: points.length,
+    lon: Float64Array.from(points, (p) => p[0]),
+    lat: Float64Array.from(points, (p) => p[1]),
+    z: Float32Array.from(points, (p) => 20 + p[2]),
+    classes: Uint8Array.from(points, (p) => (p[2] ? 6 : 2)),
+    groundZ: 20,
+    source: "test",
+  };
+  return testGateway(async () => cloud, source).bridge;
+}
+const small = osmToBuildings({
+  elements: [
+    ...nodes.map(([lon, lat], i) => ({
+      type: "node",
+      id: i + 1,
+      version: 1,
+      lon: lon * 0.2,
+      lat: lat * 0.11,
+    })),
+    {
+      type: "way",
+      id: 12,
+      version: 1,
+      nodes: [1, 2, 3, 4, 1],
+      tags: { building: "yes", height: "9" },
+    },
+  ],
+});
+const parent = "way/12";
+test("fit uncommitted parts by reference and compare three models without writing", async () => {
+  const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
+  const before = bridge.get_building({ building: parent });
+  const query = {
+    building: parent,
+    revision: before.revision,
+    operations: [
+      { action: "create_part", geometry: rectangle(0, 0, 0.0001, 0.00011), ref: "west" },
+      { action: "create_part", geometry: rectangle(0.0001, 0, 0.0002, 0.00011), ref: "east" },
+    ],
+  };
+  const fit = await bridge.fit_tags({
+    ...query,
+    parts: ["$west", "$east"],
+    shapes: ["flat"],
+    height: [12, 14],
+  });
+  assert.deepEqual(
+    fit.fits.map((f) => f.candidates[0].tags.height),
+    ["12", "14"],
+  );
+  assert.equal(fit.operations.length, 4);
+  const comparison = await bridge.compare_models({ ...query, operations: fit.operations });
+  assert.equal(comparison.proposed.perPart.length, 2);
+  assert.ok(comparison.proposed.perPart.every((p) => p.visibleReturns > 100));
+  assert.equal(comparison.autosuggest.perPart.length, 2);
+  assert.equal(comparison.current.perPart.length, 1);
+  assert.equal(comparison.improvementPercent.vsCurrent.median, 100);
+  assert.deepEqual(before, bridge.get_building({ building: parent }));
+  await assert.rejects(bridge.fit_tags({ ...query, part: "$bad" }), /Unknown part/);
+  bridge.apply_edits({ ...query, operations: fit.operations });
+  await assert.rejects(bridge.compare_models(query), /Stale/);
+});
+test("a measured setback produces a replayable flat deck and gable, not a cut through the whole block", async () => {
+  const bridge = surveyed((x, y) => (y < 2 ? 8 : 10 + 4 * (1 - Math.abs(y - 7.12) / 5.12)), small);
+  const { revision } = bridge.get_building({ building: parent });
+  const result = await bridge.fit_structure({ building: parent, revision });
+  const proposal = result.candidates.find((c) => c.kind === "setback_gable");
+  assert.ok(proposal, JSON.stringify(result.skipped));
+  assert.equal(proposal.depthM, 2);
+  assert.equal(proposal.deckHeightM, 8);
+  assert.equal(proposal.footprint.coverage, 1);
+  assert.equal(result.candidates.length, 3);
+  assert.equal(result.candidates[0].kind, "setback_gable");
+  bridge.apply_edits({ building: parent, revision, operations: proposal.operations });
+  const { parts } = bridge.get_building({ building: parent });
+  assert.deepEqual(
+    parts.map((p) => p.tags["roof:shape"]).sort((a, b) => a.localeCompare(b)),
+    ["flat", "gabled"],
+  );
+});
+test("inspect chamfers, round and straight bays, and courtyard recesses on both sides of walls", async () => {
+  const bridge = surveyed((x, y) => {
+    if (x + y < 3 || (x > 9 && x < 13 && y > 10)) return 0;
+    if (x >= 0 && x < 22.26 && y >= 0 && y < 12.25) return 12;
+    if ((x - 8) ** 2 + y * y < 9 || (x > 15 && x < 19 && y > -2 && y < 0)) return 9;
+    return 0;
+  }, small);
+  const { findings } = await bridge.analyze_outline({ building: parent });
+  for (const type of [
+    "possible_chamfer",
+    "possible_rounded_staircase",
+    "missing_projection",
+    "courtyard_recess",
+  ])
+    assert.ok(
+      findings.some((f) => f.type === type),
+      JSON.stringify(findings),
+    );
+  const plain = surveyed(() => 10, small);
+  const { candidates } = await plain.fit_structure({ building: parent });
+  assert.equal(candidates.length, 2);
+});
+test("the 50-building limit applies to both area analysis and edits", () => {
+  const { tools } = testGateway();
+  for (const name of ["apply_edits", "evaluate_area"]) {
+    const tool = tools.find((t) => t.name === name);
+    assert.equal((tool.inputSchema.oneOf?.[1] ?? tool.inputSchema).properties.batches.maxItems, 50);
+  }
+  const batch = { building: parent, operations: split };
+  assert.throws(() => planGatewayBatch(features, empty, 1, Array(51).fill(batch)), /1 to 50/);
+  assert.throws(
+    () =>
+      planGatewayBatch(
+        features,
+        empty,
+        1,
+        Array(50).fill({ ...batch, revision: revision(parent) }),
+      ),
+    /one batch/,
+  );
 });

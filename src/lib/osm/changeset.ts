@@ -2,6 +2,7 @@ import type { Feature, FeatureCollection } from "geojson";
 import type { BuildingProperties, LngLat } from "../buildings";
 import type { EditMap } from "../edits";
 import {
+  continuesAlongWall,
   type CreatedPartMap,
   type EditableGeometry,
   geometryHasVertex,
@@ -9,7 +10,7 @@ import {
   positionOnSegment,
   removeGeometryRingNode,
 } from "../geometry-edits";
-import { openRing } from "../geometry";
+import { boundsOverlap, openRing, padBounds, pointsBounds } from "../geometry";
 import { issue, type Issue } from "./issues";
 import {
   buildNodeIndex,
@@ -266,8 +267,8 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
   const { features, tagEdits, geometryEdits, createdParts } = input;
   const index = buildNodeIndex(features);
   const buildingLookup = new OsmBuildingLookup(features);
-  const existingPositions = new Map<number, LngLat>();
-  for (const node of index.byKey.values()) existingPositions.set(node.id, node.coordinates);
+  const positions = new Map<number, LngLat>();
+  for (const node of index.byId.values()) positions.set(node.id, node.coordinates);
   const rawById = new Map<string, Feature>();
   for (const feature of features.features) {
     const id = (feature.properties as BuildingProperties | null)?.id;
@@ -457,7 +458,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
     });
     // Everything downstream, the wall-gluing pass included, has to measure
     // against the position the upload leaves the node at.
-    existingPositions.set(node.id, to);
+    positions.set(node.id, to);
   }
 
   const groups = new Map<string, Set<string>>();
@@ -568,8 +569,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
       const nodeId = openNodeIds[index];
       if (nodeId !== openNodeIds[index - 1]) continue;
       const nodePosition =
-        existingPositions.get(nodeId) ??
-        createdNodes.find((created) => created.id === nodeId)?.coordinates;
+        positions.get(nodeId) ?? createdNodes.find((created) => created.id === nodeId)?.coordinates;
       const previousDistance = nodePosition
         ? metersBetween(roundToOsmGrid(vertices[index - 1]), nodePosition)
         : 0;
@@ -1110,12 +1110,10 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
   }
 
   // Existing nodes keep the position OSM has; only drawn vertices are new.
-  const positionOf = (nodeId: number): LngLat | undefined =>
-    nodeId < 0
-      ? createdNodes.find((node) => node.id === nodeId)?.coordinates
-      : existingPositions.get(nodeId);
+  for (const node of createdNodes) positions.set(node.id, node.coordinates);
+  const positionOf = (nodeId: number) => positions.get(nodeId);
 
-  glueNewNodes({ createdNodes, ways, entries, rawById, positionOf, issues, groupOf });
+  glueNewNodes({ createdNodes, ways, entryFor, rawById, positionOf, issues, groupOf });
   dropUnchangedWays({ ways, entries, rawById, dropped });
 
   return {
@@ -1186,136 +1184,162 @@ function dropUnchangedWays(context: {
 function glueNewNodes(context: {
   createdNodes: { id: number; coordinates: LngLat; ref: string }[];
   ways: Map<string, ChangesetWay>;
-  entries: Map<string, ChangesetEntry>;
+  entryFor: (ref: string, base: Omit<ChangesetEntry, "notes" | "tagChanges">) => ChangesetEntry;
   rawById: Map<string, Feature>;
   /** Position of any node the plan can refer to, existing or new. */
   positionOf: (nodeId: number) => LngLat | undefined;
   issues: Issue[];
   groupOf: (elementId: string) => Set<string>;
 }) {
-  const { createdNodes, ways, entries, rawById, positionOf, issues, groupOf } = context;
+  const { createdNodes, ways, entryFor, rawById, positionOf, issues, groupOf } = context;
   if (createdNodes.length === 0) return;
 
-  /** Candidate hosts: the buildings and parts the new nodes were drawn against. */
+  /** The buildings and parts the new nodes were drawn against. Neighbouring
+   * relations outside this group are hosts too, along a shared wall. */
   const hostIds = new Set<string>();
   for (const node of createdNodes) for (const id of groupOf(node.ref)) hostIds.add(id);
 
-  for (const hostId of hostIds) {
-    const raw = rawById.get(hostId);
-    if (!raw) continue;
-    const properties = raw.properties as BuildingProperties;
-    const candidates = createdNodes.filter((node) => node.ref !== hostId);
-    if (candidates.length === 0) continue;
-
-    const planned = ways.get(hostId);
-    const nodeIds = planned?.nodes ?? (properties.node_ids as number[] | undefined);
-    // The ring is read back from the node list going upstream, not from the
-    // loaded geometry, so a host whose own footprint was just sliced is measured
-    // as it will be — and the positions we find index that same list.
-    const ring = nodeIds?.map(positionOf);
-    if (properties.osm_type !== "way" || !nodeIds || !ring?.every((point) => point)) {
-      // Only a way can take the node. A relation outline would need the change
-      // applied to the right member way, which we cannot resolve from assembled
-      // ring geometry, so say so rather than uploading walls that only look
-      // coincident.
-      const rings =
-        raw.geometry.type === "Polygon"
-          ? [raw.geometry.coordinates]
-          : raw.geometry.type === "MultiPolygon"
-            ? raw.geometry.coordinates
-            : [];
-      const memberWayRefs = relationMemberWays(properties.member_ways).map(
-        (member) => `way/${member.id}`,
-      );
-      const touching = candidates.filter(
-        (node) =>
-          !memberWayRefs.some((memberRef) => ways.get(memberRef)?.nodes.includes(node.id)) &&
-          rings.some((polygon) =>
-            polygon.some((edge) =>
-              edge.some(
-                (point, i) =>
-                  i > 0 &&
-                  positionOnSegment(
-                    node.coordinates,
-                    [edge[i - 1][0], edge[i - 1][1]],
-                    [point[0], point[1]],
-                    NODE_REUSE_METERS,
-                  ) !== null,
-              ),
-            ),
-          ),
-      );
-      if (touching.length > 0) {
-        issues.push(
-          issue(
-            "warning",
-            "node-not-joined-to-host",
-            `${touching.length} new ${touching.length === 1 ? "node lies" : "nodes lie"} on ${hostId}, which is not a plain way: they cannot be joined to it, so the shared wall will only look shared.`,
-            [hostId],
-            touching[0].coordinates,
-          ),
-        );
+  // Outside the edited group require an overlapping wall, not just a point
+  // touching the boundary of an unrelated building.
+  const neighbors = new Map<number, LngLat[]>();
+  for (const { nodes } of ways.values())
+    for (const [i, id] of nodes.entries()) {
+      if (id >= 0) continue;
+      const points = neighbors.get(id) ?? [];
+      for (const next of [nodes[i - 1], nodes[i + 1]]) {
+        const point = positionOf(next);
+        if (point) points.push(point);
       }
-      continue;
+      neighbors.set(id, points);
     }
-
-    const hostRing = ring as LngLat[];
-    const insertions = new Map<number, { at: number; id: number }[]>();
-    for (const node of candidates) {
-      if (nodeIds.includes(node.id)) continue;
-      for (let i = 1; i < hostRing.length; i++) {
-        const at = positionOnSegment(
-          node.coordinates,
-          hostRing[i - 1],
-          hostRing[i],
-          NODE_REUSE_METERS,
-        );
-        if (at === null) continue;
-        const list = insertions.get(i - 1) ?? [];
-        list.push({ at, id: node.id });
-        insertions.set(i - 1, list);
-        break;
-      }
-    }
-    if (insertions.size === 0) continue;
-
-    const next: number[] = [];
-    for (const [i, id] of nodeIds.entries()) {
-      next.push(id);
-      const list = insertions.get(i);
-      if (!list) continue;
-      // Several nodes on one segment keep their order along it.
-      for (const inserted of [...list].sort((a, b) => a.at - b.at)) next.push(inserted.id);
-    }
-
-    const added = next.length - nodeIds.length;
-    const version = properties.version;
-    const osmId = properties.osm_id;
-    if (typeof version !== "number" || typeof osmId !== "number") continue;
-    ways.set(hostId, {
-      ...(planned ?? {
-        ref: hostId,
-        id: osmId,
-        version,
-        action: "modify" as const,
-        area: true,
-        tags: (properties.tags ?? {}) as Tags,
-      }),
-      nodes: next,
-    });
-
-    const entry = entries.get(hostId) ?? {
-      ref: hostId,
-      action: "modify" as const,
-      target: hostId,
-      version,
-      tagChanges: [],
-      notes: [],
-    };
-    entry.notes.push(
-      `${added} node${added === 1 ? "" : "s"} inserted into this wall, so the new geometry shares it instead of crossing it.`,
+  const near = padBounds(
+    pointsBounds(createdNodes.map((node) => node.coordinates)),
+    NODE_REUSE_METERS,
+  );
+  const within = (hosts: ChangesetWay[]) =>
+    boundsOverlap(
+      near,
+      pointsBounds(
+        hosts.flatMap((way) => way.nodes.map(positionOf)).filter((p) => p !== undefined),
+      ),
     );
-    entries.set(hostId, entry);
+  const hostWay = (way: Omit<ChangesetWay, "action">): ChangesetWay =>
+    ways.get(way.ref) ?? { ...way, action: "modify" };
+  type Match = { way: ChangesetWay; segment: number; at: number; id: number };
+  for (const [hostId, raw] of rawById) {
+    if (!raw.properties) continue;
+    const properties = raw.properties as BuildingProperties;
+    const relation = properties.osm_type === "relation";
+    if (!hostIds.has(hostId) && !relation) continue;
+    const hosts: ChangesetWay[] = [];
+    if (relation) {
+      for (const member of relationMemberWays(properties.member_ways)) {
+        if (
+          !["", "inner", "outer"].includes(member.role) ||
+          member.nodes.length !== member.coordinates.length
+        )
+          continue;
+        hosts.push(
+          hostWay({
+            ref: `way/${member.id}`,
+            id: member.id,
+            version: member.version,
+            nodes: member.nodes,
+            area: member.nodes[0] === member.nodes.at(-1),
+            tags: member.tags,
+          }),
+        );
+      }
+      // A relation outside the edited group can only take nodes along its walls.
+      if (!hostIds.has(hostId) && !within(hosts)) continue;
+    } else if (
+      properties.osm_type === "way" &&
+      typeof properties.version === "number" &&
+      typeof properties.osm_id === "number" &&
+      Array.isArray(properties.node_ids)
+    ) {
+      hosts.push(
+        hostWay({
+          ref: hostId,
+          id: properties.osm_id,
+          version: properties.version,
+          area: true,
+          nodes: properties.node_ids,
+          tags: (properties.tags ?? {}) as Tags,
+        }),
+      );
+    }
+    const rings =
+      raw.geometry.type === "Polygon" || raw.geometry.type === "MultiPolygon"
+        ? ringsOf(raw.geometry).flat()
+        : [];
+    const unresolved = [];
+    const insertions = new Map<ChangesetWay, Match[]>();
+    for (const node of createdNodes) {
+      if (node.ref === hostId || hosts.some((h) => h.nodes.includes(node.id))) continue;
+      const own = groupOf(node.ref).has(hostId);
+      const matches: Match[] = [];
+      for (const way of hosts) {
+        for (let segment = 1; segment < way.nodes.length; segment++) {
+          const a = positionOf(way.nodes[segment - 1]),
+            b = positionOf(way.nodes[segment]);
+          if (!a || !b) continue;
+          const at = positionOnSegment(node.coordinates, a, b, NODE_REUSE_METERS);
+          if (at === null) continue;
+          if (
+            !own &&
+            relation &&
+            !continuesAlongWall(
+              node.coordinates,
+              neighbors.get(node.id) ?? [],
+              a,
+              b,
+              NODE_REUSE_METERS,
+            )
+          )
+            continue;
+          matches.push({ way, segment, at, id: node.id });
+        }
+      }
+      if (matches.length === 1 && (matches[0].way.version ?? 0) > 0) {
+        const [match] = matches;
+        const list = insertions.get(match.way) ?? [];
+        list.push(match);
+        insertions.set(match.way, list);
+      } else if (
+        matches.length > 0 ||
+        (own &&
+          rings.some((ring) =>
+            ring.some(
+              (q, i) =>
+                i > 0 &&
+                positionOnSegment(node.coordinates, ring[i - 1], q, NODE_REUSE_METERS) !== null,
+            ),
+          ))
+      ) {
+        unresolved.push(node);
+      }
+    }
+    if (unresolved.length)
+      issues.push(
+        issue(
+          "warning",
+          "node-not-joined-to-host",
+          `Cannot identify a unique versioned wall on ${hostId} for ${unresolved.length} new node(s). Check the shared boundary.`,
+          [hostId],
+          unresolved[0].coordinates,
+        ),
+      );
+    for (const [host, list] of insertions) {
+      const { ref, version } = host;
+      const nodes = host.nodes.slice();
+      for (const { segment, id } of list.sort((a, b) => b.segment - a.segment || b.at - a.at))
+        nodes.splice(segment, 0, id);
+      ways.set(ref, { ...host, nodes });
+      entryFor(ref, { ref, action: "modify", target: ref, version }).notes.push(
+        `${list.length} node${list.length === 1 ? "" : "s"} inserted into this wall, so the new geometry shares it instead of crossing it.`,
+      );
+    }
   }
 }
 

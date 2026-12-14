@@ -131,16 +131,35 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
   highest surface at each cell or profile centre and adds the vertical offset. Counts are
   1 for a hit and 0 for a miss. Supply the reference name and any corrected ground level.
   The editor reads this data in memory and never fetches a reference model.
-- `fit_tags({building, revision?, part?, shapes?, height?, roofHeight?, step?, top?})` searches
+- `analyze_outline({building, revision?, buffer?})` checks both sides of each edge in
+  roughly metre-wide bins, excluding loaded neighbours. Review possible chamfers,
+  recesses, projections and curved bays against the heightmap. The buffer defaults
+  to 5 m (range 1–10). Edge counts show where observations are missing.
+- `fit_structure({building, revision?, part?, edge?})` ranks whole-model errors for
+  a gable, gambrel and any supported setback gable with a flat deck. Select a part
+  for a divided building. An optional metric edge limits the setback search.
+  A shelf must repeat across at least two façade thirds. Depths use 0.5 m steps
+  from 1 to 4.5 m. Inspect `skipped` for evidence the planner could not split.
+- `compare_models({building, revision?, operations?})` reports current, autosuggest
+  and proposed scores on the original survey footprint. Autosuggest applies the
+  inspector's available recommendations on the proposed geometry. Missing advice
+  leaves the surface unchanged. Each score includes visible per-part errors and
+  signed bias (positive means too low). Percentage reductions in median and p90
+  are null for zero or missing baselines and unequal sample counts.
+- `fit_tags({building, revision?, part?, parts?, operations?, shapes?, height?, roofHeight?, step?, top?})` searches
   plausible roof tags on one target (default the parent). Supply inclusive metre ranges
   such as `height: [10,15]` and `roofHeight: [2,5]`. The default search uses roof advice,
   half-metre steps and three results. Flat candidates use zero rise. Gabled, gambrel and
   round candidates try both orientations. Limit the search to 2,000 combinations.
   Results rank by coverage of target returns, then median and p90 absolute error. Check
-  `visibleReturns` for occlusion. Each candidate contains `operations` for a dry run.
+  `visibleReturns` for occlusion. Supply draft operations to fit named outputs
+  such as `part: "$west"`. Single-target candidates include the staged operations.
+  With `parts` (1–50 distinct targets), `fits` contains independent tag candidates.
+  The top-level `operations` stages geometry once and adds each winner. Compare the
+  combined model before applying, especially for overlapping roofs.
 - `evaluate_area({bbox, operations?, cell?, buffer?, overlay?, includeImage?, includeGrid?})`
   evaluates up to 50 loaded buildings intersecting the box by bounds. Pass the same array of
-  revisioned building batches as `apply_edits` under `operations` or `batches`. It returns
+  up to 50 revisioned building batches as `apply_edits` under `operations` or `batches`. It returns
   per-building scores and a combined `heatmap.png` with red for positive residuals and blue
   for negative. The scale saturates at ±3 m. Use `includeGrid: true` for the numeric median
   residual grid and `includeImage: false` to skip PNG generation. Missing evidence is reported
