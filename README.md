@@ -109,6 +109,43 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
 
 ### Block surveys and fitting
 
+Use the [block walkthrough](public/RECONSTRUCTION.md#survey-and-review-a-block)
+with WebMCP or `window.mcp`. These five tools are read-only. For a block, supply
+a WGS84 `bbox` with at most 50 loaded parents. Optional `buildings` limits the
+per-building checks. Both block tools recheck loaded IDs and revisions at the end.
+
+- `detect_features({bbox, buildings?, images?})` samples a 0.5 m elevation grid
+  with a 5 m buffer and inspects outline walls. Check `features` for pointed or
+  flat-topped towers, projections and rounded stair bays. Each includes its
+  location, dimensions, evidence, confidence and draft matches. Inspect
+  `patterns`, `possibleMissingCounterparts`, `peaks` and sparse walls in
+  `outlines`. Set `images: true` for bare and overlaid PNGs in `maps`.
+- `review_block({bbox, buildings?, batches?, images?})` checks proposed
+  revisioned batches together, or the current draft if omitted. Each entry in
+  `reports` includes feature matches and `flags` for follow-up. Check
+  `unassignedFeatures` for observations without a clear parent. Check `area`
+  for coverage, overlap, support and error regions. Compare `model` against
+  `autosuggest` for each parent and part in isolation. Use `refs` and each
+  part’s `stagedId` to match the joint preview. Set `images: true`
+  for a signed residual PNG.
+- `fit_tower({building, revision?, center, part?, radius?, shapes?, top?, operations?})`
+  ranks square, circle, oval and diamond footprints around a measured WGS84
+  centre. The search radius defaults to 8 m. Check each candidate's dimensions,
+  base, roof, `geometryApplied` and proposed operations. For an existing mapped
+  part the proposed geometry is illustrative and only tags are changed.
+- `round_corner({building, revision?, node, width, depth, tower?, height?, minHeight?,
+  roofShape?, roofHeight?, operations?})` previews a tangent elliptical façade
+  and tower sharing the exterior arc. Choose an exterior node from `metric.nodes`.
+  Width and depth are full dimensions in metres across and along the corner
+  bisector. Supply a drawn tower ID to reshape or both heights to create one.
+  Omit both the ID and heights to preview the façade alone.
+- `render_comparison({building, revision?, operations?, views?})` renders the
+  current or proposed model beside the survey and an overlay. Each entry in
+  `views` has a PNG data URL, camera angles and metres per pixel. Request
+  a subset of `top`, `north`, `east`, `south`, `west` or omit for all five.
+
+#### Individual tools
+
 - `get_survey({bbox, cell?, buffer?, stat?})` and `sample_heights` read a north-up grid.
   `bbox` uses WGS84. The buffer expands it on every side in metres (default 0, maximum 100).
   The grid starts in the northwest. Index the flat `values` and `counts` arrays with

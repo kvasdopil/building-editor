@@ -19,6 +19,28 @@ undoable change. Keep the parent metric frame fixed during that batch.
 Evaluate draft candidates against the rendered roof surfaces using the survey
 ground datum. Keep this evaluation separate from committing the edit.
 
+Use one typed draft reader for the low-level tools and block passes on both
+interfaces. A block can span several asynchronous reads, so check the loaded IDs
+and revisions again before returning. Stage the batches together to match
+features and evaluate coverage. Compare each proposal with autosuggest in
+isolation so named references and scores stay local to its building. Check
+the exact visible sample indices before declaring a per-part win. A higher
+tower can hide a poorly fitted roof and improve its score through occlusion.
+
+Keep detection separate from fitting. An isolated peak can be a chimney, a
+flat-topped tower can lack a peak and identical ends of a façade can have
+different roofs. Report measured evidence separately from suggested counterparts.
+Have the reviewer recount street and yard features even when the scores look good.
+Return replayable proposals through the normal planner so the editor checks
+geometry and shared nodes before a user chooses to apply anything. Build a
+rounded façade and its oval tower from the same arc to avoid slivers.
+
+Use fixed orthographic views and a common ground datum and scale for model and
+survey. A plan alone hides height and support errors. A local software raster
+and PNG encoder allow the same comparisons in the browser and offline tests
+without moving the editor camera or depending on a WebGL context. Use the
+existing `fflate` version as a runtime dependency to compress the PNG rows.
+
 Treat a repair as a new transaction against the current draft. Keep historical undo entries
 atomic. Use one survey frame for block images, line profiles and grids, and each building's
 ground datum for model comparisons. Accept optional reference triangles as caller data.
