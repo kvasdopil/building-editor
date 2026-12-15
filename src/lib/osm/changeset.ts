@@ -1,5 +1,5 @@
 import type { Feature, FeatureCollection } from "geojson";
-import type { BuildingProperties, LngLat } from "../buildings";
+import { tagsOf, type BuildingProperties, type LngLat } from "../buildings";
 import type { EditMap } from "../edits";
 import {
   continuesAlongWall,
@@ -135,11 +135,6 @@ export interface ChangesetInput {
   tagEdits: EditMap;
   geometryEdits: GeometryEditMap;
   createdParts: CreatedPartMap;
-}
-
-function tagsOf(properties: BuildingProperties): Tags {
-  const tags = properties.tags;
-  return tags && typeof tags === "object" ? ({ ...tags } as Tags) : {};
 }
 
 /**
@@ -1265,7 +1260,7 @@ function glueNewNodes(context: {
           version: properties.version,
           area: true,
           nodes: properties.node_ids,
-          tags: (properties.tags ?? {}) as Tags,
+          tags: tagsOf(properties),
         }),
       );
     }

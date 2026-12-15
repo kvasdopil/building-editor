@@ -1114,7 +1114,10 @@ geometry use one metric frame, fixed at the start of the building batch. A part 
 Create part, Slice or Add part can bind its draft ID to a name. Later operations on the same
 building resolve a `$name` reference to that ID. A forward or duplicate reference rejects the
 whole batch. On a drawn part, a tool tag write supersedes any pending inspector edit for
-that key. Other inspector edits remain in effect, including during final height validation.
+that key. Other inspector edits remain in effect. The final tags of each element the batch tags
+go through upload validation's tag checks on the keys the draft changes (every key of a drawn part,
+the pending overrides of an existing one); the first error rejects the batch with its message (see
+[OSM submission](osm-submission.md)).
 
 Outline moves record shared OSM node identity through the same transaction planner as map
 gestures. To delete a node, hover a selected footprint's corner and press Delete or Alt/Option-click

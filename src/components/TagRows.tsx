@@ -303,6 +303,8 @@ function HeightDragButton({
   );
 }
 
+const STANDARD_ROOF_SHAPES = new Set<string>(["", ...ROOF_SHAPES]);
+
 function RoofShapeSelect({
   value,
   edited,
@@ -312,8 +314,7 @@ function RoofShapeSelect({
   edited: boolean;
   onChange: (value: string) => void;
 }) {
-  const standardValues = new Set<string>(["", ...ROOF_SHAPES]);
-  const currentIsCustom = value !== "" && !standardValues.has(value);
+  const currentIsCustom = value !== "" && !STANDARD_ROOF_SHAPES.has(value);
   return (
     <select
       aria-label="Roof type"

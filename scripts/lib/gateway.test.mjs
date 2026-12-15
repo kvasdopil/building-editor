@@ -27,7 +27,13 @@ function plan(ops, before = empty) {
     applyGeometryEdits(features, before.geometryEdits, before.createdParts),
     "way/12",
   );
-  return planGatewayEdits(features, selection, before, before === empty ? 1 : 3, ops);
+  return planGatewayEdits(
+    features,
+    selection,
+    before,
+    Object.keys(before.createdParts).length + 1,
+    ops,
+  );
 }
 const split = [
   { action: "create_part", geometry: rectangle(0, 0, 0.0005, 0.001), tags: { height: "13" } },
@@ -557,7 +563,7 @@ test("rounds only written dimensions for the selected parts or the whole group",
         state,
         3,
       ),
-    /min_height must be below height/,
+    /`min_height=4.5` is not below `height=4.5`/,
   );
   assert.deepEqual(state, copy);
 });

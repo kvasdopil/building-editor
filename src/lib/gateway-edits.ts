@@ -1,7 +1,7 @@
 import { MAX_BUILDINGS } from "./gateway-limits";
 import { addPartToBuilding } from "./add-part";
 import type { FeatureCollection, Polygon } from "geojson";
-import type { BuildingElement, BuildingProperties, BuildingWithParts } from "./buildings";
+import { tagsOf, type BuildingElement, type BuildingWithParts } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToBuilding } from "./edits";
 import {
@@ -31,10 +31,10 @@ import {
 } from "./geometry-transaction";
 import { mergeTags } from "./osm/changeset";
 import { NODE_REUSE_METERS } from "./osm/nodes";
-import { parseMeters } from "./osm/parse";
+import { normalizeOsmTags, parseMeters } from "./osm/parse";
 import { roundToOsmGrid } from "./osm/precision";
 import { drawnRef } from "./osm/ref";
-import { LEVELS_VALUE } from "./osm/validate";
+import { checkTags, LEVELS_VALUE } from "./osm/validate";
 import { firstPartTags, inheritedPartTags, PART_ROOF_KEYS, ROOF_SHAPES } from "./part-tags";
 import {
   geometriesById,
@@ -112,10 +112,9 @@ export function gatewayRevision(group: BuildingWithParts): string {
 
 const shapes: readonly string[] = ["flat", ...ROOF_SHAPES];
 const isNumber = (value: string) => /^-?\d+(\.\d+)?$/.test(value) && Number.isFinite(+value);
-const isPositive = (value: string) => isNumber(value) && +value > 0;
 /** The tags a tool may write, each with the check a non-empty value must pass. */
 const validTag: Record<string, (value: string) => boolean> = {
-  height: isPositive,
+  height: (value) => isNumber(value) && +value > 0,
   "building:levels": (value) => LEVELS_VALUE.test(value) && +value > 0,
   min_height: isNumber,
   "building:min_level": (value) => LEVELS_VALUE.test(value),
@@ -124,16 +123,6 @@ const validTag: Record<string, (value: string) => boolean> = {
   "roof:direction": (value) => isNumber(value) && +value >= 0 && +value < 360,
   "roof:height": (value) => isNumber(value) && +value >= 0,
 };
-/** An element's tags, keeping only string values. */
-function tagsOf(properties: BuildingProperties | undefined): Tags {
-  const tags: Tags = {};
-  const raw = properties?.tags;
-  if (raw && typeof raw === "object")
-    for (const [key, value] of Object.entries(raw))
-      if (typeof value === "string") tags[key] = value;
-  return tags;
-}
-
 function checkedTags(input?: Tags): Tags {
   if (!input || typeof input !== "object" || !Object.keys(input).length)
     throw Error("Provide tags.");
@@ -143,21 +132,6 @@ function checkedTags(input?: Tags): Tags {
     if (value && !validTag[key](value)) throw Error("Invalid " + key + " value.");
   }
   return input;
-}
-
-/** The cross-tag errors upload validation raises, checked on an element's final tags. */
-function tagConflict(id: string, tags: Tags): string | null {
-  const height = parseMeters(tags.height);
-  const minHeight = parseMeters(tags.min_height);
-  const roofHeight = parseMeters(tags["roof:height"]);
-  const levels = Number.parseFloat(tags["building:levels"] ?? "");
-  const minLevel = Number.parseFloat(tags["building:min_level"] ?? "");
-  if (height !== undefined && minHeight !== undefined && minHeight >= height)
-    return `${id}: min_height must be below height.`;
-  if (height !== undefined && roofHeight !== undefined && roofHeight > height)
-    return `${id}: roof:height cannot exceed height.`;
-  if (minLevel >= levels) return `${id}: building:min_level must be below building:levels.`;
-  return null;
 }
 
 function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
@@ -213,14 +187,18 @@ function checkFinalTags(
   const raw = new Map(
     features.features.map((feature) => [feature.properties?.id, feature.properties]),
   );
+  // Run upload's own tag checks on the keys upload will treat as changed: every tag of a
+  // drawn part, and every pending override of an existing element.
   for (const id of tagged) {
     const drawn = state.createdParts[id];
-    const tags = mergeTags(
-      tagsOf(drawn?.properties ?? raw.get(id) ?? undefined),
-      state.edits[id]?.changed,
-    );
-    const conflict = tagConflict(id, tags);
-    if (conflict) throw Error(conflict);
+    const properties = drawn?.properties ?? raw.get(id) ?? undefined;
+    const changed = state.edits[id]?.changed ?? {};
+    const tags = mergeTags(tagsOf(properties), changed);
+    const role = drawn || properties?.role === "part" ? "part" : "building";
+    const element = { id, properties: normalizeOsmTags(tags, role), polygons: [] };
+    const keys = new Set(Object.keys(drawn ? tags : changed));
+    const error = checkTags(element, keys).find((found) => found.level === "error");
+    if (error) throw Error(error.message);
   }
 }
 

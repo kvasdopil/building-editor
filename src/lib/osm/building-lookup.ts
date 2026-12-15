@@ -1,7 +1,7 @@
 import type { Feature, FeatureCollection } from "geojson";
 import type { BuildingElement, BuildingProperties, BuildingWithParts } from "../buildings";
 import { toFootprints } from "../geometry";
-import { overlapFraction, PART_OVERLAP_MIN } from "../parts";
+import { belongsToBuilding, overlapFraction, PART_OVERLAP_MIN } from "../parts";
 
 export interface OsmBuildingGroup extends BuildingWithParts {
   /** The requested entity: either the outline or one of this building's parts. */
@@ -50,7 +50,7 @@ export class OsmBuildingLookup {
     if (cached) return cached;
     const group = {
       building,
-      parts: this.parts.filter((part) => overlapFraction(part, building) >= PART_OVERLAP_MIN),
+      parts: this.parts.filter((part) => belongsToBuilding(part, building)),
     };
     this.groups.set(building.id, group);
     return group;

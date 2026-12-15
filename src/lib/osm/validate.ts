@@ -5,7 +5,7 @@ import { featureCollection } from "@turf/helpers";
 import intersect from "@turf/intersect";
 import union from "@turf/union";
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
-import type { BuildingElement, LngLat } from "../buildings";
+import { tagsOf, type BuildingElement, type LngLat } from "../buildings";
 import {
   boundsOverlap,
   closestPointOnSegment,
@@ -284,10 +284,10 @@ function checkPlan(plan: ChangesetPlan): Issue[] {
  * that state is what the upload produces, but they only run when we are writing
  * its tags at all.
  */
-function checkTags(element: BuildingElement, changedKeys: Set<string>): Issue[] {
+export function checkTags(element: BuildingElement, changedKeys: Set<string>): Issue[] {
   if (changedKeys.size === 0) return [];
   const issues: Issue[] = [];
-  const tags = (element.properties.tags ?? {}) as Record<string, string>;
+  const tags = tagsOf(element.properties);
   const at = element.polygons[0] ? ringCenter(element.polygons[0].outer) : undefined;
   const report = (level: Issue["level"], check: string, message: string) =>
     issues.push(issue(level, check, `${element.id}: ${message}`, [element.id], at));
