@@ -2,7 +2,7 @@
 
 import type { Feature, FeatureCollection } from "geojson";
 import type { Bounds } from "../geometry";
-import { idbDelete, idbGet, idbPut, TILE_STORE } from "../idb";
+import { idbGet, idbPut, TILE_STORE } from "../idb";
 import { relationMemberWays } from "./member-way";
 import { mergeTileReads } from "./parse";
 import { OSM_TILE_SCHEMA, type TileId, tileKey, tilesInBounds } from "./tiles";
@@ -32,10 +32,48 @@ const storedTileKey = (tile: TileId) => `${OSM_TILE_SCHEMA}/${tileKey(tile)}`;
  */
 const MAX_REFRESH_TILES = 24;
 
+/**
+ * Delays before retrying a failed post-upload refetch. Once they run out the
+ * tile stays marked (see `PendingRefresh`), so the next viewport that needs it
+ * refetches it fresh rather than reading the caches the upload made stale.
+ */
+const REFRESH_RETRY_MS = [5_000, 15_000, 45_000];
+
+interface QueuedTile {
+  tile: TileId;
+  fresh: boolean;
+  /** The tile's generation when this read was asked for; see `generations`. */
+  generation: number;
+  attempt: number;
+}
+
 interface StoredTile {
   fetchedAt: number;
   data: FeatureCollection;
 }
+
+/**
+ * Stored in place of a tile an upload changed, until its refetch lands. It
+ * outlives a reload, which would otherwise drop the queued refetch and leave the
+ * tile to the ordinary read: answered from the server copy the upload replaced,
+ * then kept here as current for a full TTL.
+ */
+interface PendingRefresh {
+  refreshPending: true;
+}
+
+type TileRecord = StoredTile | PendingRefresh;
+
+/** Where the loader keeps tiles; IndexedDB in the browser, a stand-in in tests. */
+export interface TileStorage {
+  get(key: string): Promise<TileRecord | null>;
+  put(key: string, record: TileRecord): Promise<unknown>;
+}
+
+const browserStorage: TileStorage = {
+  get: (key) => idbGet<TileRecord>(TILE_STORE, key),
+  put: (key, record) => idbPut(TILE_STORE, key, record),
+};
 
 export interface TileLoader {
   /** Queue the tiles covering `bounds`; already-known tiles are skipped. */
@@ -80,6 +118,7 @@ export interface LoaderStatus {
  */
 export function createTileLoader(
   onChange: (features: FeatureCollection, status: LoaderStatus) => void,
+  storage: TileStorage = browserStorage,
 ): TileLoader {
   const features = new Map<string, Feature>();
   /** Tiles we have data for. */
@@ -87,7 +126,14 @@ export function createTileLoader(
   /** Tiles already claimed, so a viewport change does not queue them twice. */
   const claimed = new Set<string>();
   /** Queued work; `fresh` tiles bypass every cache on the way out. */
-  const queue: { tile: TileId; fresh: boolean }[] = [];
+  const queue: QueuedTile[] = [];
+  /**
+   * Bumped by every refresh. A read asked for under an older generation may
+   * carry the data an upload replaced, so its answer is dropped rather than
+   * stored over the refetched tile.
+   */
+  const generations = new Map<string, number>();
+  const generationOf = (key: string) => generations.get(key) ?? 0;
   const relationRequests = new Map<string, Promise<void>>();
   let active = 0;
   let failed = 0;
@@ -114,9 +160,9 @@ export function createTileLoader(
 
   const pump = () => {
     while (!stopped && active < MAX_CONCURRENT_FETCHES && queue.length > 0) {
-      const { tile, fresh } = queue.shift() as { tile: TileId; fresh: boolean };
+      const next = queue.shift() as QueuedTile;
       active++;
-      void fetchTile(tile, fresh).finally(() => {
+      void fetchTile(next).finally(() => {
         active--;
         // Emit after the count drops, or the last tile would leave the UI
         // reporting work that has already finished.
@@ -126,25 +172,47 @@ export function createTileLoader(
     }
   };
 
-  const fetchTile = async (tile: TileId, fresh = false) => {
+  const retryRefresh = (queued: QueuedTile, key: string) => {
+    const delay = REFRESH_RETRY_MS[queued.attempt];
+    if (delay === undefined) {
+      // Allow a later viewport change to retry this tile; the stored marker
+      // makes that retry a fresh one too.
+      claimed.delete(key);
+      return;
+    }
+    setTimeout(() => {
+      if (stopped || generationOf(key) !== queued.generation) return;
+      queue.push({ ...queued, attempt: queued.attempt + 1 });
+      pump();
+    }, delay);
+  };
+
+  const fetchTile = async (queued: QueuedTile) => {
+    const { tile, fresh } = queued;
     const key = storedTileKey(tile);
+    const failure = () => {
+      failed++;
+      if (generationOf(key) !== queued.generation) return;
+      if (fresh) retryRefresh(queued, key);
+      // Allow a later viewport change to retry this tile.
+      else claimed.delete(key);
+    };
     try {
       const response = await fetch(
         `/api/osm/tile/${tile.z}/${tile.x}/${tile.y}?schema=${OSM_TILE_SCHEMA}${fresh ? "&fresh=1" : ""}`,
+        // A refresh must reach the server: an HTTP-cached answer to the same
+        // URL would be the tile from before this upload.
+        fresh ? { cache: "no-store" } : undefined,
       );
-      if (!response.ok) {
-        failed++;
-        // Allow a later viewport change to retry this tile.
-        claimed.delete(key);
-        return;
-      }
+      if (!response.ok) return failure();
       const data = (await response.json()) as FeatureCollection;
+      // An upload landed while this read was out; the refresh it queued owns the tile.
+      if (generationOf(key) !== queued.generation) return;
       absorb(data);
       loaded.add(key);
-      await idbPut(TILE_STORE, key, { fetchedAt: Date.now(), data } satisfies StoredTile);
+      await storage.put(key, { fetchedAt: Date.now(), data } satisfies StoredTile);
     } catch {
-      failed++;
-      claimed.delete(key);
+      failure();
     }
   };
 
@@ -177,15 +245,21 @@ export function createTileLoader(
         const key = storedTileKey(tile);
         if (claimed.has(key)) continue;
         claimed.add(key);
-        void idbGet<StoredTile>(TILE_STORE, key).then((stored) => {
-          if (stopped) return;
+        const generation = generationOf(key);
+        void storage.get(key).then((stored) => {
+          if (stopped || generationOf(key) !== generation) return;
+          if (stored && "refreshPending" in stored) {
+            queue.push({ tile, fresh: true, generation, attempt: 0 });
+            pump();
+            return;
+          }
           if (stored && Date.now() - stored.fetchedAt < TILE_TTL_MS) {
             absorb(stored.data);
             loaded.add(key);
             emit();
             return;
           }
-          queue.push({ tile, fresh: false });
+          queue.push({ tile, fresh: false, generation, attempt: 0 });
           pump();
         });
       }
@@ -195,12 +269,15 @@ export function createTileLoader(
       for (const tile of tilesInBounds(bounds, MAX_REFRESH_TILES)) {
         const key = storedTileKey(tile);
         if (queue.some((queued) => queued.fresh && storedTileKey(queued.tile) === key)) continue;
-        // Drop every trace of the old tile: the browser copy, and the record that
-        // says we already have it. The server copy is bypassed by `fresh`.
+        // Drop every trace of the old tile: the browser copy, which a marker
+        // replaces until the refetch lands, and the record that says we already
+        // have it. The server copy is bypassed by `fresh`.
+        const generation = generationOf(key) + 1;
+        generations.set(key, generation);
         claimed.add(key);
         loaded.delete(key);
-        void idbDelete(TILE_STORE, key);
-        queue.push({ tile, fresh: true });
+        void storage.put(key, { refreshPending: true } satisfies PendingRefresh);
+        queue.push({ tile, fresh: true, generation, attempt: 0 });
       }
       pump();
     },

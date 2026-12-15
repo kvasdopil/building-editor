@@ -275,7 +275,9 @@ so there is no partial state to reconcile.
   element lookup to select and fly to the current server version.
 - **`diffResult` is read for the placeholder → real id mapping** and shown, but local state is not
   rewritten from it: the affected tiles are refetched past every cache instead (`?fresh=1`), so the map
-  shows what OSM now holds rather than our guess at it.
+  shows what OSM now holds rather than our guess at it. Until a refetch lands, the tile's IndexedDB entry
+  is a pending-refresh marker, so a reload or a run of failed retries still reads it fresh rather than
+  from a copy that predates the upload (ADR 0002).
 - **Pending changes are dropped once the changeset lands.** Keeping them would re-propose an edit that
   has already been made, and a drawn part would keep its placeholder id forever.
 - **A signed-in account is the whole permission to write.** This is an authoring tool: an account that

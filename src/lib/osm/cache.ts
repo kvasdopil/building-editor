@@ -8,7 +8,7 @@ import path from "node:path";
  */
 
 /** How long a tile is served without revalidating. */
-export const TILE_TTL_MS = 6 * 60 * 60 * 1000;
+const TILE_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** Beyond the TTL a tile is still served while a refresh is attempted. */
 const TILE_MAX_STALE_MS = 7 * 24 * 60 * 60 * 1000;
