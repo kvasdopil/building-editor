@@ -230,32 +230,68 @@ function osmMap(version) {
   };
 }
 
-test("the server keeps tiles out of the HTTP cache, and a refresh out of its own", async () => {
+/**
+ * Run `body` with upstream OSM answered by whatever `respond` the test sets, and
+ * the server's disk cache in the scratch folder.
+ */
+async function withUpstream(body) {
   const original = globalThis.fetch;
-  let upstream = () => new Response(JSON.stringify(osmMap(1)));
-  globalThis.fetch = async () => upstream();
+  const upstream = { respond: () => new Response(JSON.stringify(osmMap(1))) };
+  globalThis.fetch = async () => upstream.respond();
   const previousCwd = process.cwd();
   process.chdir(scratch);
   try {
-    const plain = await request(false);
-    assert.equal(plain.status, 200);
-    assert.equal(plain.headers.get("cache-control"), "no-store");
-
-    upstream = () => new Response(JSON.stringify(osmMap(2)));
-    const fresh = await request(true);
-    assert.equal(fresh.headers.get("cache-control"), "no-store");
-    assert.equal(fresh.headers.get("x-cache"), "miss");
-    const [feature] = (await fresh.json()).features;
-    assert.equal(feature.properties.version, 2);
-
-    // Upstream refuses: an ordinary read may fall back on the cache, a refresh may not.
-    upstream = () => new Response("down", { status: 400 });
-    const failed = await request(true);
-    assert.equal(failed.status, 503);
-    const fallback = await request(false);
-    assert.equal(fallback.status, 200);
+    await body(upstream);
   } finally {
     process.chdir(previousCwd);
     globalThis.fetch = original;
   }
-});
+}
+
+const versionOf = async (response) => (await response.json()).features[0].properties.version;
+
+test("the server keeps tiles out of the HTTP cache, and a refresh out of its own", () =>
+  withUpstream(async (upstream) => {
+    const plain = await request(false);
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers.get("cache-control"), "no-store");
+
+    upstream.respond = () => new Response(JSON.stringify(osmMap(2)));
+    const fresh = await request(true);
+    assert.equal(fresh.headers.get("cache-control"), "no-store");
+    assert.equal(fresh.headers.get("x-cache"), "miss");
+    assert.equal(await versionOf(fresh), 2);
+
+    // Upstream refuses: an ordinary read may fall back on the cache, a refresh may not.
+    upstream.respond = () => new Response("down", { status: 400 });
+    const failed = await request(true);
+    assert.equal(failed.status, 503);
+    assert.equal(failed.headers.get("retry-after"), null, "the client keeps its own schedule");
+    const fallback = await request(false);
+    assert.equal(fallback.status, 200);
+  }));
+
+test("a refresh does not join a refresh that was already out", () =>
+  withUpstream(async (upstream) => {
+    // The first refresh's upstream read is held open, then answered with what
+    // OSM held before the second upload.
+    let release;
+    const held = new Promise((sent) => {
+      upstream.respond = () =>
+        new Promise((resolve) => {
+          release = () => resolve(new Response(JSON.stringify(osmMap(3))));
+          sent();
+        });
+    });
+    const first = request(true);
+    // The limiter spaces upstream reads, so wait for the read itself to go out.
+    await held;
+
+    upstream.respond = () => new Response(JSON.stringify(osmMap(4)));
+    const second = request(true);
+    await settle();
+    release();
+
+    assert.equal(await versionOf(await first), 3);
+    assert.equal(await versionOf(await second), 4);
+  }));

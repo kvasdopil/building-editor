@@ -55,10 +55,12 @@ export const GET = tileRoute(async (tile, { fresh }) => {
   if (!fresh && cached && isFresh(cached)) return tileResponse(cached, "hit");
 
   try {
-    // A fresh read must not join a load that started before the upload landed,
-    // so it coalesces only with other fresh reads.
-    const flightKey = fresh ? ["fresh", ...key] : key;
-    const entry = await singleFlight(flightKey, () => loadTile(tile, key));
+    // A fresh read joins no other load: any one already out, fresh or not, may
+    // have been sent before this upload landed. The limiter still bounds them,
+    // and the client asks once per tile per upload.
+    const entry = fresh
+      ? await loadTile(tile, key)
+      : await singleFlight(key, () => loadTile(tile, key));
     return tileResponse(entry, "miss");
   } catch (error) {
     // Stale data beats hammering an upstream that is refusing us, except when
@@ -68,7 +70,8 @@ export const GET = tileRoute(async (tile, { fresh }) => {
     const unavailable = error instanceof UpstreamUnavailableError;
     return NextResponse.json(
       { error: unavailable ? error.message : "Failed to read upstream OSM data" },
-      { status: 503, headers: { "retry-after": "60" } },
+      // A fresh read is retried on the client's own schedule (5, 15, 45 s).
+      { status: 503, headers: fresh ? {} : { "retry-after": "60" } },
     );
   }
 });
