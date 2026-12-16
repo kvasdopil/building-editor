@@ -1040,6 +1040,39 @@ test("moving an outer wall on a slope changes the scene clip and ground without 
   assert.ok(Math.abs(dots[first * 2] - comparison.proposed.perPart[0].medianBiasM) < 0.001);
 });
 
+test("equal sample counts on opposite sides of a coverage gap are not comparable", async () => {
+  const cloud = cloudFrom([
+    [0.00001, 0.00005, 30],
+    [0.0001, 0.00005, 32],
+    [0.00019, 0.00005, 34],
+  ]);
+  const { bridge } = testGateway(async () => cloud, small);
+  const query = () => ({
+    building: parent,
+    revision: bridge.get_building({ building: parent }).revision,
+  });
+  bridge.apply_edits({
+    ...query(),
+    operations: [
+      {
+        action: "create_part",
+        geometry: rectangle(0, 0, 0.00018, 0.00011),
+        tags: { height: "14", "roof:shape": "flat" },
+      },
+    ],
+  });
+  const result = await bridge.compare_models({
+    ...query(),
+    operations: [
+      { action: "replace_outline", id: "way/-1", geometry: rectangle(0.00002, 0, 0.0002, 0.00011) },
+    ],
+  });
+  assert.equal(result.current.sampledReturns, 2);
+  assert.equal(result.proposed.sampledReturns, 2);
+  assert.ok(result.current.medianErrorM > 0);
+  assert.deepEqual(result.improvementPercent.vsCurrent, { median: null, p90: null });
+});
+
 test("fit uncommitted parts by reference and compare three models without writing", async () => {
   const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
   const before = bridge.get_building({ building: parent });

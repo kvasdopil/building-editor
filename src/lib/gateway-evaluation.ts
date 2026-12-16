@@ -161,6 +161,8 @@ export interface EvaluationOptions {
   includeImage?: boolean;
   onResidual?: (lon: number, lat: number, metres: number) => void;
   includeParts?: boolean;
+  /** Shared reference-grid point index, in ascending order, for each scored return. */
+  onPaired?: (index: number) => void;
   onVisible?: (id: string, indices: number[]) => void;
   /** The surface grid over `reference`'s outline, when the caller already built it. */
   grid?: SurfaceGrid | null;
@@ -175,6 +177,7 @@ export async function evaluateGatewayModel(
     onResidual,
     includeParts = false,
     onVisible,
+    onPaired,
     grid = buildSurfaceGrid(cloud, reference.building.polygons, true),
   }: EvaluationOptions = {},
 ) {
@@ -191,6 +194,7 @@ export async function evaluateGatewayModel(
     if (points.classes[i] === 2 || points.zs[i] <= heightFloor) continue;
     usable++;
     if (!Number.isFinite(predicted[i])) continue;
+    onPaired?.(i);
     const error = points.zs[i] - ground - predicted[i];
     if (onResidual) onResidual(...gridToLonLat(frame, points.us[i], points.vs[i]), error);
     residuals.push(Math.abs(error));

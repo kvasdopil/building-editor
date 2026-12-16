@@ -185,7 +185,7 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   inspector's available recommendations on the proposed geometry. Missing advice
   leaves the surface unchanged. Each score includes visible per-part errors and
   signed bias (positive means too low). Percentage reductions in median and p90
-  are null for zero or missing baselines and unequal sample counts. A change to
+  are null for zero or missing baselines and different sets of paired returns. A change to
   the survey bounds or parent ground also suppresses the comparison with the current draft because
   the two previews can use different ground samples even when counts agree.
 - `fit_tags({building, revision?, part?, parts?, operations?, shapes?, height?, roofHeight?, step?, top?})` searches

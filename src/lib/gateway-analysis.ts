@@ -79,11 +79,18 @@ export async function fitProposal(
 }
 
 type Score = Awaited<ReturnType<typeof evaluateGatewayModel>>;
-function improvement(before: Score, after: Score) {
+type Measurement = { score: Score; scene: LidarCloud; paired: number[] };
+function improvement(baseline: Measurement, proposal: Measurement) {
+  if (
+    baseline.scene !== proposal.scene ||
+    baseline.paired.length !== proposal.paired.length ||
+    baseline.paired.some((index, i) => index !== proposal.paired[i])
+  )
+    return { median: null, p90: null };
+  const before = baseline.score;
+  const after = proposal.score;
   const delta = (old: number | null, value: number | null) =>
-    old && value !== null && before.sampledReturns === after.sampledReturns
-      ? +((100 * (old - value)) / old).toFixed(2)
-      : null;
+    old && value !== null ? +((100 * (old - value)) / old).toFixed(2) : null;
   return {
     median: delta(before.medianErrorM, after.medianErrorM),
     p90: delta(before.p90ErrorM, after.p90ErrorM),
@@ -117,14 +124,16 @@ export async function compareModels(context: Analysis) {
     onVisible?: EvaluationOptions["onVisible"],
     scene = cloud,
   ) => {
+    const paired: number[] = [];
     const result = await evaluateGatewayModel(reference, target, scene, {
+      onPaired: (index) => paired.push(index),
       includeImage: false,
       includeParts: true,
       onVisible,
       grid: scene === cloud ? context.grid(reference.building.polygons) : undefined,
     });
     signal.throwIfAborted();
-    return result;
+    return { score: result, scene, paired };
   };
   // Raising a turret can hide a difficult patch of the lower roof. Equal counts
   // alone do not prove that the two errors describe the same measured points.
@@ -144,12 +153,12 @@ export async function compareModels(context: Analysis) {
     building: model.building.id,
     revision,
     refs,
-    current,
-    autosuggest,
-    proposed,
+    current: current.score,
+    autosuggest: autosuggest.score,
+    proposed: proposed.score,
     recommendations,
     improvementPercent: {
-      vsCurrent: original === cloud ? improvement(current, proposed) : { median: null, p90: null },
+      vsCurrent: improvement(current, proposed),
       vsAutosuggest: improvement(autosuggest, proposed),
     },
   };

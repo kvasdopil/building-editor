@@ -1150,7 +1150,7 @@ façade sections show a level deck followed by a step and rising roof. Compariso
 the draft, the proposal and laser recommendations on the proposed geometry against the same
 original survey footprint, including residuals for visible parts. The parent outline of each
 candidate determines its preview ground and cloud extent. A change to either suppresses
-the percentage reduction against the current draft because the evidence can differ. Both area evaluation
+the percentage reduction against the current draft. Comparisons also require the same paired return indices. Both area evaluation
 and local application accept up to 50 revisioned building batches. Area scoring stages the same building batches as editing, loads each parent’s own preview cloud and terrain and combines signed residuals into one georeferenced heatmap. Neither operation
 writes to the draft. See [the bridge contract](../../../README.md#block-surveys-and-fitting)
 for parameters, limits and result fields.
