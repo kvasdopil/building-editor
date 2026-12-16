@@ -39,6 +39,7 @@ export interface TerrainStatus {
   state: "loading" | "loaded" | "empty";
   /** Lowest z13 elevation inside the building footprint, in meters. */
   groundZ?: number;
+  terrain?: TerrainModel;
 }
 
 /** Vertical field of view, in degrees, chosen for close building inspection. */
@@ -312,7 +313,12 @@ export function Building3D({
       terrainRef.current = { id, terrain: loaded };
       terrain = loaded;
       if (disposed) return;
-      onTerrainStatus?.({ buildingId: id, state: "loaded", groundZ: loaded.referenceZ });
+      onTerrainStatus?.({
+        buildingId: id,
+        state: "loaded",
+        groundZ: loaded.referenceZ,
+        terrain: loaded,
+      });
       // A cached model was already part of the initial scene.
       if (built.root.children.some((child) => child.userData.terrain === true)) return;
       rebuild(activeSelection, true);

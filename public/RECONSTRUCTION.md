@@ -29,7 +29,10 @@ check the tower count and courtyard evidence without changing the map.
    to find breaks, towers and missing wings. Use `get_survey` or `sample_heights` with a
    bbox for numeric elevations. Use `sample_profile({line: [start, end], cell: 0.5, buffer: 1})`
    for a cross section between WGS84 points with a 1 m half-width. Check counts and
-   missing cells. Subtract each building's local ground when measuring height on a slope.
+   missing cells. Use block grids to locate features. Set heights from each building's
+   renderer-aligned fits. Every part uses the parent ground, even on slopes.
+   With raw `get_lidar` points, use `z_m - (surveyBiases[survey] ?? 0) - sceneGroundZ`.
+   Fits and residuals already include that correction.
    If raw returns are needed, page through `get_lidar({building, offset: 0, limit: 1000})`
    until `nextOffset` is null. The raw point box includes a 3 m margin.
 4. **Check the architecture.** Run `analyze_outline({building, revision, buffer: 5})`.
@@ -81,8 +84,10 @@ check the tower count and courtyard evidence without changing the map.
    Check shared-node topology alongside coverage. In the local review, inspect
    the member ways on both sides of each shared wall. Resolve unjoined-node
    warnings before considering the block finished. Leave submission to the mapper.
-   If a whole roof looks too low or high, compare the survey and preview ground
-   levels before changing tags. Report changes, uncertainties and local draft status.
+   Verify the final heights against the 3D preview. Check for a consistent signed
+   offset across parts and check `groundMethod`. If terrain is still loading or a
+   tool reports `cloud_ground_fallback`, recheck once terrain loads. Flag any
+   remaining fallback. Report changes, uncertainties and local draft status.
 
 ## Corners, bays and balconies
 

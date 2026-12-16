@@ -27,6 +27,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import path from "node:path";
+import sharp from "sharp";
 import { encodePng } from "./lib/png.mjs";
 
 register("./lib/ts-hooks.mjs", import.meta.url);
@@ -56,6 +57,8 @@ const [
   { cachedPointTile },
   { skogPointsForBounds },
   { buildSurfaceGrid, surfaceGridImage },
+  { sceneCloud },
+  { fetchBuildingTerrain, decodeTerrarium },
   { roofAdviceFor },
   { lod1TilesFor, matchLod1, suggestionsFor },
   { localTilePath },
@@ -73,6 +76,8 @@ const [
   import("../src/lib/point-tile-cache.ts"),
   import("../src/lib/skog/copc.ts"),
   import("../src/lib/surface-grid.ts"),
+  import("../src/lib/scene-ground.ts"),
+  import("../src/lib/terrain.ts"),
   import("../src/lib/roof-advice.ts"),
   import("../src/lib/lod1.ts"),
   import("../src/lib/local-data.ts"),
@@ -285,16 +290,36 @@ function measure(grid, element) {
   };
 }
 
+async function terrainTile(id) {
+  try {
+    const response = await fetch(`https://tiles.mapterhorn.com/${id.z}/${id.x}/${id.y}.webp`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return null;
+    const rgba = await sharp(await response.arrayBuffer())
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+    return { id, elevations: decodeTerrarium(rgba) };
+  } catch {
+    return null;
+  }
+}
+
 /** Laser advice for a building and, unless turned off, each of its parts. */
 async function measureBuilding(group, options) {
   const cloud = await cloudFor(group.building);
   if (!cloud) return { id: group.building.id, error: "no laser points" };
-  const grid = buildSurfaceGrid(cloud, group.building.polygons);
+  const terrain = await fetchBuildingTerrain(group.building, undefined, undefined, terrainTile);
+  const scene = sceneCloud(cloud, group.building, terrain);
+  const grid = buildSurfaceGrid(scene, group.building.polygons);
   if (!grid) return { id: group.building.id, error: "footprint too small to raster" };
   const result = measure(grid, group.building);
   result.points = cloud.count;
   result.source = cloud.source;
   result.ground = grid.ground;
+  result.groundMethod = scene.groundMethod;
+  result.surveyBiases = scene.surveyBiases;
   result.requested = group.requested;
   // LOD1 describes whole blocks, so only the outline has a second opinion.
   const lod1 = await lod1For(group.building);
@@ -368,7 +393,7 @@ function printMeasurement(result, indent, requested) {
   if (result.points !== undefined) {
     console.log(
       `${pad}  ${result.points.toLocaleString()} pts · ${result.source} · ${result.cells} cells · ` +
-        `ground ${result.ground.toFixed(1)} m${result.confident ? "" : " · thin coverage"} · ` +
+        `ground ${result.ground.toFixed(1)} m (${result.groundMethod})${result.confident ? "" : " · thin coverage"} · ` +
         result.lod1Note,
     );
   }

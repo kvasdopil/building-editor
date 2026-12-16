@@ -815,7 +815,7 @@ test("inline mesh uses the highest triangle and never requests LiDAR", async () 
   );
 });
 
-test("area evaluation uses one cloud, reports missing buildings and never writes a proposal", async () => {
+test("area evaluation uses each building’s scene, reports missing buildings and never writes a proposal", async () => {
   const source = {
     ...features,
     features: [
@@ -849,7 +849,7 @@ test("area evaluation uses one cloud, reports missing buildings and never writes
     },
   ];
   const trial = await evaluateArea({ ...input, operations }, draft, active, load);
-  assert.equal(loads, 2);
+  assert.equal(loads, 4);
   assert.equal(trial.buildings.length, 2);
   assert.ok(trial.buildings[1].unavailable);
   assert.equal(trial.buildings[0].medianErrorM, 0);
@@ -859,7 +859,7 @@ test("area evaluation uses one cloud, reports missing buildings and never writes
   assert.deepEqual(draft.state.edits, {});
   operations[0].revision = "stale";
   await assert.rejects(evaluateArea({ ...input, operations }, draft, active, load), /stale/);
-  assert.equal(loads, 2);
+  assert.equal(loads, 4);
 });
 
 test("fitting a split part ignores the other half, and its suggested tags reproduce the fit", async () => {
@@ -938,6 +938,59 @@ const small = testBuilding(
   { height: "9" },
 );
 const parent = "way/12";
+test("survey correction, parent ground and roof heights agree across the renderer and building tools", async () => {
+  const { roofDifferences } = await import("../../src/lib/extrude.ts");
+  const { fetchBuildingTerrain } = await import("../../src/lib/terrain.ts");
+  const raw = surveyCloud((x, y) => (x > 0 && y > 0 && x < 22.3 && y < 12.3 ? 12 : 0));
+  raw.surveys = Uint8Array.from(raw.z, (_, i) => i % 2);
+  raw.z = raw.z.map((z, i) => z + (raw.surveys[i] === 0 ? 2 : -3));
+  raw.groundZ = 37;
+  const published = raw.z.slice();
+  const building = "way/12";
+  const source = testBuilding(
+    nodes.map(([x, y]) => [x * 0.2, y * 0.11]),
+    { height: "12", "roof:shape": "flat" },
+  );
+  const selection = selectFromOsm(source, building);
+  const terrain = await fetchBuildingTerrain(
+    selection.building,
+    undefined,
+    undefined,
+    async (id) => ({ id, elevations: new Float32Array(512 * 512).fill(20) }),
+  );
+  const differences = roofDifferences(raw, selection, terrain);
+  const { bridge } = testGateway(
+    async () => raw,
+    source,
+    undefined,
+    undefined,
+    async () => terrain,
+  );
+  const query = { building, includeImage: false };
+  const evaluation = await bridge.evaluate_model(query);
+  assert.equal(evaluation.groundMethod, "mapterhorn");
+  assert.deepEqual(evaluation.surveyBiases, [2, -3]);
+  assert.equal(evaluation.groundZ, 20);
+  assert.equal(evaluation.medianErrorM, 0);
+  for (const survey of [0, 1]) {
+    const i = raw.surveys.findIndex((s, i) => s === survey && raw.classes[i] === 6);
+    assert.equal(differences[2 * i + 1], 1);
+    assert.equal(differences[2 * i], 0);
+  }
+  const area = await bridge.evaluate_area({ bbox: [0, 0, 0.0002, 0.00011], includeImage: false });
+  assert.equal(area.buildings[0].p90ErrorM, 0);
+  const comparison = await bridge.compare_models({ building });
+  assert.equal(comparison.recommendations[0].advice.height, "12");
+  assert.equal(comparison.current.p90ErrorM, 0);
+  const fit = await bridge.fit_tags({ building, shapes: ["flat"], height: [9, 15] });
+  assert.equal(fit.candidates[0].tags.height, "12");
+  const page = await bridge.get_lidar({ building });
+  assert.equal(page.groundZ, 37);
+  assert.equal(page.sceneGroundZ, 20);
+  assert.deepEqual(page.surveyBiases, [2, -3]);
+  assert.deepEqual(raw.z, published);
+});
+
 test("fit uncommitted parts by reference and compare three models without writing", async () => {
   const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
   const before = bridge.get_building({ building: parent });

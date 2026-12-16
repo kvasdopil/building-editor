@@ -110,8 +110,9 @@ test("comparison renders a deterministic aligned PNG for plan and each cardinal 
       ["west", 270, 35],
     ],
   );
-  assert.equal(result.groundZ, 50);
-  assert.equal(result.legend.lidar.highM, 11);
+  assert.equal(result.groundZ, 45);
+  assert.equal(result.groundMethod, "cloud_ground_fallback");
+  assert.equal(result.legend.lidar.highM, 16);
   assert.equal(result.evidence.returns, cloud.count - 32);
   assert.equal(result.evidence.displayedReturns, result.evidence.returns);
   assert.equal(new Set(result.views.map((view) => view.metresPerPixel)).size, 1);

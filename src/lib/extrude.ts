@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { elementBounds, pointInRing, type Bounds } from "./geometry";
 import { levelHeight, verticalExtent } from "./heights";
 import type { LidarCloud } from "./lidar";
-import { classOf } from "./lidar-format";
+import { sceneDatum, surveyElevation } from "./scene-ground";
 import { partsCoverage } from "./parts";
 import { resolvedRoofPlan, roofSurface, type RoofFootprint, type RoofSurface } from "./roofs";
 import { minimumTerrainElevation, terrainElevation, type TerrainModel } from "./terrain";
@@ -367,54 +367,6 @@ interface BuildingScene {
 const POINT_SIZE_MIN_M = 0.2;
 const POINT_SIZE_MAX_M = 1;
 
-/**
- * The laser cloud as dots in the same local frame as the buildings, so a roof
- * that disagrees with its `height` tag reads as dots floating above or sunk
- * into the extruded solid.
- *
- * With terrain available, ground-class returns measure a robust offset for each
- * survey and Mapterhorn supplies the scene datum. The cloud's own ground level
- * is only a flat-scene fallback while terrain is still unavailable.
- */
-function median(values: number[]): number {
-  const sorted = values.slice().sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-}
-
-/**
- * Survey-to-terrain offsets from ground returns. Mapterhorn remains the datum:
- * LiDAR is translated to it, never used to move the terrain or buildings.
- */
-const lidarBiasCache = new WeakMap<LidarCloud, WeakMap<TerrainModel, number[]>>();
-
-function lidarTerrainBiases(cloud: LidarCloud, terrain: TerrainModel): number[] {
-  const cached = lidarBiasCache.get(cloud)?.get(terrain);
-  if (cached) return cached;
-  let highestSurvey = 0;
-  for (const survey of cloud.surveys) highestSurvey = Math.max(highestSurvey, survey);
-  const surveyCount = highestSurvey + 1;
-  const residuals = Array.from({ length: surveyCount }, () => [] as number[]);
-  // A few thousand evenly distributed ground pairs are enough for a robust
-  // median and keep sorting cost bounded on a dense million-point city tile.
-  const step = Math.max(1, Math.floor(cloud.count / 20_000));
-  for (let i = 0; i < cloud.count; i += step) {
-    if (classOf(cloud.classes[i]) !== 2) continue;
-    const ground = terrainElevation(terrain, [cloud.lon[i], cloud.lat[i]]);
-    if (ground === null) continue;
-    residuals[cloud.surveys[i]].push(cloud.z[i] - ground);
-  }
-  const combined = residuals.flat();
-  const fallback = combined.length > 0 ? median(combined) : 0;
-  const biases = residuals.map((values) => (values.length >= 3 ? median(values) : fallback));
-  let byTerrain = lidarBiasCache.get(cloud);
-  if (!byTerrain) {
-    byTerrain = new WeakMap();
-    lidarBiasCache.set(cloud, byTerrain);
-  }
-  byTerrain.set(terrain, biases);
-  return biases;
-}
-
 interface RoofProfile {
   bounds: Bounds;
   topAt(point: LngLat): number | null;
@@ -521,12 +473,12 @@ function pointCloudAlignment(
   selection: BuildingSelection,
   terrain: TerrainModel | null,
 ): PointCloudAlignment {
-  const biases = terrain ? lidarTerrainBiases(cloud, terrain) : [];
+  const { surveyBiases: biases, sceneGroundZ } = sceneDatum(cloud, selection.building, terrain);
   const datum = terrain?.referenceZ ?? cloud.groundZ;
   return {
     biases,
     datum,
-    buildingGround: terrain ? minimumTerrainElevation(terrain, selection.building) - datum : 0,
+    buildingGround: sceneGroundZ - datum,
   };
 }
 
@@ -538,7 +490,7 @@ function pointCloudAlignment(
  * where a point is.
  */
 function alignedHeight(cloud: LidarCloud, index: number, alignment: PointCloudAlignment): number {
-  return cloud.z[index] - (alignment.biases[cloud.surveys[index]] ?? 0) - alignment.datum;
+  return surveyElevation(cloud, index, alignment.biases) - alignment.datum;
 }
 
 /** The lon/lat of one cloud point. */
@@ -792,7 +744,7 @@ export function buildPointCloud(
     const point: LngLat = [cloud.lon[i], cloud.lat[i]];
     const [x, y] = projector.toLocal(point);
     positions[i * 3] = x;
-    const pointHeight = cloud.z[i] - (alignment.biases[cloud.surveys[i]] ?? 0) - alignment.datum;
+    const pointHeight = alignedHeight(cloud, i, alignment);
     positions[i * 3 + 1] = pointHeight;
     // Three's local axes are east (+X), up (+Y), south (+Z), so north is -Z.
     positions[i * 3 + 2] = -y;

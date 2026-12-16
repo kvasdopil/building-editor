@@ -25,6 +25,7 @@ export interface Analysis {
   revision: string;
   refs: Record<string, string>;
   cloud: LidarCloud;
+  originalCloud: () => Promise<LidarCloud>;
   grid: ReturnType<typeof surfaceGrids>;
   signal: AbortSignal;
   stage: (operations: GatewayOperation[]) => {
@@ -112,11 +113,12 @@ export async function compareModels(context: Analysis) {
     }),
   );
   const score = async (target: BuildingWithParts, onVisible?: EvaluationOptions["onVisible"]) => {
-    const result = await evaluateGatewayModel(reference, target, cloud, {
+    const scene = target === reference ? await context.originalCloud() : cloud;
+    const result = await evaluateGatewayModel(reference, target, scene, {
       includeImage: false,
       includeParts: true,
       onVisible,
-      grid: context.grid(reference.building.polygons),
+      grid: scene === cloud ? context.grid(reference.building.polygons) : undefined,
     });
     signal.throwIfAborted();
     return result;

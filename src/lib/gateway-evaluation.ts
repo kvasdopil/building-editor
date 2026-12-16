@@ -1,3 +1,4 @@
+import { alignmentInfo } from "./scene-ground";
 import { residualColour } from "./survey-image";
 import area from "@turf/area";
 import difference from "@turf/difference";
@@ -270,6 +271,7 @@ export async function evaluateGatewayModel(
     survey: cloud.source,
     skeletonReady,
     groundZ: ground,
+    ...alignmentInfo(cloud),
     ...errorStats(residuals),
     sampledReturns: residuals.length,
     unmatchedReturns: usable - residuals.length,

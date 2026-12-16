@@ -38,35 +38,6 @@ const FULL_SLOPE = Math.PI / 6;
 /** A pathological footprint cannot allocate without bound. */
 const MAX_CELLS = 1_000_000;
 
-/**
- * The ring of ground that counts as this building's own: what its walls stand
- * in, not what the neighbourhood sits at. `height` is read against this, so on
- * a slope the choice of ring is the whole error, and it fails in both
- * directions. The cloud's level for its entire 200 m box put a Hammarby
- * waterfront house 4 m above its own ground; a wide skirt then over-corrected
- * a shed on the Kastellet cliff, whose walls meet ground at 3.3 m while the
- * shoreline six metres away is at sea level, reading it 3 m too tall.
- *
- * Two metres is close enough that only ground touching the building is in it.
- * The search widens outwards, and only outwards, when that ring is too thin to
- * measure from — a sparse survey over a small footprint.
- */
-const GROUND_SKIRT_M = 2;
-const GROUND_SKIRT_MAX_M = 20;
-
-/** Fewer ground returns than this anywhere near, and the cloud's level stands. */
-const MIN_GROUND_POINTS = 25;
-
-/**
- * Where in the adjacent ground's sorted levels the building's datum sits. OSM
- * measures a height from the lowest ground the building stands on, so this is
- * low — but not the very lowest return, which is a doorway well or the survey's
- * own noise rather than the ground the facade meets.
- */
-const GROUND_SHARE = 0.1;
-
-const GROUND_CLASS = 2;
-
 const METERS_PER_DEG_LAT = 111320;
 
 /**
@@ -103,7 +74,7 @@ export interface SurfaceGrid {
   inside: Uint8Array;
   /** Brightness normalisation range, from the fitted cells' heights. */
   heightRange: [number, number];
-  /** The cloud's ground level, in published orthometric metres, for heights above ground. */
+  /** The scene ground in the same frame as the grid elevations. */
   ground: number;
   /**
    * The raster's corners as lon/lat, in image order — top-left, top-right,
@@ -309,9 +280,6 @@ export function buildSurfaceGrid(
   // Heights enter relative to the cloud's ground level to keep the sums small.
   const moments = Array.from({ length: 9 }, () => new Float64Array(cells));
   const heightMax = new Float32Array(cells).fill(Number.NaN);
-  // Ground returns near the outline, kept with their distance from it so the
-  // search can widen when the near ring holds too few.
-  const groundLevels: { distance: number; z: number }[] = [];
   // The same returns that feed the moments, kept for the roof fitting.
   const pointClasses: number[] = [];
   const pointUs: number[] = [];
@@ -323,15 +291,6 @@ export function buildSurfaceGrid(
     const n = toNorth(cloud.lat[i]);
     const u = e * cosT + n * sinT;
     const v = -e * sinT + n * cosT;
-    if (
-      classOf(cloud.classes[i]) === GROUND_CLASS &&
-      u > uMin - GROUND_SKIRT_MAX_M &&
-      u < uMax + GROUND_SKIRT_MAX_M &&
-      v > vMin - GROUND_SKIRT_MAX_M &&
-      v < vMax + GROUND_SKIRT_MAX_M
-    ) {
-      groundLevels.push({ distance: distanceToRings(rings, u, v), z: cloud.z[i] });
-    }
     if (u < uMin || u >= uMin + columns * cell || v < vMin || v >= vMin + rows * cell) continue;
     if (!insideRings(rings, u, v) || distanceToRings(rings, u, v) < EDGE_MARGIN_M) continue;
     pointUs.push(u);
@@ -353,21 +312,8 @@ export function buildSurfaceGrid(
   }
   const [n, su, sv, sz, suu, svv, suv, suz, svz] = moments.map((m) => boxSum(m, columns, rows));
 
-  // This building's own ground, not the cloud's. Heights above ground are read
-  // against it, so on a slope the difference is the whole error. Only the ring
-  // of ground beside the outline counts, widened outwards just far enough to
-  // hold a usable sample.
-  groundLevels.sort((a, b) => a.distance - b.distance);
-  const near = groundLevels.filter((point) => point.distance <= GROUND_SKIRT_M);
-  const sample = (
-    near.length >= MIN_GROUND_POINTS ? near : groundLevels.slice(0, MIN_GROUND_POINTS)
-  )
-    .map((point) => point.z)
-    .sort((a, b) => a - b);
-  const ground =
-    sample.length >= MIN_GROUND_POINTS
-      ? sample[Math.floor(sample.length * GROUND_SHARE)]
-      : cloud.groundZ;
+  // Every part shares its parent’s scene datum, including on sloped ground.
+  const ground = cloud.groundZ;
 
   const aspect = new Float32Array(cells).fill(Number.NaN);
   const slope = new Float32Array(cells).fill(Number.NaN);

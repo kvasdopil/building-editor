@@ -382,9 +382,14 @@ separately**, which LOD1 cannot do ([ADR 0007](../../adr/0007-laser-roof-advice.
 built from the whole building whichever element is selected, so a part is measured in the same frame
 as its neighbours.
 
-`height` is the 99th percentile of raw per-cell maxima above this building's own ground: the 10th
-percentile of ground-class returns within 2 m of the outline, widened outwards only when that ring
-holds too few. A raw return more than 1.5 m above the surface fitted around it is discarded first —
+The inspector, command-line measurements and building tools share the preview's vertical frame
+([ADR 0006](../../adr/0006-mapterhorn-defines-3d-ground.md)). Subtract the correction for each
+return's survey before gridding. Every part uses the lowest terrain under the parent footprint.
+When terrain is unavailable, use the uncorrected cloud and its flat-scene ground. Raw survey
+pages retain published elevations and expose the scene ground and survey corrections separately.
+
+`height` is the 99th percentile of corrected per-cell maxima above that ground.
+A raw return more than 1.5 m above the surface fitted around it is discarded first —
 a chimney, an antenna, an overhanging branch. `roof:height` is the rise whose roof sits closest to
 the points, tried at every half metre from 0.5 m up to the smaller of six tenths of the building and
 8 m; the eaves percentile read from the roof's own cells, where the roof starts at half the
@@ -1139,8 +1144,7 @@ fitting tests a plain gable and gambrel and proposes a flat balcony only when mu
 façade sections show a level deck followed by a step and rising roof. Comparison scores
 the draft, the proposal and laser recommendations on the proposed geometry against the same
 original survey footprint, including residuals for visible parts. Both area evaluation
-and local application accept up to 50 revisioned building batches. Area scoring stages the same building batches as editing, retains local ground
-for each building and combines signed residuals into one georeferenced heatmap. Neither operation
+and local application accept up to 50 revisioned building batches. Area scoring stages the same building batches as editing, loads each parent’s own preview cloud and terrain and combines signed residuals into one georeferenced heatmap. Neither operation
 writes to the draft. See [the bridge contract](../../../README.md#block-surveys-and-fitting)
 for parameters, limits and result fields.
 
@@ -1152,6 +1156,6 @@ default). The editor preserves inherited values unless their source is in scope.
 dimension relationships reject the whole transaction.
 
 Dry-run scoring uses the roof and cap meshes the 3D viewport builds. It compares with filtered
-LiDAR returns on the building's survey ground datum and reports footprint fit separately from
+LiDAR returns on the renderer's ground datum and reports footprint fit separately from
 vertical fit. Missing survey evidence is excluded from error percentiles. Support warnings
 describe observed contact under elevated parts, which may be intentional architectural features.

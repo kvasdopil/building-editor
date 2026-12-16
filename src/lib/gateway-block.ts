@@ -309,6 +309,8 @@ export async function reviewBlock(
       score && "footprint" in score
         ? {
             ...errors(score),
+            groundZ: score.groundZ,
+            groundMethod: score.groundMethod,
             coverage: score.footprint.coverage,
             gapAreaM2: score.footprint.gapAreaM2,
             outsideAreaM2: score.footprint.outsideAreaM2,
