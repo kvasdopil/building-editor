@@ -118,6 +118,9 @@ member segment in the effective node lists at their final positions. It inserts 
 in member order, retaining the way version, tags and closure. An adjacent relation outside
 the edited group needs a shared stretch of wall. A single point of contact is insufficient.
 An ambiguous or unversioned match raises `node-not-joined-to-host`.
+When the member way has no standalone building feature, submission review groups the
+insertion under the selectable relation and identifies the member way and its version.
+The upload still modifies the member way. A missing parent remains a blocking error.
 
 A relation host delegates boundary changes to its member ways. The parsed feature retains each
 member's coordinates, node identities, direction, version and tags. During submission, every old

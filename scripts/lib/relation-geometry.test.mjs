@@ -4,6 +4,7 @@ import test from "node:test";
 
 register("./ts-hooks.mjs", import.meta.url);
 const { buildChangeset } = await import("../../src/lib/osm/changeset.ts");
+const { buildSubmissionReview } = await import("../../src/lib/osm/submission-review.ts");
 const { normalizeOsmTags } = await import("../../src/lib/osm/parse.ts");
 
 const first = [
@@ -219,9 +220,9 @@ test("a sliced relation member transfers retired anchors to the new sibling part
   assert.ok(plan.ways.find((way) => way.ref === "way/-1").nodes.includes(106));
 });
 
-function withDrawnWall(raw, ring, parent = "relation/1") {
+function wallInput(raw, ring, parent = "relation/1") {
   const ref = "way/-1";
-  const plan = buildChangeset({
+  return {
     features: { type: "FeatureCollection", features: [raw] },
     tagEdits: {},
     geometryEdits: {},
@@ -239,9 +240,35 @@ function withDrawnWall(raw, ring, parent = "relation/1") {
         },
       },
     },
-  });
-  return plan;
+  };
 }
+function withDrawnWall(raw, ring, parent) {
+  return buildChangeset(wallInput(raw, ring, parent));
+}
+
+test("submit reviews shared corners through the relation that owns the member way", () => {
+  const raw = relation();
+  Object.assign(
+    raw.properties,
+    normalizeOsmTags({ ...raw.properties.tags, height: "9" }, "building"),
+  );
+  const input = wallInput(raw, [first[0], [0.0005, 0], ...first.slice(1)]);
+  const displayed = { type: "FeatureCollection", features: [raw, input.createdParts["way/-1"]] };
+  const { plan, validation, xml } = buildSubmissionReview({ input, displayed });
+  assert.equal(validation.submittable, true, JSON.stringify(validation.issues));
+  assert.deepEqual(
+    plan.entries.map((entry) => entry.ref),
+    ["relation/1", "way/-1"],
+  );
+  assert.equal(plan.entries[0].target, "way/11");
+  assert.match(xml, /<way id="11"[^>]*version="2"/);
+  assert.doesNotMatch(xml, /<relation /);
+  const missing = buildSubmissionReview({
+    input,
+    displayed: { ...displayed, features: [displayed.features[1]] },
+  });
+  assert.ok(missing.validation.issues.some((issue) => issue.check === "element-not-found"));
+});
 const contact = [
   [0.0007, 0],
   [0.0003, 0],
