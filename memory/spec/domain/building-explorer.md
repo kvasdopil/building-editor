@@ -387,6 +387,8 @@ The inspector, command-line measurements and building tools share the preview's 
 return's survey before gridding. Every part uses the lowest terrain under the parent footprint.
 When terrain is unavailable, use the uncorrected cloud and its flat-scene ground. Raw survey
 pages retain published elevations and expose the scene ground and survey corrections separately.
+The CLI and browser share these measurements for matching coverage. The CLI reads imported
+and Skog tiles, while the browser can also use IGN.
 
 `height` is the 99th percentile of corrected per-cell maxima above that ground.
 A raw return more than 1.5 m above the surface fitted around it is discarded first —
@@ -808,7 +810,10 @@ instead of recomputing it from the footprint centre. The origin is only a refere
 own coordinates, and letting it follow the centre shifted every laser point whenever a corner moved,
 forcing the whole position buffer to be rewritten for an edit that never moved a point. With it
 held, a laser point's position depends only on the origin and the terrain alignment — neither of
-which an edit changes — so a rebuild keeps its positions and takes only new colours.
+which changes during a drag — so a rebuild keeps its positions and takes only new colours.
+After the parent bounds settle, refresh the cloud and terrain for the effective footprint
+together. Reuse the camera. A shape change inside the same bounds reuses the survey and
+recomputes the parent minimum. The inspector displays that minimum for the current footprint.
 
 Height differences are computed only while the map is actually drawing them. They cost more than the
 rest of a rebuild put together, and every other view ignores them.
@@ -1143,7 +1148,9 @@ Outline analysis reports evidence and sample coverage on both sides of walls. St
 fitting tests a plain gable and gambrel and proposes a flat balcony only when multiple
 façade sections show a level deck followed by a step and rising roof. Comparison scores
 the draft, the proposal and laser recommendations on the proposed geometry against the same
-original survey footprint, including residuals for visible parts. Both area evaluation
+original survey footprint, including residuals for visible parts. The parent outline of each
+candidate determines its preview ground and cloud extent. A change to either suppresses
+the percentage reduction against the current draft because the evidence can differ. Both area evaluation
 and local application accept up to 50 revisioned building batches. Area scoring stages the same building batches as editing, loads each parent’s own preview cloud and terrain and combines signed residuals into one georeferenced heatmap. Neither operation
 writes to the draft. See [the bridge contract](../../../README.md#block-surveys-and-fitting)
 for parameters, limits and result fields.

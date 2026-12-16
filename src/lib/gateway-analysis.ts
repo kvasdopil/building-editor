@@ -112,8 +112,11 @@ export async function compareModels(context: Analysis) {
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
   );
-  const score = async (target: BuildingWithParts, onVisible?: EvaluationOptions["onVisible"]) => {
-    const scene = target === reference ? await context.originalCloud() : cloud;
+  const score = async (
+    target: BuildingWithParts,
+    onVisible?: EvaluationOptions["onVisible"],
+    scene = cloud,
+  ) => {
     const result = await evaluateGatewayModel(reference, target, scene, {
       includeImage: false,
       includeParts: true,
@@ -134,7 +137,8 @@ export async function compareModels(context: Analysis) {
       visibilityChanged.push(id);
     visible.delete(id);
   });
-  const current = reference === model ? proposed : await score(reference);
+  const original = await context.originalCloud();
+  const current = reference === model ? proposed : await score(reference, undefined, original);
   return {
     visibilityChanged,
     building: model.building.id,
@@ -145,7 +149,7 @@ export async function compareModels(context: Analysis) {
     proposed,
     recommendations,
     improvementPercent: {
-      vsCurrent: improvement(current, proposed),
+      vsCurrent: original === cloud ? improvement(current, proposed) : { median: null, p90: null },
       vsAutosuggest: improvement(autosuggest, proposed),
     },
   };

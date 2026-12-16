@@ -11,6 +11,7 @@ import {
 } from "@/lib/extrude";
 import { levelHeight, verticalExtent } from "@/lib/heights";
 import { cachedLidarCloud, fetchLidarCloud, type LidarCloud, type LidarSource } from "@/lib/lidar";
+import { sceneSurveyKey } from "@/lib/scene-ground";
 import { fetchTerrain, type TerrainModel } from "@/lib/terrain";
 import { mountCanvas } from "@/lib/three-canvas";
 import { initializeHippedRoofGeometry } from "@/lib/roofs";
@@ -34,13 +35,10 @@ export interface CloudStatus {
 }
 
 /** Mapterhorn ground datum lookup shown beside the LiDAR overlay status. */
-export interface TerrainStatus {
-  buildingId: string;
-  state: "loading" | "loaded" | "empty";
-  /** Lowest z13 elevation inside the building footprint, in meters. */
-  groundZ?: number;
-  terrain?: TerrainModel;
-}
+export type TerrainStatus = { buildingId: string } & (
+  | { state: "loading" | "empty"; terrain?: undefined }
+  | { state: "loaded"; terrain: TerrainModel }
+);
 
 /** Vertical field of view, in degrees, chosen for close building inspection. */
 export const FIELD_OF_VIEW = 35;
@@ -160,8 +158,8 @@ export function Building3D({
   // Decoded laser cloud for the building on screen. Kept in a ref, not state,
   // so it arriving never re-renders — the scene is built once and the dots are
   // added to it — and so a camera-only rebuild reuses it instead of refetching.
-  const cloudRef = useRef<{ id: string; cloud: LidarCloud } | null>(null);
-  const terrainRef = useRef<{ id: string; terrain: TerrainModel } | null>(null);
+  const cloudRef = useRef<{ key: string; cloud: LidarCloud } | null>(null);
+  const terrainRef = useRef<{ key: string; terrain: TerrainModel } | null>(null);
   /**
    * Last orbit the user set. Switching building or part rebuilds the scene, and
    * restoring this keeps the viewpoint instead of snapping back to the default
@@ -204,12 +202,13 @@ export function Building3D({
     scene.add(sun);
 
     const id = activeSelection.building.id;
-    let terrain = terrainRef.current?.id === id ? terrainRef.current.terrain : null;
+    let surveyKey = sceneSurveyKey(activeSelection.building);
+    let terrain = terrainRef.current?.key === surveyKey ? terrainRef.current.terrain : null;
     // The previous building's cloud, or — for a neighbour inside the tiles it
     // already read — one merged from those tiles, so the dots are in the first
     // frame instead of after a round of reads that would answer the same bytes.
     let cloud =
-      cloudRef.current?.id === id
+      cloudRef.current?.key === surveyKey
         ? cloudRef.current.cloud
         : cachedLidarCloud(activeSelection.building);
     let built = buildScene(activeSelection, terrain);
@@ -268,7 +267,11 @@ export function Building3D({
       built = next;
       scene.add(next.root);
       disposeRoot(previous);
-      if (!cloud || !rebuildPointCloud) return;
+      if (!cloud) {
+        if (cloudPoints) replacePointCloud();
+        return;
+      }
+      if (!rebuildPointCloud) return;
       // A point's position depends on the footprint centre it is projected
       // from and on the terrain alignment, and on nothing else. Editing a
       // height moves neither, so the buffers can keep their positions and only
@@ -286,84 +289,89 @@ export function Building3D({
       }
     };
 
+    const { focus } = built;
+    let controller = new AbortController();
+    const publishTerrain = () => {
+      terrainRef.current = terrain ? { key: surveyKey, terrain } : null;
+      onTerrainStatus?.(
+        terrain ? { buildingId: id, state: "loaded", terrain } : { buildingId: id, state: "empty" },
+      );
+    };
+    const publishCloud = () => {
+      cloudRef.current = cloud ? { key: surveyKey, cloud } : null;
+      onCloudStatus?.(
+        cloud
+          ? { buildingId: id, state: "loaded", points: cloud.count, source: cloud.source }
+          : { buildingId: id, state: "empty" },
+      );
+      onCloudChange?.(id, cloud);
+      if (!cloud) onCloudDifferences?.(id, null);
+    };
+
+    // On first selection paint each source as soon as it arrives.
+    const addTerrain = async (signal: AbortSignal) => {
+      if (terrain) return publishTerrain();
+      onTerrainStatus?.({ buildingId: id, state: "loading" });
+      const loaded = await fetchTerrain(activeSelection, signal);
+      if (signal.aborted) return;
+      terrain = loaded;
+      publishTerrain();
+      if (terrain) rebuild(activeSelection, true);
+    };
+    const addLidar = async (signal: AbortSignal) => {
+      if (cloud) {
+        publishCloud();
+        publishDifferences();
+        return;
+      }
+      onCloudStatus?.({ buildingId: id, state: "loading" });
+      onCloudChange?.(id, null);
+      onCloudDifferences?.(id, null);
+      const loaded = await fetchLidarCloud(activeSelection.building, signal);
+      if (signal.aborted) return;
+      cloud = loaded;
+      publishCloud();
+      if (cloud) replacePointCloud();
+    };
+    void addTerrain(controller.signal);
+    void addLidar(controller.signal);
+
+    // Keep the camera and dots stable during a drag. Once the parent bounds
+    // settle, swap both sources together so no point uses the previous clip.
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let requestedKey = surveyKey;
+    const refreshSurvey = async (next: BuildingSelection, key: string, signal: AbortSignal) => {
+      const [nextCloud, nextTerrain] = await Promise.all([
+        fetchLidarCloud(next.building, signal),
+        fetchTerrain(next, signal),
+      ]);
+      if (signal.aborted) return;
+      surveyKey = key;
+      cloud = nextCloud;
+      terrain = nextTerrain;
+      publishTerrain();
+      publishCloud();
+      rebuild(activeSelection, true);
+    };
     let pendingSelection: BuildingSelection | null = null;
     const runtime: SceneRuntime = {
       buildingId: activeSelection.building.id,
       updateSelection(nextSelection) {
         if (nextSelection !== activeSelection) pendingSelection = nextSelection;
+        const key = sceneSurveyKey(nextSelection.building);
+        if (key === requestedKey) return;
+        requestedKey = key;
+        clearTimeout(refreshTimer);
+        controller.abort();
+        controller = new AbortController();
+        const { signal } = controller;
+        refreshTimer = setTimeout(() => {
+          void refreshSurvey(nextSelection, key, signal);
+        }, 180);
       },
       publishDifferences,
     };
     runtimeRef.current = runtime;
-
-    const { focus } = built;
-
-    // Laser dots are added to the standing scene rather than awaited, so the
-    // buildings appear at once and the cloud follows when its tiles land.
-    // Outside the imported area there is no cloud and the view is unchanged.
-    let disposed = false;
-    const controller = new AbortController();
-    const addTerrain = async () => {
-      if (!terrain) onTerrainStatus?.({ buildingId: id, state: "loading" });
-      const loaded = terrain ?? (await fetchTerrain(activeSelection, controller.signal));
-      if (!loaded) {
-        if (!disposed) onTerrainStatus?.({ buildingId: id, state: "empty" });
-        return;
-      }
-      terrainRef.current = { id, terrain: loaded };
-      terrain = loaded;
-      if (disposed) return;
-      onTerrainStatus?.({
-        buildingId: id,
-        state: "loaded",
-        groundZ: loaded.referenceZ,
-        terrain: loaded,
-      });
-      // A cached model was already part of the initial scene.
-      if (built.root.children.some((child) => child.userData.terrain === true)) return;
-      rebuild(activeSelection, true);
-    };
-    void addTerrain();
-
-    const addLidar = async () => {
-      if (!cloud) {
-        onCloudStatus?.({ buildingId: id, state: "loading" });
-        onCloudChange?.(id, null);
-        onCloudDifferences?.(id, null);
-      }
-      const loaded = cloud ?? (await fetchLidarCloud(activeSelection.building, controller.signal));
-      if (!loaded) {
-        if (!disposed) {
-          onCloudStatus?.({ buildingId: id, state: "empty" });
-          onCloudChange?.(id, null);
-          onCloudDifferences?.(id, null);
-        }
-        return;
-      }
-      if (!disposed) {
-        onCloudStatus?.({
-          buildingId: id,
-          state: "loaded",
-          points: loaded.count,
-          source: loaded.source,
-        });
-        onCloudChange?.(id, loaded);
-      }
-      // Cache before bailing out: a torn-down run still decoded a valid cloud,
-      // and the remount that replaced it should not fetch the tiles again.
-      cloudRef.current = { id, cloud: loaded };
-      cloud = loaded;
-      if (disposed) return;
-      // Cached points were already added to the initial scene, so only the
-      // differences are outstanding — and they have to follow the cloud, which
-      // resets them as it arrives.
-      if (cloudPoints) {
-        publishDifferences();
-        return;
-      }
-      replacePointCloud();
-    };
-    void addLidar();
 
     // Frame the selected building; neighbors stay visible around it.
     const center = focus.getCenter(new THREE.Vector3());
@@ -543,7 +551,7 @@ export function Building3D({
     });
 
     return () => {
-      disposed = true;
+      clearTimeout(refreshTimer);
       controller.abort();
       if (runtimeRef.current === runtime) runtimeRef.current = null;
       controls.removeEventListener("change", reportCamera);

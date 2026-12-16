@@ -1,5 +1,5 @@
-import { sceneCloud } from "./scene-ground";
-import { fetchBuildingTerrain } from "./terrain";
+import { sceneCloud, sceneSurveyKey } from "./scene-ground";
+import { fetchBuildingTerrain, minimumTerrainElevation } from "./terrain";
 import { MAX_BUILDINGS } from "./gateway-limits";
 import type { FeatureCollection, Polygon, MultiPolygon } from "geojson";
 import type { BuildingElement } from "./buildings";
@@ -154,26 +154,30 @@ export function createReader(
       draft,
     };
   };
-  const loadScene = async (parent: BuildingElement, signal: AbortSignal) => {
+  const loadSources = async (parent: BuildingElement, signal: AbortSignal) => {
     signal.throwIfAborted();
     const [raw, terrain] = await Promise.all([
       loadCloud(parent, signal),
       loadTerrain(parent, signal),
     ]);
     signal.throwIfAborted();
-    return raw && sceneCloud(raw, parent, terrain);
+    return { cloud: raw && sceneCloud(raw, parent, terrain), terrain };
   };
+  const loadScene = async (parent: BuildingElement, signal: AbortSignal) =>
+    (await loadSources(parent, signal)).cloud;
   const analysis = async (input: EvaluationInput, signal?: AbortSignal) => {
     const context = proposalFor(input, signal);
-    const cloud = await loadScene(context.model.building, context.signal);
+    const parent = context.model.building;
+    const { cloud, terrain } = await loadSources(parent, context.signal);
     if (!cloud) throw Error("LiDAR unavailable.");
     const originalCloud = async () => {
-      if (
-        JSON.stringify(context.model.building.polygons) ===
-        JSON.stringify(context.reference.building.polygons)
-      )
-        return cloud;
-      const original = await loadScene(context.reference.building, context.signal);
+      const previous = context.reference.building;
+      // A split may add collinear wall nodes without changing the survey or its datum.
+      if (sceneSurveyKey(parent) === sceneSurveyKey(previous)) {
+        const groundZ = terrain ? minimumTerrainElevation(terrain, previous) : cloud.groundZ;
+        return groundZ === cloud.groundZ ? cloud : { ...cloud, groundZ };
+      }
+      const original = await loadScene(previous, context.signal);
       if (!original) throw Error("LiDAR unavailable for original footprint.");
       return original;
     };

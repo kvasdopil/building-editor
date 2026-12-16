@@ -185,7 +185,9 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   inspector's available recommendations on the proposed geometry. Missing advice
   leaves the surface unchanged. Each score includes visible per-part errors and
   signed bias (positive means too low). Percentage reductions in median and p90
-  are null for zero or missing baselines and unequal sample counts.
+  are null for zero or missing baselines and unequal sample counts. A change to
+  the survey bounds or parent ground also suppresses the comparison with the current draft because
+  the two previews can use different ground samples even when counts agree.
 - `fit_tags({building, revision?, part?, parts?, operations?, shapes?, height?, roofHeight?, step?, top?})` searches
   plausible roof tags on one target (default the parent). Supply inclusive metre ranges
   such as `height: [10,15]` and `roofHeight: [2,5]`. The default search uses roof advice,
@@ -616,8 +618,9 @@ surface grid out as a picture to look at. It runs the app's own modules — Node
 `scripts/lib/ts-hooks.mjs` resolves them — through the same limiter and `.cache` as the server, so
 no dev server is involved and a warm cache is shared with one.
 
-It measures what the side panel offers (see [Roof advice from the laser](#roof-advice-from-the-laser)),
-so a run over a well-tagged area is how those readings are calibrated. In the old town `roof:shape`
+It uses the panel's [roof measurements](#roof-advice-from-the-laser) when survey coverage
+matches. The CLI reads imported and Skog tiles and lacks the browser's IGN coverage.
+It requests terrain tiles directly from Mapterhorn and reports when it falls back to cloud ground. In the old town `roof:shape`
 drops to 51%: half the roofs there are `gambrel`, `mansard`, `half-hipped` or `many`, shapes this
 does not distinguish and never suggests.
 

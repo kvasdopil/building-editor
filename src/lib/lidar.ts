@@ -119,7 +119,7 @@ function unpackColour(packed: number, into: Float32Array, at: number): void {
   into[at + 2] = toLinear((packed & 0x1f) / 31);
 }
 
-function median(values: number[]): number {
+export function lidarMedian(values: number[]): number {
   const sorted = values.slice().sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
 }
@@ -201,7 +201,7 @@ export function mergeTiles(tiles: LoadedTile[], bounds: Bounds): LidarCloud | nu
     colours,
     classes: Uint8Array.from(classes),
     surveys: Uint8Array.from(surveys),
-    groundZ: groundLevels.length > 0 ? median(groundLevels) : lowest,
+    groundZ: groundLevels.length > 0 ? lidarMedian(groundLevels) : lowest,
     spacing: Math.sqrt(area / count),
     source: sources.size === 1 ? [...sources][0] : "multiple surveys",
   };

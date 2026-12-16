@@ -1,11 +1,11 @@
 import type { BuildingElement } from "./buildings";
-import type { LidarCloud } from "./lidar";
+import { cloudBounds, lidarMedian, type LidarCloud } from "./lidar";
 import { classOf } from "./lidar-format";
 import { minimumTerrainElevation, terrainElevation, type TerrainModel } from "./terrain";
 
-function median(values: number[]): number {
-  const sorted = values.slice().sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+/** The survey depends on the parent clip even when an edit keeps its OSM ID. */
+export function sceneSurveyKey(parent: BuildingElement) {
+  return parent.id + ":" + cloudBounds(parent).join();
 }
 
 /**
@@ -31,8 +31,8 @@ function lidarTerrainBiases(cloud: LidarCloud, terrain: TerrainModel): number[] 
     residuals[cloud.surveys[i]].push(cloud.z[i] - ground);
   }
   const combined = residuals.flat();
-  const fallback = combined.length > 0 ? median(combined) : 0;
-  const biases = residuals.map((values) => (values.length >= 3 ? median(values) : fallback));
+  const fallback = combined.length > 0 ? lidarMedian(combined) : 0;
+  const biases = residuals.map((values) => (values.length >= 3 ? lidarMedian(values) : fallback));
   let byTerrain = lidarBiasCache.get(cloud);
   if (!byTerrain) {
     byTerrain = new WeakMap();

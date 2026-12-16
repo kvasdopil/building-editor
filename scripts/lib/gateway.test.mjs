@@ -991,6 +991,55 @@ test("survey correction, parent ground and roof heights agree across the rendere
   assert.deepEqual(raw.z, published);
 });
 
+test("moving an outer wall on a slope changes the scene clip and ground without comparing different samples", async () => {
+  const { fetchBuildingTerrain } = await import("../../src/lib/terrain.ts");
+  const { sceneSurveyKey, sceneCloud } = await import("../../src/lib/scene-ground.ts");
+  const { roofDifferences } = await import("../../src/lib/extrude.ts");
+  const selection = selectFromOsm(small, parent);
+  const terrain = await fetchBuildingTerrain(
+    selection.building,
+    undefined,
+    undefined,
+    async (id) => ({ id, elevations: new Float32Array(512 * 512).fill(id.x < 4096 ? 16 : 20) }),
+  );
+  const raw = surveyCloud((x, y) => (x > 0 && y > 0 && x < 22 && y < 12 ? 12 : 0));
+  raw.surveys = new Uint8Array(raw.count);
+  const clips = [];
+  const { bridge } = testGateway(
+    async (building) => {
+      clips.push(building);
+      return raw;
+    },
+    small,
+    undefined,
+    undefined,
+    async () => terrain,
+  );
+  const { revision, metric } = bridge.get_building({ building: parent });
+  const west = metric.edges.find(({ start, end }) =>
+    [start, end].every((node) => node.startsWith("0,")),
+  );
+  const comparison = await bridge.compare_models({
+    building: parent,
+    revision,
+    operations: [
+      { action: "update_outline", change: { kind: "move_wall", edge: west.id, offset: [-4, 0] } },
+    ],
+  });
+  const [moved, original] = clips;
+  assert.notEqual(sceneSurveyKey(moved), sceneSurveyKey(original));
+  assert.equal(comparison.current.groundZ, 18);
+  assert.ok(comparison.proposed.groundZ < comparison.current.groundZ);
+  assert.equal(comparison.proposed.sampledReturns, comparison.current.sampledReturns);
+  assert.deepEqual(comparison.improvementPercent.vsCurrent, { median: null, p90: null });
+  const scene = sceneCloud(raw, moved, terrain);
+  assert.equal(scene.groundZ, comparison.proposed.groundZ);
+  const dots = roofDifferences(raw, { ...selection, building: moved, selected: moved }, terrain);
+  const first = raw.classes.indexOf(6);
+  assert.equal(dots[first * 2 + 1], 1);
+  assert.ok(Math.abs(dots[first * 2] - comparison.proposed.perPart[0].medianBiasM) < 0.001);
+});
+
 test("fit uncommitted parts by reference and compare three models without writing", async () => {
   const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
   const before = bridge.get_building({ building: parent });
