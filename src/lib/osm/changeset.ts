@@ -1336,7 +1336,7 @@ function glueNewNodes(context: {
       for (const { segment, id } of list.sort((a, b) => b.segment - a.segment || b.at - a.at))
         nodes.splice(segment, 0, id);
       ways.set(ref, { ...host, nodes });
-      // Only the assembled relation is selectable for an untagged boundary.
+      // A boundary consumed by a relation is selectable only through that relation.
       // Keep the actual member way and its version in the upload and review.
       const memberOnly = relation && !rawById.has(ref);
       const entry = memberOnly
