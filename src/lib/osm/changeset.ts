@@ -1336,8 +1336,18 @@ function glueNewNodes(context: {
       for (const { segment, id } of list.sort((a, b) => b.segment - a.segment || b.at - a.at))
         nodes.splice(segment, 0, id);
       ways.set(ref, { ...host, nodes });
-      entryFor(ref, { ref, action: "modify", target: ref, version }).notes.push(
-        `${list.length} node${list.length === 1 ? "" : "s"} inserted into this wall, so the new geometry shares it instead of crossing it.`,
+      // A boundary consumed by a relation is selectable only through that relation.
+      // Keep the actual member way and its version in the upload and review.
+      const memberOnly = relation && !rawById.has(ref);
+      const entry = memberOnly
+        ? entryFor(hostId, { ref: hostId, action: "modify", target: ref })
+        : entryFor(ref, { ref, action: "modify", target: ref, version });
+      if (memberOnly) {
+        const targets = entry.target === "its nodes only" ? [] : entry.target.split(", ");
+        entry.target = [...new Set([...targets, ref])].join(", ");
+      }
+      entry.notes.push(
+        `${list.length} node${list.length === 1 ? "" : "s"} inserted into ${memberOnly ? `${ref} (v${version})` : "this wall"}, so the new geometry shares it instead of crossing it.`,
       );
     }
   }
