@@ -27,6 +27,8 @@ import { renderComparison, renderComparisonSchema, type ComparisonViewInput } fr
 import { classOf } from "./lidar-format";
 import { evaluateGatewayModel } from "./gateway-evaluation";
 import * as schema from "./gateway-schema";
+import { sceneDatum } from "./scene-ground";
+import { fetchBuildingTerrain } from "./terrain";
 import { objectSchema } from "./gateway-schema";
 import { fitStructure } from "./gateway-structure";
 
@@ -48,12 +50,14 @@ interface ModelContext {
   registerTool(tool: object, options: { signal: AbortSignal }): Promise<void>;
 }
 /** The cloud's points inside one building's box, in compact parallel arrays. */
-type LidarBox = Pick<
-  LidarCloud,
-  "source" | "groundZ" | "lon" | "lat" | "z" | "classes" | "surveys"
->;
+type LidarBox = ReturnType<typeof sceneDatum> &
+  Pick<LidarCloud, "source" | "groundZ" | "lon" | "lat" | "z" | "classes" | "surveys">;
 
-function lidarBox(cloud: LidarCloud, [west, south, east, north]: number[]): LidarBox {
+function lidarBox(
+  cloud: LidarCloud,
+  datum: ReturnType<typeof sceneDatum>,
+  [west, south, east, north]: number[],
+): LidarBox {
   const inside: number[] = [];
   for (let index = 0; index < cloud.count; index++) {
     const x = cloud.lon[index],
@@ -66,6 +70,7 @@ function lidarBox(cloud: LidarCloud, [west, south, east, north]: number[]): Lida
   };
   const count = inside.length;
   return {
+    ...datum,
     source: cloud.source,
     groundZ: cloud.groundZ,
     lon: pick(cloud.lon, new Float64Array(count)),
@@ -116,6 +121,7 @@ export function createGateway(
   lifetime: AbortSignal,
   loadCloud = fetchLidarCloud,
   loadBounds = fetchLidarBounds,
+  loadTerrain = fetchBuildingTerrain,
 ) {
   const read = () => {
     lifetime.throwIfAborted();
@@ -135,16 +141,18 @@ export function createGateway(
     render,
     area,
     blockReader,
-  } = createReader(read, lifetime, loadCloud, loadBounds);
+  } = createReader(read, lifetime, loadCloud, loadBounds, loadTerrain);
   // A paging pass reads one box of points; offset 0 starts a fresh pass.
   let lidar: { key: string; box: Promise<LidarBox | null> } | undefined;
   const lidarPoints = (target: BuildingElement, offset: number) => {
     const bounds = padBounds(elementBounds(target), 3);
-    const key = target.id + ":" + bounds.join();
+    const key = target.id + ":" + JSON.stringify(target.polygons);
     if (offset > 0 && lidar?.key === key) return lidar.box;
     const entry = {
       key,
-      box: loadCloud(target, lifetime).then((cloud) => cloud && lidarBox(cloud, bounds)),
+      box: Promise.all([loadCloud(target, lifetime), loadTerrain(target, lifetime)]).then(
+        ([cloud, terrain]) => cloud && lidarBox(cloud, sceneDatum(cloud, target, terrain), bounds),
+      ),
     };
     entry.box.catch(() => {
       if (lidar === entry) lidar = undefined;
@@ -186,6 +194,9 @@ export function createGateway(
       building: id,
       source: box.source,
       groundZ: box.groundZ,
+      sceneGroundZ: box.sceneGroundZ,
+      groundMethod: box.groundMethod,
+      surveyBiases: box.surveyBiases,
       columns: ["lon", "lat", "z_m", "class", "survey"],
       points,
       nextOffset: end < box.lon.length ? end : null,
@@ -456,7 +467,7 @@ export function createGateway(
     {
       name: "get_lidar",
       description:
-        "Page through survey returns within a loaded building's bounds plus 3 metres. Use nextOffset until null. Heights are absolute.",
+        "Page through survey returns within a loaded building's bounds plus 3 metres. Use nextOffset until null. For preview height use z_m - (surveyBiases[survey] ?? 0) - sceneGroundZ.",
       annotations: { readOnlyHint: true },
       inputSchema: objectSchema(
         {

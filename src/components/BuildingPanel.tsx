@@ -10,6 +10,8 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { minimumTerrainElevation } from "@/lib/terrain";
+import { sceneCloud } from "@/lib/scene-ground";
 import { Building3D, type CameraView, type CloudStatus, type TerrainStatus } from "./Building3D";
 import { ExternalMapLinks } from "./External3DLinks";
 import { Photoreal3D } from "./Photoreal3D";
@@ -124,7 +126,7 @@ export function BuildingPanel({
   } | null>(null);
   const [camera, setCamera] = useState<CameraView | null>(null);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null);
-  const [cloud, setCloud] = useState<LidarCloud | null>(null);
+  const [cloud, setCloud] = useState<{ id: string; raw: LidarCloud } | null>(null);
   const [terrainStatus, setTerrainStatus] = useState<TerrainStatus | null>(null);
   const [viewerHeight, setViewerHeight] = useState(storedViewerHeight);
   const [resizing, setResizing] = useState(false);
@@ -182,18 +184,24 @@ export function BuildingPanel({
   // keeps it to measure the roof from.
   const handleCloud = useCallback(
     (buildingId: string, loaded: LidarCloud | null) => {
-      setCloud(loaded);
+      setCloud(loaded ? { id: buildingId, raw: loaded } : null);
       onLidarCloudChange?.(buildingId, loaded);
     },
     [onLidarCloudChange],
   );
 
-  // Rastered from the whole building whichever part is selected, so a part is
-  // measured in the same frame as its neighbours — and from the OSM geometry
-  // rather than the edited one, so applying a tag does not rebuild the raster.
+  // Selection already includes geometry edits. Applying tag overrides creates
+  // new properties but leaves these polygons and the parent datum unchanged.
+  const parent = selection?.building;
   const grid = useMemo(
-    () => (cloud && selection ? buildSurfaceGrid(cloud, selection.building.polygons) : null),
-    [cloud, selection],
+    () =>
+      parent && cloud?.id === parent.id
+        ? buildSurfaceGrid(
+            sceneCloud(cloud.raw, parent, selectedTerrainStatus?.terrain ?? null),
+            parent.polygons,
+          )
+        : null,
+    [cloud, parent, selectedTerrainStatus],
   );
 
   const laserReading = useMemo(
@@ -500,9 +508,9 @@ export function BuildingPanel({
                   {LOD1_ENABLED || laserStatus ? " · terrain: " : "terrain: "}
                   {selectedTerrainStatus.state === "loading"
                     ? "reading…"
-                    : selectedTerrainStatus.state === "empty"
+                    : !selectedTerrainStatus.terrain
                       ? "unavailable"
-                      : `${selectedTerrainStatus.groundZ?.toFixed(1)} m ground · `}
+                      : `${minimumTerrainElevation(selectedTerrainStatus.terrain, edited.building).toFixed(1)} m ground · `}
                   {selectedTerrainStatus.state === "loaded" && (
                     <a
                       href="https://mapterhorn.com/attribution/"

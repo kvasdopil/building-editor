@@ -1,5 +1,6 @@
 import type { BuildingElement, BuildingSelection, Footprint, LngLat } from "./buildings";
 import { type Bounds, elementBounds, pointInRing } from "./geometry";
+import { cloudBounds } from "./lidar";
 import type { TileId } from "./osm/tiles";
 import { MAPTERHORN_ZOOM } from "./terrain-config";
 
@@ -51,10 +52,10 @@ function lngLatAtWorldPixel(x: number, y: number): LngLat {
 function tilesForBounds([west, south, east, north]: Bounds): TileId[] {
   const [minX, minY] = worldPixel([west, north]);
   const [maxX, maxY] = worldPixel([east, south]);
-  const firstX = Math.floor(minX / TILE_SIZE);
-  const firstY = Math.floor(minY / TILE_SIZE);
-  const lastX = Math.floor(maxX / TILE_SIZE);
-  const lastY = Math.floor(maxY / TILE_SIZE);
+  const firstX = Math.floor((minX - 0.5) / TILE_SIZE);
+  const firstY = Math.floor((minY - 0.5) / TILE_SIZE);
+  const lastX = Math.floor((maxX + 0.5) / TILE_SIZE);
+  const lastY = Math.floor((maxY + 0.5) / TILE_SIZE);
   const tiles: TileId[] = [];
   for (let x = firstX; x <= lastX; x++) {
     for (let y = firstY; y <= lastY; y++) {
@@ -172,7 +173,7 @@ export function minimumTerrainElevation(model: TerrainModel, element: BuildingEl
   return resolved;
 }
 
-function decodeTerrarium(data: Uint8ClampedArray): Float32Array {
+export function decodeTerrarium(data: Uint8ClampedArray | Uint8Array): Float32Array {
   const elevations = new Float32Array(TILE_SIZE * TILE_SIZE);
   for (let pixel = 0; pixel < elevations.length; pixel++) {
     const at = pixel * 4;
@@ -205,20 +206,40 @@ async function loadTile(id: TileId, signal?: AbortSignal): Promise<TerrainTile |
   }
 }
 
-/** Fetch and decode the z13 Mapterhorn terrain needed by one 3D scene. */
-export async function fetchTerrain(
-  selection: BuildingSelection,
+// A block usually shares a single decoded tile. Only cache successful reads.
+const decoded = new WeakMap<typeof loadTile, Map<string, TerrainTile>>();
+export async function fetchBuildingTerrain(
+  building: BuildingElement,
   signal?: AbortSignal,
+  bounds = cloudBounds(building),
+  load = loadTile,
 ): Promise<TerrainModel | null> {
-  const bounds = paddedSelectionBounds(selection);
-  const loaded = await Promise.all(tilesForBounds(bounds).map((tile) => loadTile(tile, signal)));
+  if (load === loadTile && typeof document === "undefined") return null;
+  const cache = decoded.get(load) ?? new Map<string, TerrainTile>();
+  decoded.set(load, cache);
+  // Include all ground pairs used by the survey alignment, even when the mesh is smaller.
+  const ids = new Map(
+    [...tilesForBounds(bounds), ...tilesForBounds(cloudBounds(building))].map((id) => [
+      tileKey(id),
+      id,
+    ]),
+  );
   const tiles = new Map<string, TerrainTile>();
-  for (const tile of loaded) {
-    if (tile) tiles.set(tileKey(tile.id), tile);
-  }
+  await Promise.all(
+    [...ids].map(async ([key, id]) => {
+      const tile = cache.get(key) ?? (await load(id, signal));
+      if (!tile) return;
+      if (cache.size >= 32 && !cache.has(key)) cache.delete([...cache.keys()][0]);
+      cache.set(key, tile);
+      tiles.set(key, tile);
+    }),
+  );
   if (tiles.size === 0) return null;
+  const model: TerrainModel = { bounds, tiles, referenceZ: Number.NaN };
+  model.referenceZ = minimumTerrainElevation(model, building);
+  return Number.isFinite(model.referenceZ) ? model : null;
+}
 
-  const model: TerrainModel = { bounds, tiles, referenceZ: 0 };
-  model.referenceZ = minimumTerrainElevation(model, selection.building);
-  return model;
+export function fetchTerrain(selection: BuildingSelection, signal?: AbortSignal) {
+  return fetchBuildingTerrain(selection.building, signal, paddedSelectionBounds(selection));
 }

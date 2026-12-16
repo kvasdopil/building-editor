@@ -60,7 +60,10 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
   live OSM zoom and keep the viewport steady while paging. Explicit reads and edits do not change
   the map selection or fetch buildings outside the loaded tiles.
 - `get_lidar({building, offset?, limit?})` returns survey points within the building bounds plus
-  3 m. Follow `nextOffset` until null. Elevations and the nearby ground estimate are in metres.
+  3 m. Follow `nextOffset` until null. The published `z_m` and raw cloud `groundZ` stay in metres.
+  To reproduce the 3D view use `z_m - (surveyBiases[survey] ?? 0) - sceneGroundZ`.
+  Building scores and fits already apply this correction and report the scene ground as
+  `groundZ`. The `groundMethod` field identifies `mapterhorn` or `cloud_ground_fallback`.
 - `apply_edits({building, operations, revision?})` accepts `create_part`, `set_tags`, and
   `replace_outline` or `remove_part` for local parts. When creating the first parts, include the
   base coverage in the same batch. Draft repairs create a new undo step, including for parts
@@ -182,7 +185,9 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   inspector's available recommendations on the proposed geometry. Missing advice
   leaves the surface unchanged. Each score includes visible per-part errors and
   signed bias (positive means too low). Percentage reductions in median and p90
-  are null for zero or missing baselines and unequal sample counts.
+  are null for zero or missing baselines and different sets of paired returns. A change to
+  the survey bounds or parent ground also suppresses the comparison with the current draft because
+  the two previews can use different ground samples even when counts agree.
 - `fit_tags({building, revision?, part?, parts?, operations?, shapes?, height?, roofHeight?, step?, top?})` searches
   plausible roof tags on one target (default the parent). Supply inclusive metre ranges
   such as `height: [10,15]` and `roofHeight: [2,5]`. The default search uses roof advice,
@@ -281,20 +286,16 @@ and any building whose LOD1 block spans several structures. LOD1 keeps the row w
 confident opinion, and the laser fills in the rest — the tooltip on each button names which source
 it came from.
 
-| tag           | from                                                                     |
-| ------------- | ------------------------------------------------------------------------ |
-| `height`      | the 99th percentile of raw cell maxima, above this building's own ground |
-| `roof:height` | the rise whose roof sits closest to the points, searched over its range  |
-| `roof:shape`  | what the roof does where it meets each wall of the outline               |
+| tag           | from                                                                    |
+| ------------- | ----------------------------------------------------------------------- |
+| `height`      | the 99th percentile of corrected cell maxima above the parent ground    |
+| `roof:height` | the rise whose roof sits closest to the points, searched over its range |
+| `roof:shape`  | what the roof does where it meets each wall of the outline              |
 
-Ground is a low percentile of the ground-class returns within 2 m of the outline — the ground the
-walls actually stand in, following OSM's convention of measuring from the building's lowest ground
-point. Neither the cloud's level for its whole 200 m box nor a wider skirt will do: the first put a
-waterfront house 4 m above its own ground, and the second read a shed on the Kastellet cliff 3 m too
-tall by measuring from the shoreline six metres away. Against 260 tagged buildings in Hammarby
-Sjöstad the laser reads `height` to 1.12 m mean absolute error and `roof:height` to 0.69 m, both
-closer than LOD1 manages on the same buildings (1.58 m and 1.55 m). In the dense old town, where
-narrow streets leave few ground returns, LOD1 is still the better source (2.53 m against 3.26 m).
+The inspector, CLI, building fits and area scores use the 3D view's ground. Every part shares
+the lowest terrain elevation under its parent. Survey offsets are measured on the same cloud
+as the preview and subtracted from individual points before fitting. When terrain is unavailable,
+the flat scene and measurements both use the cloud's ground and unadjusted returns.
 
 Beside the `roof:shape` row are **two** such measurements: what the laser recommends, and what the
 element's own tags already describe. The roof each combination implies is built as the 3D view would
@@ -617,8 +618,9 @@ surface grid out as a picture to look at. It runs the app's own modules — Node
 `scripts/lib/ts-hooks.mjs` resolves them — through the same limiter and `.cache` as the server, so
 no dev server is involved and a warm cache is shared with one.
 
-It measures what the side panel offers (see [Roof advice from the laser](#roof-advice-from-the-laser)),
-so a run over a well-tagged area is how those readings are calibrated. In the old town `roof:shape`
+It uses the panel's [roof measurements](#roof-advice-from-the-laser) when survey coverage
+matches. The CLI reads imported and Skog tiles and lacks the browser's IGN coverage.
+It requests terrain tiles directly from Mapterhorn and reports when it falls back to cloud ground. In the old town `roof:shape`
 drops to 51%: half the roofs there are `gambrel`, `mansard`, `half-hipped` or `many`, shapes this
 does not distinguish and never suggests.
 

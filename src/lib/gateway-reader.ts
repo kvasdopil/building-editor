@@ -1,3 +1,5 @@
+import { sceneCloud, sceneSurveyKey } from "./scene-ground";
+import { fetchBuildingTerrain, minimumTerrainElevation } from "./terrain";
 import { MAX_BUILDINGS } from "./gateway-limits";
 import type { FeatureCollection, Polygon, MultiPolygon } from "geojson";
 import type { BuildingElement } from "./buildings";
@@ -56,6 +58,7 @@ export function createReader(
   lifetime: AbortSignal,
   loadCloud = fetchLidarCloud,
   loadBounds = fetchLidarBounds,
+  loadTerrain = fetchBuildingTerrain,
 ) {
   const current = (draft: Draft, id: string) =>
     applyEditsToBuilding(
@@ -151,12 +154,34 @@ export function createReader(
       draft,
     };
   };
+  const loadSources = async (parent: BuildingElement, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const [raw, terrain] = await Promise.all([
+      loadCloud(parent, signal),
+      loadTerrain(parent, signal),
+    ]);
+    signal.throwIfAborted();
+    return { cloud: raw && sceneCloud(raw, parent, terrain), terrain };
+  };
+  const loadScene = async (parent: BuildingElement, signal: AbortSignal) =>
+    (await loadSources(parent, signal)).cloud;
   const analysis = async (input: EvaluationInput, signal?: AbortSignal) => {
     const context = proposalFor(input, signal);
-    const cloud = await loadCloud(context.reference.building, context.signal);
-    context.signal.throwIfAborted();
+    const parent = context.model.building;
+    const { cloud, terrain } = await loadSources(parent, context.signal);
     if (!cloud) throw Error("LiDAR unavailable.");
-    return { ...context, cloud, grid: surfaceGrids(cloud) };
+    const originalCloud = async () => {
+      const previous = context.reference.building;
+      // A split may add collinear wall nodes without changing the survey or its datum.
+      if (sceneSurveyKey(parent) === sceneSurveyKey(previous)) {
+        const groundZ = terrain ? minimumTerrainElevation(terrain, previous) : cloud.groundZ;
+        return groundZ === cloud.groundZ ? cloud : { ...cloud, groundZ };
+      }
+      const original = await loadScene(previous, context.signal);
+      if (!original) throw Error("LiDAR unavailable for original footprint.");
+      return original;
+    };
+    return { ...context, cloud, originalCloud, grid: surfaceGrids(cloud) };
   };
   const compare = async (input: EvaluationInput, signal?: AbortSignal) =>
     compareModels(await analysis(input, signal));
@@ -194,7 +219,7 @@ export function createReader(
     return renderGrid(await grid(input, signal), input.overlay ?? "parts", draft);
   };
   const area = (input: AreaEvaluation, signal?: AbortSignal) =>
-    evaluateArea(input, read(), requestSignal(signal), loadBounds);
+    evaluateArea(input, read(), requestSignal(signal), loadScene);
 
   const blockReader = (signal?: AbortSignal) => ({
     get_area: (input: AreaInput) => getArea(input),
@@ -216,7 +241,7 @@ export function createReader(
       ) => void,
     ) => {
       const draft = read();
-      return evaluateArea(input, draft, requestSignal(signal), loadBounds, ({ state, results }) => {
+      return evaluateArea(input, draft, requestSignal(signal), loadScene, ({ state, results }) => {
         onPreview?.(
           getArea({ bbox: input.bbox, limit: MAX_BUILDINGS }, { ...draft, state }),
           results,

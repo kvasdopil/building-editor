@@ -25,6 +25,7 @@ export interface Analysis {
   revision: string;
   refs: Record<string, string>;
   cloud: LidarCloud;
+  originalCloud: () => Promise<LidarCloud>;
   grid: ReturnType<typeof surfaceGrids>;
   signal: AbortSignal;
   stage: (operations: GatewayOperation[]) => {
@@ -78,11 +79,18 @@ export async function fitProposal(
 }
 
 type Score = Awaited<ReturnType<typeof evaluateGatewayModel>>;
-function improvement(before: Score, after: Score) {
+type Measurement = { score: Score; scene: LidarCloud; paired: number[] };
+function improvement(baseline: Measurement, proposal: Measurement) {
+  if (
+    baseline.scene !== proposal.scene ||
+    baseline.paired.length !== proposal.paired.length ||
+    baseline.paired.some((index, i) => index !== proposal.paired[i])
+  )
+    return { median: null, p90: null };
+  const before = baseline.score;
+  const after = proposal.score;
   const delta = (old: number | null, value: number | null) =>
-    old && value !== null && before.sampledReturns === after.sampledReturns
-      ? +((100 * (old - value)) / old).toFixed(2)
-      : null;
+    old && value !== null ? +((100 * (old - value)) / old).toFixed(2) : null;
   return {
     median: delta(before.medianErrorM, after.medianErrorM),
     p90: delta(before.p90ErrorM, after.p90ErrorM),
@@ -111,15 +119,21 @@ export async function compareModels(context: Analysis) {
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
   );
-  const score = async (target: BuildingWithParts, onVisible?: EvaluationOptions["onVisible"]) => {
-    const result = await evaluateGatewayModel(reference, target, cloud, {
+  const score = async (
+    target: BuildingWithParts,
+    onVisible?: EvaluationOptions["onVisible"],
+    scene = cloud,
+  ) => {
+    const paired: number[] = [];
+    const result = await evaluateGatewayModel(reference, target, scene, {
+      onPaired: (index) => paired.push(index),
       includeImage: false,
       includeParts: true,
       onVisible,
-      grid: context.grid(reference.building.polygons),
+      grid: scene === cloud ? context.grid(reference.building.polygons) : undefined,
     });
     signal.throwIfAborted();
-    return result;
+    return { score: result, scene, paired };
   };
   // Raising a turret can hide a difficult patch of the lower roof. Equal counts
   // alone do not prove that the two errors describe the same measured points.
@@ -132,15 +146,16 @@ export async function compareModels(context: Analysis) {
       visibilityChanged.push(id);
     visible.delete(id);
   });
-  const current = reference === model ? proposed : await score(reference);
+  const original = await context.originalCloud();
+  const current = reference === model ? proposed : await score(reference, undefined, original);
   return {
     visibilityChanged,
     building: model.building.id,
     revision,
     refs,
-    current,
-    autosuggest,
-    proposed,
+    current: current.score,
+    autosuggest: autosuggest.score,
+    proposed: proposed.score,
     recommendations,
     improvementPercent: {
       vsCurrent: improvement(current, proposed),

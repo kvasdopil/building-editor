@@ -1,3 +1,4 @@
+import { alignmentInfo } from "./scene-ground";
 import { Vector3 } from "three";
 import type { Analysis } from "./gateway-analysis";
 import type { GatewayOperation } from "./gateway-edits";
@@ -95,7 +96,7 @@ export async function renderComparison(context: Analysis, input: ComparisonViewI
     refs,
     survey: cloud.source,
     groundZ,
-    groundMethod: grid ? "building_ground" : "cloud_ground_fallback",
+    ...alignmentInfo(cloud),
     skeletonReady,
     frame: {
       origin,

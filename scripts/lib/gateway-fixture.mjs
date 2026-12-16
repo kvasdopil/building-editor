@@ -8,6 +8,7 @@ export function testGateway(
   features,
   loadBounds,
   signal = new AbortController().signal,
+  loadTerrain,
 ) {
   let draft = { features, state: { edits: {}, geometryEdits: {}, createdParts: {} }, nextId: 1 };
   return createGateway(
@@ -22,6 +23,7 @@ export function testGateway(
     signal,
     loadCloud,
     loadBounds,
+    loadTerrain,
   );
 }
 

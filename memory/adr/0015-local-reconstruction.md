@@ -16,8 +16,11 @@ replace and remove operations still accept an omitted revision for compatibility
 Resolve named references within each building batch and publish the result as one
 undoable change. Keep the parent metric frame fixed during that batch.
 
-Evaluate draft candidates against the rendered roof surfaces using the survey
-ground datum. Keep this evaluation separate from committing the edit.
+Evaluate draft candidates against the rendered roof surfaces using the preview's
+parent ground and per-survey alignment ([ADR 0006](0006-mapterhorn-defines-3d-ground.md)).
+Use the same cloud extent as the preview for each parent, even in an area score.
+A change to the survey bounds or parent ground can change which returns are paired. Suppress the percentage
+improvement against the previous outline even when sample counts agree. For a shared survey, compare the indices of paired returns because a gap can move without changing the count. Keep this evaluation separate from committing the edit.
 
 Use one typed draft reader for the low-level tools and block passes on both
 interfaces. A block can span several asynchronous reads, so check the loaded IDs

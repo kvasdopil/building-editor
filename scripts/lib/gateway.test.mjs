@@ -815,7 +815,7 @@ test("inline mesh uses the highest triangle and never requests LiDAR", async () 
   );
 });
 
-test("area evaluation uses one cloud, reports missing buildings and never writes a proposal", async () => {
+test("area evaluation uses each building’s scene, reports missing buildings and never writes a proposal", async () => {
   const source = {
     ...features,
     features: [
@@ -849,7 +849,7 @@ test("area evaluation uses one cloud, reports missing buildings and never writes
     },
   ];
   const trial = await evaluateArea({ ...input, operations }, draft, active, load);
-  assert.equal(loads, 2);
+  assert.equal(loads, 4);
   assert.equal(trial.buildings.length, 2);
   assert.ok(trial.buildings[1].unavailable);
   assert.equal(trial.buildings[0].medianErrorM, 0);
@@ -859,7 +859,7 @@ test("area evaluation uses one cloud, reports missing buildings and never writes
   assert.deepEqual(draft.state.edits, {});
   operations[0].revision = "stale";
   await assert.rejects(evaluateArea({ ...input, operations }, draft, active, load), /stale/);
-  assert.equal(loads, 2);
+  assert.equal(loads, 4);
 });
 
 test("fitting a split part ignores the other half, and its suggested tags reproduce the fit", async () => {
@@ -938,6 +938,141 @@ const small = testBuilding(
   { height: "9" },
 );
 const parent = "way/12";
+test("survey correction, parent ground and roof heights agree across the renderer and building tools", async () => {
+  const { roofDifferences } = await import("../../src/lib/extrude.ts");
+  const { fetchBuildingTerrain } = await import("../../src/lib/terrain.ts");
+  const raw = surveyCloud((x, y) => (x > 0 && y > 0 && x < 22.3 && y < 12.3 ? 12 : 0));
+  raw.surveys = Uint8Array.from(raw.z, (_, i) => i % 2);
+  raw.z = raw.z.map((z, i) => z + (raw.surveys[i] === 0 ? 2 : -3));
+  raw.groundZ = 37;
+  const published = raw.z.slice();
+  const building = "way/12";
+  const source = testBuilding(
+    nodes.map(([x, y]) => [x * 0.2, y * 0.11]),
+    { height: "12", "roof:shape": "flat" },
+  );
+  const selection = selectFromOsm(source, building);
+  const terrain = await fetchBuildingTerrain(
+    selection.building,
+    undefined,
+    undefined,
+    async (id) => ({ id, elevations: new Float32Array(512 * 512).fill(20) }),
+  );
+  const differences = roofDifferences(raw, selection, terrain);
+  const { bridge } = testGateway(
+    async () => raw,
+    source,
+    undefined,
+    undefined,
+    async () => terrain,
+  );
+  const query = { building, includeImage: false };
+  const evaluation = await bridge.evaluate_model(query);
+  assert.equal(evaluation.groundMethod, "mapterhorn");
+  assert.deepEqual(evaluation.surveyBiases, [2, -3]);
+  assert.equal(evaluation.groundZ, 20);
+  assert.equal(evaluation.medianErrorM, 0);
+  for (const survey of [0, 1]) {
+    const i = raw.surveys.findIndex((s, i) => s === survey && raw.classes[i] === 6);
+    assert.equal(differences[2 * i + 1], 1);
+    assert.equal(differences[2 * i], 0);
+  }
+  const area = await bridge.evaluate_area({ bbox: [0, 0, 0.0002, 0.00011], includeImage: false });
+  assert.equal(area.buildings[0].p90ErrorM, 0);
+  const comparison = await bridge.compare_models({ building });
+  assert.equal(comparison.recommendations[0].advice.height, "12");
+  assert.equal(comparison.current.p90ErrorM, 0);
+  const fit = await bridge.fit_tags({ building, shapes: ["flat"], height: [9, 15] });
+  assert.equal(fit.candidates[0].tags.height, "12");
+  const page = await bridge.get_lidar({ building });
+  assert.equal(page.groundZ, 37);
+  assert.equal(page.sceneGroundZ, 20);
+  assert.deepEqual(page.surveyBiases, [2, -3]);
+  assert.deepEqual(raw.z, published);
+});
+
+test("moving an outer wall on a slope changes the scene clip and ground without comparing different samples", async () => {
+  const { fetchBuildingTerrain } = await import("../../src/lib/terrain.ts");
+  const { sceneSurveyKey, sceneCloud } = await import("../../src/lib/scene-ground.ts");
+  const { roofDifferences } = await import("../../src/lib/extrude.ts");
+  const selection = selectFromOsm(small, parent);
+  const terrain = await fetchBuildingTerrain(
+    selection.building,
+    undefined,
+    undefined,
+    async (id) => ({ id, elevations: new Float32Array(512 * 512).fill(id.x < 4096 ? 16 : 20) }),
+  );
+  const raw = surveyCloud((x, y) => (x > 0 && y > 0 && x < 22 && y < 12 ? 12 : 0));
+  raw.surveys = new Uint8Array(raw.count);
+  const clips = [];
+  const { bridge } = testGateway(
+    async (building) => {
+      clips.push(building);
+      return raw;
+    },
+    small,
+    undefined,
+    undefined,
+    async () => terrain,
+  );
+  const { revision, metric } = bridge.get_building({ building: parent });
+  const west = metric.edges.find(({ start, end }) =>
+    [start, end].every((node) => node.startsWith("0,")),
+  );
+  const comparison = await bridge.compare_models({
+    building: parent,
+    revision,
+    operations: [
+      { action: "update_outline", change: { kind: "move_wall", edge: west.id, offset: [-4, 0] } },
+    ],
+  });
+  const [moved, original] = clips;
+  assert.notEqual(sceneSurveyKey(moved), sceneSurveyKey(original));
+  assert.equal(comparison.current.groundZ, 18);
+  assert.ok(comparison.proposed.groundZ < comparison.current.groundZ);
+  assert.equal(comparison.proposed.sampledReturns, comparison.current.sampledReturns);
+  assert.deepEqual(comparison.improvementPercent.vsCurrent, { median: null, p90: null });
+  const scene = sceneCloud(raw, moved, terrain);
+  assert.equal(scene.groundZ, comparison.proposed.groundZ);
+  const dots = roofDifferences(raw, { ...selection, building: moved, selected: moved }, terrain);
+  const first = raw.classes.indexOf(6);
+  assert.equal(dots[first * 2 + 1], 1);
+  assert.ok(Math.abs(dots[first * 2] - comparison.proposed.perPart[0].medianBiasM) < 0.001);
+});
+
+test("equal sample counts on opposite sides of a coverage gap are not comparable", async () => {
+  const cloud = cloudFrom([
+    [0.00001, 0.00005, 30],
+    [0.0001, 0.00005, 32],
+    [0.00019, 0.00005, 34],
+  ]);
+  const { bridge } = testGateway(async () => cloud, small);
+  const query = () => ({
+    building: parent,
+    revision: bridge.get_building({ building: parent }).revision,
+  });
+  bridge.apply_edits({
+    ...query(),
+    operations: [
+      {
+        action: "create_part",
+        geometry: rectangle(0, 0, 0.00018, 0.00011),
+        tags: { height: "14", "roof:shape": "flat" },
+      },
+    ],
+  });
+  const result = await bridge.compare_models({
+    ...query(),
+    operations: [
+      { action: "replace_outline", id: "way/-1", geometry: rectangle(0.00002, 0, 0.0002, 0.00011) },
+    ],
+  });
+  assert.equal(result.current.sampledReturns, 2);
+  assert.equal(result.proposed.sampledReturns, 2);
+  assert.ok(result.current.medianErrorM > 0);
+  assert.deepEqual(result.improvementPercent.vsCurrent, { median: null, p90: null });
+});
+
 test("fit uncommitted parts by reference and compare three models without writing", async () => {
   const bridge = surveyed((x) => (x < 11 ? 12 : 14), small);
   const before = bridge.get_building({ building: parent });

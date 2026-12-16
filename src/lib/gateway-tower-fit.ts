@@ -1,3 +1,4 @@
+import { alignmentInfo } from "./scene-ground";
 import type { Polygon } from "geojson";
 import type { BuildingElement, Footprint, LngLat } from "./buildings";
 import type { Analysis } from "./gateway-analysis";
@@ -524,6 +525,7 @@ export async function fitTowerProposal(context: Analysis, input: TowerInput) {
     part,
     source: context.cloud.source,
     groundZ: grid.ground,
+    ...alignmentInfo(context.cloud),
     radiusM: radius,
     evidence: {
       searchCells: cells.length,

@@ -12,7 +12,8 @@ import {
 import { evaluateGatewayModel, MissingSurveyGrid } from "./gateway-evaluation";
 import { checkSurveyBounds, reading, surveyIndex, surveyLayout } from "./gateway-survey";
 import { boundsOverlap, elementBounds, padBounds, type Bounds } from "./geometry";
-import { fetchLidarBounds } from "./lidar";
+import type { BuildingElement } from "./buildings";
+import type { SceneCloud } from "./scene-ground";
 import { surveyImage, type Overlay } from "./survey-image";
 
 export interface AreaEvaluation {
@@ -39,7 +40,7 @@ export async function evaluateArea(
   }: AreaEvaluation,
   draft: { features: FeatureCollection; state: MaterializedEditState; nextId: number },
   signal: AbortSignal,
-  load = fetchLidarBounds,
+  load: (parent: BuildingElement, signal: AbortSignal) => Promise<SceneCloud | null>,
   onPreview?: (plan: ReturnType<typeof planGatewayBatch>) => void,
 ) {
   signal.throwIfAborted();
@@ -75,9 +76,7 @@ export async function evaluateArea(
   }
   const padded = padBounds(bounds, 10);
   checkSurveyBounds(padded);
-  const cloud = await load(padded, signal);
-  signal.throwIfAborted();
-  if (!cloud) throw Error("LiDAR unavailable in the requested area.");
+  let hasSurvey = false;
   const buildings = [];
   const samples = new Map<number, number[]>();
   const collect = (lon: number, lat: number, z: number) => {
@@ -90,6 +89,20 @@ export async function evaluateArea(
   for (const item of matches) {
     const reference = applyEditsToBuilding(original.groupForBuilding(item), state.edits);
     const model = applyEditsToBuilding(gatewayTarget(proposed, item.id), staged.edits);
+    const cloud = await load(model.building, signal);
+    signal.throwIfAborted();
+    if (!cloud) {
+      buildings.push({
+        building: item.id,
+        revision: gatewayRevision(reference),
+        unavailable: "LiDAR unavailable.",
+        medianErrorM: null,
+        p90ErrorM: null,
+        sampledReturns: 0,
+      });
+      continue;
+    }
+    hasSurvey = true;
     const score = await evaluateGatewayModel(reference, model, cloud, {
       includeImage: false,
       onResidual: includeImage || includeGrid ? collect : undefined,
@@ -105,6 +118,7 @@ export async function evaluateArea(
     signal.throwIfAborted();
     buildings.push({ building: item.id, revision: gatewayRevision(reference), ...score });
   }
+  if (!hasSurvey) throw Error("LiDAR unavailable in the requested area.");
   const values = Array.from(
     { length: includeGrid || includeImage ? layout.columns * layout.rows : 0 },
     (): number | null => null,

@@ -1,3 +1,4 @@
+import { alignmentInfo } from "./scene-ground";
 import type { BuildingWithParts } from "./buildings";
 import { applyEditsToBuilding } from "./edits";
 import { renderedRoofSampler } from "./extrude";
@@ -185,6 +186,7 @@ export async function fitTags(
     part,
     revision,
     groundZ: ground,
+    ...alignmentInfo(cloud),
     survey: cloud.source,
     skeletonReady,
     advice,
