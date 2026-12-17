@@ -355,29 +355,382 @@ function skeletonFace(vertices: StraightSkeletonVertex[]): StraightSkeletonVerte
 
 type SkeletonProgress = (progress: number) => number;
 
-function clipSkeletonTriangle(
-  triangle: StraightSkeletonVertex[],
-  threshold: number,
-  keepBelow: boolean,
-): StraightSkeletonVertex[] {
-  const result: StraightSkeletonVertex[] = [];
-  const inside = (vertex: StraightSkeletonVertex) =>
-    keepBelow ? vertex[2] <= threshold + 1e-9 : vertex[2] >= threshold - 1e-9;
-  for (let index = 0; index < triangle.length; index++) {
-    const start = triangle[index];
-    const end = triangle[(index + 1) % triangle.length];
-    const startInside = inside(start);
-    const endInside = inside(end);
-    if (startInside) result.push(start);
-    if (startInside === endInside) continue;
-    const progress = (threshold - start[2]) / (end[2] - start[2]);
-    result.push([
-      start[0] + (end[0] - start[0]) * progress,
-      start[1] + (end[1] - start[1]) * progress,
-      threshold,
-    ]);
+/**
+ * Corners of one roof closer than this fraction of the footprint's span are one
+ * corner, and a corner this close to an edge lies on it. That is 7 mm across a
+ * 20 m building: far below anything visible, well above the single precision
+ * the skeleton engine reports its corners in, and above what a consumer welds
+ * once the roof is scaled down: Mapgen merges corners 0.0001 mm apart, which is
+ * 0.6 mm on the ground at 1:6000, and 3e-4 clears that on any footprint wider
+ * than about 2 m.
+ */
+const SHEET_TOLERANCE_RATIO = 3e-4;
+/** A needle's short edge collapses when it is at most this many tolerances. */
+const SHEET_NEEDLE_EDGE_RATIO = 8;
+/** Rounds of needle collapsing before the sheet is taken as it is. */
+const SHEET_NEEDLE_PASSES = 4;
+
+/** A roof corner in plan, with a third value the caller lifts it by. */
+type SheetPoint = [number, number, number];
+
+interface SheetFace {
+  /** Index of the input face this piece of sheet came from. */
+  source: number;
+  /** Triangles over the sheet's corner ids. */
+  triangles: [number, number, number][];
+  /** Its rings after welding, as corner ids, each corner on them included. */
+  rings: number[][];
+}
+
+interface RoofSheet {
+  corners: SheetPoint[];
+  faces: SheetFace[];
+}
+
+function planDistanceToSegment(point: SheetPoint, start: SheetPoint, end: SheetPoint): number {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const squared = dx * dx + dy * dy;
+  const along =
+    squared === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(1, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / squared),
+        );
+  return Math.hypot(point[0] - (start[0] + dx * along), point[1] - (start[1] + dy * along));
+}
+
+/** Split a ring that passes one corner twice into the loops it pinches into. */
+function loopsAtRevisits(ring: number[]): number[][] {
+  const loops: number[][] = [];
+  const open: number[] = [];
+  const position = new Map<number, number>();
+  for (const corner of ring) {
+    const seen = position.get(corner);
+    if (seen === undefined) {
+      position.set(corner, open.length);
+      open.push(corner);
+      continue;
+    }
+    const loop = open.splice(seen + 1);
+    for (const removed of loop) position.delete(removed);
+    loops.push([corner, ...loop]);
+  }
+  loops.push(open);
+  return loops.filter((loop) => loop.length >= 3);
+}
+
+/** A closed ring with points spliced into each edge, in order along it. */
+function ringWithInsertions<T>(ring: T[], inserted: (start: T, end: T) => T[]): T[] {
+  return ring.flatMap((start, index) => [
+    start,
+    ...inserted(start, ring[(index + 1) % ring.length]),
+  ]);
+}
+
+/** Give a ring every corner of the sheet that lies on one of its edges. */
+function ringWithCornersOnEdges(
+  ring: number[],
+  corners: SheetPoint[],
+  live: number[],
+  tolerance: number,
+): number[] {
+  return ringWithInsertions(ring, (start, end) => {
+    const [sx, sy] = corners[start];
+    const [ex, ey] = corners[end];
+    const length = Math.hypot(ex - sx, ey - sy);
+    if (length <= tolerance) return [];
+    const onEdge: { corner: number; along: number }[] = [];
+    for (const corner of live) {
+      if (corner === start || corner === end) continue;
+      const point = corners[corner];
+      if (
+        point[0] < Math.min(sx, ex) - tolerance ||
+        point[0] > Math.max(sx, ex) + tolerance ||
+        point[1] < Math.min(sy, ey) - tolerance ||
+        point[1] > Math.max(sy, ey) + tolerance
+      )
+        continue;
+      const along = ((point[0] - sx) * (ex - sx) + (point[1] - sy) * (ey - sy)) / length;
+      if (along <= tolerance || along >= length - tolerance) continue;
+      if (planDistanceToSegment(point, corners[start], corners[end]) > tolerance) continue;
+      onEdge.push({ corner, along });
+    }
+    return onEdge.sort((first, second) => first.along - second.along).map(({ corner }) => corner);
+  });
+}
+
+/**
+ * Which corners of a ring shape it. A corner is dropped while it, and every
+ * corner dropped between its kept neighbours, lies within tolerance of the line
+ * those neighbours span; the straightest goes first, so a run of tiny zig-zag
+ * skeleton steps is flattened as a whole rather than in ring order. Triangulating
+ * only the kept corners means no triangle has three corners on one line.
+ */
+function shapingCorners(ring: number[], corners: SheetPoint[], tolerance: number): boolean[] {
+  const keep = ring.map(() => true);
+  const count = ring.length;
+  let kept = count;
+  const step = (from: number, direction: number) => {
+    let index = from;
+    do index = (index + direction + count) % count;
+    while (!keep[index] && index !== from);
+    return index;
+  };
+  // How far the run a corner would merge into strays from its chord.
+  const deviation = (index: number): number => {
+    const previous = step(index, -1);
+    const next = step(index, 1);
+    let worst = 0;
+    for (let between = (previous + 1) % count; between !== next; between = (between + 1) % count)
+      worst = Math.max(
+        worst,
+        planDistanceToSegment(corners[ring[between]], corners[ring[previous]], corners[ring[next]]),
+      );
+    return worst;
+  };
+  while (kept > 2) {
+    let best = -1;
+    let bestDeviation = tolerance;
+    for (let index = 0; index < count; index++) {
+      if (!keep[index]) continue;
+      const candidate = deviation(index);
+      if (candidate > bestDeviation) continue;
+      best = index;
+      bestDeviation = candidate;
+    }
+    if (best < 0) break;
+    keep[best] = false;
+    kept--;
+  }
+  return keep;
+}
+
+/**
+ * Triangulate one face from its shaping corners, then hand every dropped corner
+ * back to the triangle on whose edge it lies, fanning that triangle out from
+ * its opposite corner. The face keeps every corner its neighbours share with it
+ * without any triangle running three corners along one line.
+ */
+function triangulateSheetFace(
+  rings: number[][],
+  corners: SheetPoint[],
+  tolerance: number,
+): [number, number, number][] {
+  const kept = rings.map((ring) => shapingCorners(ring, corners, tolerance));
+  const shaped = rings.map((ring, ringIndex) => ring.filter((_, index) => kept[ringIndex][index]));
+  if (shaped[0].length < 3) return [];
+  const holes = shaped.slice(1).filter((hole) => hole.length >= 3);
+  const ids = [...shaped[0], ...holes.flat()];
+  const toVector = (corner: number) => new Vector2(corners[corner][0], corners[corner][1]);
+  const triangles: [number, number, number][] = ShapeUtils.triangulateShape(
+    shaped[0].map(toVector),
+    holes.map((hole) => hole.map(toVector)),
+  ).map(([first, second, third]) => [ids[first], ids[second], ids[third]]);
+
+  rings.forEach((ring, ringIndex) => {
+    if (shaped[ringIndex].length < 3) return;
+    const keep = kept[ringIndex];
+    const count = ring.length;
+    for (let start = 0; start < count; start++) {
+      if (!keep[start]) continue;
+      const between: number[] = [];
+      let end = (start + 1) % count;
+      while (!keep[end]) {
+        between.push(ring[end]);
+        end = (end + 1) % count;
+      }
+      if (between.length === 0) continue;
+      const first = ring[start];
+      const last = ring[end];
+      const owner = triangles.findIndex(
+        (triangle) => triangle.includes(first) && triangle.includes(last),
+      );
+      if (owner < 0) continue;
+      const opposite = triangles[owner].find((corner) => corner !== first && corner !== last);
+      if (opposite === undefined) continue;
+      const chain = [first, ...between, last];
+      const fan = chain
+        .slice(0, -1)
+        .map((corner, index): [number, number, number] => [corner, chain[index + 1], opposite]);
+      triangles.splice(owner, 1, ...fan);
+    }
+  });
+  return withoutSlivers(triangles, corners, tolerance);
+}
+
+/** A triangle's smallest height in plan: its area over its longest edge. */
+function thickness(triangle: [number, number, number], corners: SheetPoint[]): number {
+  const [a, b, c] = triangle.map((corner) => corners[corner]);
+  const longest = Math.max(
+    Math.hypot(b[0] - a[0], b[1] - a[1]),
+    Math.hypot(c[0] - b[0], c[1] - b[1]),
+    Math.hypot(a[0] - c[0], a[1] - c[1]),
+  );
+  if (longest === 0) return 0;
+  return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / longest;
+}
+
+/**
+ * Ear clipping can still pair a corner with an edge it nearly touches when many
+ * skeleton events crowd one spot, as at the centre of a near-regular tower.
+ * Such a sliver is zero area to anyone welding at print resolution. Flip its
+ * long edge with the triangle across it: both then fan from the sliver's apex,
+ * which removes the sliver without moving a corner.
+ */
+function withoutSlivers(
+  triangles: [number, number, number][],
+  corners: SheetPoint[],
+  tolerance: number,
+): [number, number, number][] {
+  const result = triangles.slice();
+  for (let attempts = result.length * 4; attempts > 0; attempts--) {
+    let flipped = false;
+    for (let index = 0; index < result.length && !flipped; index++) {
+      const triangle = result[index];
+      const points = triangle.map((corner) => corners[corner]);
+      const lengths = [0, 1, 2].map((side) => {
+        const start = points[side];
+        const end = points[(side + 1) % 3];
+        return Math.hypot(end[0] - start[0], end[1] - start[1]);
+      });
+      const side = lengths.indexOf(Math.max(...lengths));
+      const start = triangle[side];
+      const end = triangle[(side + 1) % 3];
+      const apex = triangle[(side + 2) % 3];
+      if (planDistanceToSegment(corners[apex], corners[start], corners[end]) > tolerance) continue;
+      const across = result.findIndex(
+        (other, otherIndex) => otherIndex !== index && other.includes(start) && other.includes(end),
+      );
+      if (across < 0) continue;
+      const opposite = result[across].find((corner) => corner !== start && corner !== end);
+      if (opposite === undefined || opposite === apex) continue;
+      const first: [number, number, number] = [start, opposite, apex];
+      const second: [number, number, number] = [opposite, end, apex];
+      // Flip only where both new triangles come out thicker than the sliver,
+      // which also keeps a flip from ever undoing itself.
+      const sliver = thickness(triangle, corners);
+      if (Math.min(thickness(first, corners), thickness(second, corners)) <= sliver) continue;
+      result[index] = first;
+      result[across] = second;
+      flipped = true;
+    }
+    if (!flipped) break;
   }
   return result;
+}
+
+/**
+ * Assemble roof faces into one sealed sheet. Faces are built one at a time, from
+ * a skeleton reported in single precision or from separately clipped pieces, so
+ * corners that are one point arrive a hair apart, and a corner of one face can
+ * sit on the middle of its neighbour's edge. Triangulating each face alone then
+ * leaves zero-area triangles and T-junctions: harmless on screen, but a crack
+ * to anything that closes the roof into a solid.
+ *
+ * So weld corners within `tolerance` (lowest third value first, which keeps
+ * eaves corners where the footprint puts them), give every face every corner
+ * lying on its edges, triangulate without collinear ears, flip slivers and
+ * collapse needles. Each interior edge then belongs to exactly two triangles
+ * and each footprint edge to one.
+ */
+function roofSheet(faces: SheetPoint[][][], tolerance: number): RoofSheet {
+  const corners: SheetPoint[] = [];
+  const cells = new Map<string, number[]>();
+  const cell = (value: number) => Math.floor(value / tolerance);
+  const weld = (point: SheetPoint): number => {
+    const [column, row] = [cell(point[0]), cell(point[1])];
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const candidate of cells.get(`${column + dx}/${row + dy}`) ?? []) {
+          const other = corners[candidate];
+          if (Math.hypot(other[0] - point[0], other[1] - point[1]) <= tolerance) return candidate;
+        }
+    corners.push(point);
+    const key = `${column}/${row}`;
+    cells.set(key, [...(cells.get(key) ?? []), corners.length - 1]);
+    return corners.length - 1;
+  };
+
+  const welded = faces.map((rings) => rings.map((ring) => ring.map((): number => -1)));
+  const order = faces.flatMap((rings, face) =>
+    rings.flatMap((ring, ringIndex) =>
+      ring.map((point, index) => ({ point, face, ringIndex, index })),
+    ),
+  );
+  order.sort((first, second) => first.point[2] - second.point[2]);
+  for (const { point, face, ringIndex, index } of order)
+    welded[face][ringIndex][index] = weld(point);
+
+  // A needle — thinner than the tolerance, but with a short edge just past it,
+  // as where several skeleton events crowd a near-regular tower's apex — has
+  // no flip that thickens it. Collapse that short edge into its lower corner
+  // and assemble the faces again, until none is left. Eaves corners never
+  // move: they are where the footprint puts them.
+  const alias = corners.map((_, index) => index);
+  const resolve = (corner: number): number => {
+    let current = corner;
+    while (alias[current] !== current) current = alias[current];
+    return current;
+  };
+  const lowest = Math.min(...corners.map((corner) => corner[2]));
+  const onEaves = (corner: number) => corners[corner][2] <= lowest;
+  let sheetFaces: SheetFace[] = [];
+  for (let pass = 0; pass < SHEET_NEEDLE_PASSES; pass++) {
+    const resolved = welded.map((rings) => rings.map((ring) => ring.map(resolve)));
+    const live = [...new Set(resolved.flat(2))];
+    sheetFaces = [];
+    resolved.forEach((rings, source) => {
+      const holes = rings
+        .slice(1)
+        .flatMap(loopsAtRevisits)
+        .map((hole) => ringWithCornersOnEdges(hole, corners, live, tolerance));
+      for (const outer of loopsAtRevisits(rings[0] ?? [])) {
+        for (const loop of loopsAtRevisits(
+          ringWithCornersOnEdges(outer, corners, live, tolerance),
+        )) {
+          // A face pinched in two keeps its holes with its first loop.
+          const loopRings = [
+            loop,
+            ...(sheetFaces.some((face) => face.source === source) ? [] : holes),
+          ];
+          const triangles = triangulateSheetFace(loopRings, corners, tolerance);
+          if (triangles.length > 0) sheetFaces.push({ source, triangles, rings: loopRings });
+        }
+      }
+    });
+
+    let collapsed = false;
+    for (const face of sheetFaces) {
+      for (const triangle of face.triangles) {
+        if (thickness(triangle, corners) > tolerance) continue;
+        const edges = [0, 1, 2].map((side) => {
+          const start = triangle[side];
+          const end = triangle[(side + 1) % 3];
+          const length = Math.hypot(
+            corners[end][0] - corners[start][0],
+            corners[end][1] - corners[start][1],
+          );
+          return { start, end, length };
+        });
+        const shortest = edges.reduce((best, edge) => (edge.length < best.length ? edge : best));
+        if (shortest.length > tolerance * SHEET_NEEDLE_EDGE_RATIO) continue;
+        const [start, end] = [resolve(shortest.start), resolve(shortest.end)];
+        if (start === end || (onEaves(start) && onEaves(end))) continue;
+        const [keep, drop] = corners[start][2] <= corners[end][2] ? [start, end] : [end, start];
+        alias[drop] = keep;
+        collapsed = true;
+      }
+    }
+    if (!collapsed) break;
+  }
+  return { corners, faces: sheetFaces };
+}
+
+/** Footprint span times the sheet tolerance ratio, never zero. */
+function sheetTolerance(points: Point2[]): number {
+  return Math.max(capOffsetDistance(points) * SHEET_TOLERANCE_RATIO, 1e-12);
 }
 
 function straightSkeletonRoofSurface(
@@ -409,23 +762,58 @@ function straightSkeletonRoofSurface(
       const maximumTime = Math.max(...skeleton.vertices.map((vertex) => vertex[2]));
       if (!Number.isFinite(maximumTime) || maximumTime <= 1e-9) return null;
 
+      const faces: SheetPoint[][][] = [];
       for (const polygon of skeleton.polygons) {
         const face = skeletonFace(polygon.map((index) => skeleton.vertices[index]));
         if (face.length < 3) return null;
-        const triangles = ShapeUtils.triangulateShape(
-          face.map(([x, y]) => new Vector2(x, y)),
-          [],
-        );
-        if (triangles.length === 0) return null;
+        faces.push([face.map(([x, y, time]): SheetPoint => [x, y, time])]);
+      }
+      // The sheet's third value is propagation time, lifted only once the
+      // faces are sealed, so a crease can still be cut at a fixed time.
+      const sheet = roofSheet(faces, sheetTolerance(outer));
+      if (sheet.faces.length === 0) return null;
 
-        const addPolygon = (polygon: StraightSkeletonVertex[]) => {
+      const lift = ([x, y, time]: SheetPoint): [number, number, number] => {
+        const progress = Math.max(0, Math.min(1, time / maximumTime));
+        const heightProgress = Math.max(0, Math.min(1, heightAtProgress(progress)));
+        return [x, eaves + heightProgress * roofHeight, y];
+      };
+      const threshold = creaseProgress === undefined ? null : maximumTime * creaseProgress;
+      // Where an edge crosses the crease, computed once from the edge's corner
+      // ids in a fixed order so both triangles on it get the same point.
+      const creasePoints = new Map<string, SheetPoint>();
+      const creasePoint = (first: number, second: number, level: number): SheetPoint => {
+        const [low, high] = first < second ? [first, second] : [second, first];
+        const key = `${low}:${high}`;
+        const existing = creasePoints.get(key);
+        if (existing) return existing;
+        const start = sheet.corners[low];
+        const end = sheet.corners[high];
+        const along = (level - start[2]) / (end[2] - start[2]);
+        const point: SheetPoint = [
+          start[0] + (end[0] - start[0]) * along,
+          start[1] + (end[1] - start[1]) * along,
+          level,
+        ];
+        creasePoints.set(key, point);
+        return point;
+      };
+
+      for (const face of sheet.faces) {
+        // Each face, and each side of a crease, keeps vertices of its own so
+        // the hips, valleys and the mansard break stay hard edges.
+        const vertexMaps = [new Map<string, number>(), new Map<string, number>()];
+        const vertexFor = (side: number, key: string, point: SheetPoint) => {
+          const existing = vertexMaps[side].get(key);
+          if (existing !== undefined) return existing;
+          const index = pushVertex(positions, lift(point));
+          vertexMaps[side].set(key, index);
+          return index;
+        };
+        const addPolygon = (side: number, polygon: { key: string; point: SheetPoint }[]) => {
           if (polygon.length < 3) return;
-          const polygonIndices = polygon.map(([x, y, time]) => {
-            const progress = Math.max(0, Math.min(1, time / maximumTime));
-            const heightProgress = Math.max(0, Math.min(1, heightAtProgress(progress)));
-            return pushVertex(positions, [x, eaves + heightProgress * roofHeight, y]);
-          });
-          for (let index = 1; index < polygonIndices.length - 1; index++) {
+          const polygonIndices = polygon.map(({ key, point }) => vertexFor(side, key, point));
+          for (let index = 1; index < polygonIndices.length - 1; index++)
             pushUpwardTriangle(
               indices,
               positions,
@@ -433,18 +821,39 @@ function straightSkeletonRoofSurface(
               polygonIndices[index],
               polygonIndices[index + 1],
             );
-          }
         };
-
-        for (const triangle of triangles) {
-          const triangleVertices = triangle.map((index) => face[index]);
-          if (creaseProgress === undefined) {
-            addPolygon(triangleVertices);
+        for (const triangle of face.triangles) {
+          const corners = triangle.map((corner) => ({
+            corner,
+            key: `${corner}`,
+            point: sheet.corners[corner],
+          }));
+          if (threshold === null) {
+            addPolygon(0, corners);
             continue;
           }
-          const threshold = maximumTime * creaseProgress;
-          addPolygon(clipSkeletonTriangle(triangleVertices, threshold, true));
-          addPolygon(clipSkeletonTriangle(triangleVertices, threshold, false));
+          const epsilon = maximumTime * 1e-9;
+          for (const [side, keepBelow] of [
+            [0, true],
+            [1, false],
+          ] as const) {
+            const inside = (point: SheetPoint) =>
+              keepBelow ? point[2] <= threshold + epsilon : point[2] >= threshold - epsilon;
+            const polygon: { key: string; point: SheetPoint }[] = [];
+            corners.forEach((start, index) => {
+              const end = corners[(index + 1) % corners.length];
+              const startInside = inside(start.point);
+              if (startInside) polygon.push(start);
+              if (startInside === inside(end.point)) return;
+              const [low, high] =
+                start.corner < end.corner ? [start.corner, end.corner] : [end.corner, start.corner];
+              polygon.push({
+                key: `${low}:${high}`,
+                point: creasePoint(start.corner, end.corner, threshold),
+              });
+            });
+            addPolygon(side, polygon);
+          }
         }
       }
     }
@@ -1050,23 +1459,19 @@ function addTriangulatedIsland(
 }
 
 function splitRingAt(ring: Point2[], separators: number[], across: Point2): Point2[] {
-  const result: Point2[] = [];
-  for (let index = 0; index < ring.length; index++) {
-    const start = ring[index];
-    const end = ring[(index + 1) % ring.length];
-    result.push(start);
+  return ringWithInsertions(ring, (start, end) => {
     const startAcross = dot(start, across);
     const delta = dot(end, across) - startAcross;
-    if (Math.abs(delta) <= 1e-9) continue;
-    const crossings = separators
-      .map((separator) => ({ separator, at: (separator - startAcross) / delta }))
-      .filter(({ at }) => at > 1e-8 && at < 1 - 1e-8)
-      .sort((first, second) => first.at - second.at);
-    for (const { at } of crossings) {
-      result.push([start[0] + (end[0] - start[0]) * at, start[1] + (end[1] - start[1]) * at]);
-    }
-  }
-  return result;
+    if (Math.abs(delta) <= 1e-9) return [];
+    return separators
+      .map((separator) => (separator - startAcross) / delta)
+      .filter((at) => at > 1e-8 && at < 1 - 1e-8)
+      .sort((first, second) => first - second)
+      .map((at): Point2 => [
+        start[0] + (end[0] - start[0]) * at,
+        start[1] + (end[1] - start[1]) * at,
+      ]);
+  });
 }
 
 function roofWallPositions(
@@ -1305,32 +1710,170 @@ function capOffsetDistance(points: Point2[]): number {
 }
 
 /**
- * Push each capped edge outward along its own normal. Its neighbouring walls
- * stretch with it, so the wing grows longer and its hip apex lands outside the
- * original outline. Clipping the lifted skeleton back to the outline then cuts
- * the ridge vertically at that wall, which is what a gable is. The suppressed
- * walls move away from the interior, so propagation time inside the outline is
- * unchanged and the pitch the tagged `roof:height` implies still holds.
+ * A capped wall slides its corners out along its neighbours' own lines, which
+ * must lead away from the outline. Below this cosine between a neighbour and
+ * the cap's outward normal the neighbour runs nearly along the cap, so the wall
+ * is a kink in a long side rather than the end of a wing, and it keeps its hip.
  */
-function ringWithCapsPushedOut(outer: Point2[], caps: Set<number>, distance: number): Point2[] {
-  const outward = (index: number): Point2 => {
-    const start = outer[index];
-    const end = outer[(index + 1) % outer.length];
-    const dx = end[0] - start[0];
-    const dy = end[1] - start[1];
-    const length = Math.hypot(dx, dy);
-    // A counter-clockwise ring keeps its interior to the left of every edge.
-    return length <= 1e-9 ? [0, 0] : [dy / length, -dx / length];
+const GABLE_NEIGHBOUR_MINIMUM_COSINE = 0.5;
+
+function unitDirection(from: Point2, to: Point2): Point2 | null {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const length = Math.hypot(dx, dy);
+  return length <= 1e-12 ? null : [dx / length, dy / length];
+}
+
+/** Where `start + t * direction` crosses the line through `other` along `otherDirection`. */
+function lineCrossing(
+  start: Point2,
+  direction: Point2,
+  other: Point2,
+  otherDirection: Point2,
+): number | null {
+  const denominator = cross2(direction, otherDirection);
+  if (Math.abs(denominator) <= 1e-12) return null;
+  return cross2([other[0] - start[0], other[1] - start[1]], otherDirection) / denominator;
+}
+
+function segmentsCross(first: Point2, second: Point2, third: Point2, fourth: Point2): boolean {
+  const side = (from: Point2, to: Point2, point: Point2) =>
+    cross2([to[0] - from[0], to[1] - from[1]], [point[0] - from[0], point[1] - from[1]]);
+  const a = side(third, fourth, first);
+  const b = side(third, fourth, second);
+  const c = side(first, second, third);
+  const d = side(first, second, fourth);
+  return ((a > 0 && b < 0) || (a < 0 && b > 0)) && ((c > 0 && d < 0) || (c < 0 && d > 0));
+}
+
+/** True when no two non-adjacent edges of a closed ring cross. */
+function isSimpleRing(ring: Point2[]): boolean {
+  for (let first = 0; first < ring.length; first++) {
+    for (let second = first + 2; second < ring.length; second++) {
+      if (first === 0 && second === ring.length - 1) continue;
+      if (
+        segmentsCross(
+          ring[first],
+          ring[(first + 1) % ring.length],
+          ring[second],
+          ring[(second + 1) % ring.length],
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Push each capped edge outward by `distance`, sliding its two corners along
+ * the neighbouring walls' own lines so the wing grows longer and its hip apex
+ * lands outside the original outline. Clipping the lifted skeleton back to the
+ * outline then cuts the ridge vertically at that wall, which is what a gable
+ * is. Every other wall keeps its line, so its face keeps its plane: propagation
+ * time inside the outline is unchanged and the pitch `roof:height` implies
+ * holds. Translating the corners along the cap's normal instead would turn any
+ * neighbour that is not square to the cap, and could pull it inside the
+ * outline, leaving part of the footprint with no roof face at all.
+ *
+ * A cap whose neighbour does not lead away from the outline is not a wing end
+ * and keeps its hip. Returns null when no cap is left or the pushed ring would
+ * cross itself, so the caller falls back to the bounding-rectangle sweep.
+ */
+function ringWithCapsPushedOut(
+  outer: Point2[],
+  caps: Set<number>,
+  distance: number,
+): Point2[] | null {
+  const count = outer.length;
+  const wall = (index: number) => unitDirection(outer[index], outer[(index + 1) % count]);
+  // A counter-clockwise ring keeps its interior to the left of every edge.
+  const outward = (index: number): Point2 | null => {
+    const direction = wall(index);
+    return direction && [direction[1], -direction[0]];
   };
-  const normals = outer.map((_, index) => (caps.has(index) ? outward(index) : ([0, 0] as Point2)));
-  return outer.map((point, index): Point2 => {
-    const before = normals[(index - 1 + outer.length) % outer.length];
-    const after = normals[index];
-    return [
-      point[0] + (before[0] + after[0]) * distance,
-      point[1] + (before[1] + after[1]) * distance,
-    ];
+  // Dropping one cap turns its wall into a neighbour of the next, so repeat
+  // until every cap left has neighbours that lead outward.
+  let kept = new Set(caps);
+  for (let changed = true; changed;) {
+    const current = kept;
+    kept = new Set(
+      [...current].filter((cap) => {
+        const normal = outward(cap);
+        if (!normal) return false;
+        const previous = (cap - 1 + count) % count;
+        const next = (cap + 1) % count;
+        // Each neighbour, continued past the corner it shares with the cap.
+        const before = current.has(previous) ? normal : wall(previous);
+        const after = current.has(next)
+          ? normal
+          : unitDirection(outer[(cap + 2) % count], outer[next]);
+        return (
+          before !== null &&
+          after !== null &&
+          dot(before, normal) >= GABLE_NEIGHBOUR_MINIMUM_COSINE &&
+          dot(after, normal) >= GABLE_NEIGHBOUR_MINIMUM_COSINE
+        );
+      }),
+    );
+    changed = kept.size !== current.size;
+  }
+  if (kept.size === 0) return null;
+
+  const pushed = outer.map((point, index): Point2 => {
+    const previous = (index - 1 + count) % count;
+    const beforeCapped = kept.has(previous);
+    const afterCapped = kept.has(index);
+    if (!beforeCapped && !afterCapped) return point;
+    if (beforeCapped && afterCapped) {
+      // Two capped walls meet: the corner is where both offset lines cross.
+      const first = outward(previous);
+      const second = outward(index);
+      if (!first || !second) return point;
+      const offset: Point2 = [point[0] + first[0] * distance, point[1] + first[1] * distance];
+      const along: Point2 = [-first[1], first[0]];
+      const crossing = lineCrossing(
+        offset,
+        along,
+        [point[0] + second[0] * distance, point[1] + second[1] * distance],
+        [-second[1], second[0]],
+      );
+      return crossing === null
+        ? offset
+        : [offset[0] + along[0] * crossing, offset[1] + along[1] * crossing];
+    }
+    const cap = afterCapped ? index : previous;
+    const normal = outward(cap);
+    const slide = afterCapped ? wall(previous) : unitDirection(outer[(index + 1) % count], point);
+    if (!normal || !slide) return point;
+    const reach = distance / dot(slide, normal);
+    return [point[0] + slide[0] * reach, point[1] + slide[1] * reach];
   });
+
+  // Neighbours that close in on each other meet beyond the cap before the
+  // offset: the wing then ends in that one point, as an unsuppressed hip would.
+  const collapsed = new Set<number>();
+  for (const cap of kept) {
+    const start = cap;
+    const end = (cap + 1) % count;
+    if (kept.has((cap - 1 + count) % count) || kept.has(end)) continue;
+    const startSlide = unitDirection(outer[start], pushed[start]);
+    const endSlide = unitDirection(outer[end], pushed[end]);
+    if (!startSlide || !endSlide) continue;
+    const startReach = Math.hypot(
+      pushed[start][0] - outer[start][0],
+      pushed[start][1] - outer[start][1],
+    );
+    const endReach = Math.hypot(pushed[end][0] - outer[end][0], pushed[end][1] - outer[end][1]);
+    const at = lineCrossing(outer[start], startSlide, outer[end], endSlide);
+    const endAt = lineCrossing(outer[end], endSlide, outer[start], startSlide);
+    if (at === null || endAt === null) continue;
+    if (at <= 0 || at >= startReach || endAt <= 0 || endAt >= endReach) continue;
+    pushed[start] = [outer[start][0] + startSlide[0] * at, outer[start][1] + startSlide[1] * at];
+    collapsed.add(end);
+  }
+  const ring = pushed.filter((_, index) => !collapsed.has(index));
+  return isSimpleRing(ring) ? ring : null;
 }
 
 interface TimeField {
@@ -1343,29 +1886,41 @@ interface TimeField {
  * edge, so it stays affine and can be read at the points a clip introduces.
  */
 function facetTimeField(corners: StraightSkeletonVertex[]): TimeField | null {
-  const origin = corners[0];
-  for (let first = 1; first < corners.length; first++) {
-    for (let second = first + 1; second < corners.length; second++) {
-      const ux = corners[first][0] - origin[0];
-      const uy = corners[first][1] - origin[1];
-      const vx = corners[second][0] - origin[0];
-      const vy = corners[second][1] - origin[1];
-      const determinant = ux * vy - uy * vx;
-      if (Math.abs(determinant) <= 1e-12) continue;
-      const du = corners[first][2] - origin[2];
-      const dv = corners[second][2] - origin[2];
-      const gradient: Point2 = [
-        (du * vy - dv * uy) / determinant,
-        (dv * ux - du * vx) / determinant,
-      ];
-      return {
-        at: (point) =>
-          origin[2] + gradient[0] * (point[0] - origin[0]) + gradient[1] * (point[1] - origin[1]),
-        gradient,
-      };
+  // The engine reports single-precision corners, so a plane through three
+  // nearly collinear ones tilts visibly: one measured 4 cm off at a footprint
+  // corner its neighbour put on the eaves, opening a crack between the two.
+  // The widest triangle of corners pins the plane down best.
+  let best: { origin: number; first: number; second: number; determinant: number } | null = null;
+  for (let origin = 0; origin < corners.length; origin++) {
+    for (let first = origin + 1; first < corners.length; first++) {
+      for (let second = first + 1; second < corners.length; second++) {
+        const ux = corners[first][0] - corners[origin][0];
+        const uy = corners[first][1] - corners[origin][1];
+        const vx = corners[second][0] - corners[origin][0];
+        const vy = corners[second][1] - corners[origin][1];
+        const determinant = ux * vy - uy * vx;
+        if (!best || Math.abs(determinant) > Math.abs(best.determinant))
+          best = { origin, first, second, determinant };
+      }
     }
   }
-  return null;
+  if (!best || Math.abs(best.determinant) <= 1e-12) return null;
+  const origin = corners[best.origin];
+  const ux = corners[best.first][0] - origin[0];
+  const uy = corners[best.first][1] - origin[1];
+  const vx = corners[best.second][0] - origin[0];
+  const vy = corners[best.second][1] - origin[1];
+  const du = corners[best.first][2] - origin[2];
+  const dv = corners[best.second][2] - origin[2];
+  const gradient: Point2 = [
+    (du * vy - dv * uy) / best.determinant,
+    (dv * ux - du * vx) / best.determinant,
+  ];
+  return {
+    at: (point) =>
+      origin[2] + gradient[0] * (point[0] - origin[0]) + gradient[1] * (point[1] - origin[1]),
+    gradient,
+  };
 }
 
 /** A half-plane wide enough to cut any face, bounded by one time isoline. */
@@ -1482,87 +2037,78 @@ function gambrelSkeletonProfile(run: number, rise: number): SkeletonProfile {
   };
 }
 
-/**
- * Lift one clipped, crease-free piece of a skeleton face and close the outline
- * walls it sits on. A piece keys its vertices under its own prefix so ridges and
- * gambrel breaks keep hard creases rather than averaging into a smooth shell.
- */
-function addSkeletonPiece(
+/** The rings of one clipped, crease-free piece of a skeleton face, lifted. */
+function skeletonPieceRings(
   piece: Flatten.Polygon,
-  pieceKey: string,
   heightAt: (point: Point2) => number,
+): SheetPoint[][] {
+  const faces = ([...piece.faces] as Flatten.Face[])
+    .map((face) => ({ face, area: face.area() }))
+    .sort((first, second) => second.area - first.area);
+  return faces
+    .map(({ face }) =>
+      face.vertices.map((point): SheetPoint => [point.x, point.y, heightAt([point.x, point.y])]),
+    )
+    .filter((ring) => ring.length >= 3);
+}
+
+/**
+ * Emit a sealed sheet of gabled pieces and close the outline walls it sits on.
+ * A piece keeps vertices of its own so ridges and gambrel breaks keep hard
+ * creases rather than averaging into a smooth shell.
+ */
+function addSkeletonSheet(
+  sheet: RoofSheet,
   rings: Point2[][],
   eaves: number,
   tolerance: number,
   positions: number[],
   indices: number[],
-  vertices: Map<string, number>,
   walls: number[],
 ): void {
-  const faces = ([...piece.faces] as Flatten.Face[])
-    .map((face) => ({ face, area: face.area() }))
-    .sort((first, second) => second.area - first.area);
-  const contour = faces[0]?.face.vertices.map((point): Point2 => [point.x, point.y]);
-  if (!contour || contour.length < 3) return;
-  const holes = faces
-    .slice(1)
-    .map(({ face }) => face.vertices.map((point): Point2 => [point.x, point.y]))
-    .filter((hole) => hole.length >= 3);
+  for (const face of sheet.faces) {
+    const vertices = new Map<number, number>();
+    const indexFor = (corner: number): number => {
+      const existing = vertices.get(corner);
+      if (existing !== undefined) return existing;
+      const [x, y, height] = sheet.corners[corner];
+      const index = pushVertex(positions, [x, height, y]);
+      vertices.set(corner, index);
+      return index;
+    };
+    for (const [first, second, third] of face.triangles)
+      pushUpwardTriangle(indices, positions, indexFor(first), indexFor(second), indexFor(third));
 
-  const triangles = ShapeUtils.triangulateShape(
-    contour.map(([x, y]) => new Vector2(x, y)),
-    holes.map((hole) => hole.map(([x, y]) => new Vector2(x, y))),
-  );
-  const points = [...contour, ...holes.flat()];
-  const indexFor = (point: Point2): number => {
-    const height = heightAt(point);
-    const key = `${pieceKey}/${point[0].toFixed(7)}/${point[1].toFixed(7)}/${height.toFixed(7)}`;
-    const existing = vertices.get(key);
-    if (existing !== undefined) return existing;
-    const index = pushVertex(positions, [point[0], height, point[1]]);
-    vertices.set(key, index);
-    return index;
-  };
-  for (const triangle of triangles)
-    pushUpwardTriangle(
-      indices,
-      positions,
-      indexFor(points[triangle[0]]),
-      indexFor(points[triangle[1]]),
-      indexFor(points[triangle[2]]),
-    );
-
-  // A piece edge running along a suppressed wall is a gable end: fill it in
-  // from the flat eaves to the slope, the way the band sweep fills its ends.
-  for (const ring of [contour, ...holes]) {
-    for (let index = 0; index < ring.length; index++) {
-      const start = ring[index];
-      const end = ring[(index + 1) % ring.length];
-      const middle: Point2 = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
-      if (distanceToRings(middle, rings) > tolerance) continue;
-      const startTop = heightAt(start);
-      const endTop = heightAt(end);
-      if (startTop <= eaves + 1e-6 && endTop <= eaves + 1e-6) continue;
-      walls.push(
-        start[0],
-        eaves,
-        start[1],
-        end[0],
-        eaves,
-        end[1],
-        end[0],
-        endTop,
-        end[1],
-        start[0],
-        eaves,
-        start[1],
-        end[0],
-        endTop,
-        end[1],
-        start[0],
-        startTop,
-        start[1],
-      );
+    // A piece edge running along a suppressed wall is a gable end: fill it in
+    // from the flat eaves to the slope, the way the band sweep fills its ends.
+    for (const ring of face.rings) {
+      for (let index = 0; index < ring.length; index++) {
+        const [startX, startY, startTop] = sheet.corners[ring[index]];
+        const [endX, endY, endTop] = sheet.corners[ring[(index + 1) % ring.length]];
+        const middle: Point2 = [(startX + endX) / 2, (startY + endY) / 2];
+        if (distanceToRings(middle, rings) > tolerance) continue;
+        if (startTop <= eaves + 1e-6 && endTop <= eaves + 1e-6) continue;
+        walls.push(
+          startX,
+          eaves,
+          startY,
+          endX,
+          eaves,
+          endY,
+          endX,
+          endTop,
+          endY,
+          startX,
+          eaves,
+          startY,
+          endX,
+          endTop,
+          endY,
+          startX,
+          startTop,
+          startY,
+        );
+      }
     }
   }
 }
@@ -1599,9 +2145,7 @@ function skeletonGabledSurface(
   const positions: number[] = [];
   const indices: number[] = [];
   const walls: number[] = [];
-  const vertices = new Map<string, number>();
   let sawConcave = false;
-  let pieceIndex = 0;
 
   try {
     for (const frame of frameFootprints) {
@@ -1614,15 +2158,18 @@ function skeletonGabledSurface(
       if (caps.size === 0) return null;
 
       const reach = capOffsetDistance(built.outer);
-      const pushed = skeletonFacets(ringWithCapsPushedOut(built.outer, caps, reach), frame.holes);
+      const pushedRing = ringWithCapsPushedOut(built.outer, caps, reach);
+      if (!pushedRing) return null;
+      const pushed = skeletonFacets(pushedRing, frame.holes);
       if (!pushed) return null;
 
       // The unsuppressed skeleton states the outline's true ridge time, and the
       // suppressed walls only move away, so this keeps the pitch the tag asks.
       const run = built.maximumTime;
       const profile = profileFor(run, top - eaves);
-      const tolerance = Math.max(reach, 1) * 1e-7;
+      const tolerance = sheetTolerance(built.outer);
 
+      const pieces: SheetPoint[][][] = [];
       for (const facet of pushed.facets) {
         const field = facetTimeField(facet.corners);
         if (!field) continue;
@@ -1646,19 +2193,19 @@ function skeletonGabledSurface(
             reference,
             reach * 4,
           ))
-            addSkeletonPiece(
-              cut,
-              `${pieceIndex++}`,
-              heightAt,
-              rings,
-              eaves,
-              tolerance,
-              positions,
-              indices,
-              vertices,
-              walls,
-            );
+            pieces.push(skeletonPieceRings(cut, heightAt));
       }
+      // Pieces are clipped one at a time, so seal them into one sheet before
+      // lifting: neighbours then share every corner, at one height.
+      addSkeletonSheet(
+        roofSheet(pieces, tolerance),
+        rings,
+        eaves,
+        tolerance,
+        positions,
+        indices,
+        walls,
+      );
     }
   } catch {
     return null;
