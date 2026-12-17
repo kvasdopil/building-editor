@@ -194,7 +194,9 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   half-metre steps and three results. Flat candidates use zero rise. Gabled, gambrel and
   round candidates try both orientations. Limit the search to 2,000 combinations.
   Results rank by coverage of target returns, then median and p90 absolute error. Check
-  `visibleReturns` for occlusion. Supply draft operations to fit named outputs
+  `visibleReturns` for occlusion. `recommended` is the side panel's own suggestion for the
+  target, scored the same way and independent of the search ranges; prefer it for heights, as
+  it reads the ridge. It is absent when the search finds no visible roof. Supply draft operations to fit named outputs
   such as `part: "$west"`. Single-target candidates include the staged operations.
   With `parts` (1–50 distinct targets), `fits` contains independent tag candidates.
   The top-level `operations` stages geometry once and adds each winner. Compare the

@@ -418,6 +418,43 @@ test("dry-run scoring distinguishes a rendered gable from a flat roof over the s
   });
   assert.ok(fit.candidates[0].p90ErrorM < 0.001);
   assert.equal(fit.candidates[0].coverage, 1);
+  // Too few returns for the panel's reading: no recommendation, candidates still rank.
+  assert.equal(fit.advice, undefined);
+  assert.equal(fit.recommended, undefined);
+  // A dense survey: the panel recommendation comes back scored and ready to apply.
+  const dense = [];
+  for (let x = 1; x < 200; x++) {
+    for (let y = 1; y < 80; y++) {
+      const lat = y * 0.000005;
+      dense.push([x * 0.000005, lat, 25 + 4 * (1 - Math.abs(lat - 0.0002) / 0.0002)]);
+    }
+  }
+  for (let x = -4; x < 205; x++)
+    for (const lat of [-0.00001, 0.00041]) dense.push([x * 0.000005, lat, 20, 2]);
+  const survey = {
+    ...cloud,
+    count: dense.length,
+    lon: Float64Array.from(dense, (p) => p[0]),
+    lat: Float64Array.from(dense, (p) => p[1]),
+    z: Float32Array.from(dense, (p) => p[2]),
+    classes: Uint8Array.from(dense, (p) => p[3] ?? 6),
+  };
+  const wide = await fitTags(flat, survey, input, new AbortController().signal);
+  assert.equal(wide.recommended.tags.height, wide.advice.height);
+  assert.equal(wide.recommended.tags["roof:shape"], "gabled");
+  assert.equal(wide.recommended.tags["roof:orientation"], "along");
+  assert.deepEqual(wide.recommended.operations, [
+    { action: "set_tags", id: "way/12", tags: wide.recommended.tags },
+  ]);
+  assert.ok(wide.recommended.medianErrorM < 0.5, JSON.stringify(wide.recommended));
+  // It does not depend on the search ranges.
+  const narrow = await fitTags(
+    flat,
+    survey,
+    { ...input, height: [20, 21], shapes: ["flat"], top: 1 },
+    new AbortController().signal,
+  );
+  assert.deepEqual(narrow.recommended.tags, wide.recommended.tags);
   assert.equal(flat.building.properties.tags["roof:shape"], "flat");
   await assert.rejects(
     fitTags(flat, cloud, { ...input, step: 0 }, new AbortController().signal),
@@ -1101,6 +1138,15 @@ test("fit uncommitted parts by reference and compare three models without writin
     ["12", "14"],
   );
   assert.equal(fit.operations.length, 4);
+  // One staged target: the panel recommendation carries the staged geometry too.
+  const west = await bridge.fit_tags({ ...query, part: "$west", shapes: ["flat"] });
+  assert.equal(west.recommended.tags.height, "12");
+  assert.deepEqual(west.recommended.operations.slice(0, 2), query.operations);
+  assert.deepEqual(west.recommended.operations[2], {
+    action: "set_tags",
+    id: "$west",
+    tags: west.recommended.tags,
+  });
   const comparison = await bridge.compare_models({ ...query, operations: fit.operations });
   assert.equal(comparison.proposed.perPart.length, 2);
   assert.ok(comparison.proposed.perPart.every((p) => p.visibleReturns > 100));

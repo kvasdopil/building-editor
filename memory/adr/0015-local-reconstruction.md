@@ -47,7 +47,10 @@ existing `fflate` version as a runtime dependency to compress the PNG rows.
 Treat a repair as a new transaction against the current draft. Keep historical undo entries
 atomic. Use one survey frame for block images, line profiles and grids, and each building's
 ground datum for model comparisons. Accept optional reference triangles as caller data.
-Keep roof search bounded and return candidate operations for review.
+Keep roof search bounded and return candidate operations for review. `fit_tags` also returns the
+side panel's roof advice ([ADR 0007](0007-laser-roof-advice.md)) scored as `recommended`; agents
+start heights from it, because a joint height and rise search sinks the ridge to cut the typical
+miss.
 
 ## Why
 

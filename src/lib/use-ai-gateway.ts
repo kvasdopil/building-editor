@@ -423,7 +423,7 @@ export function createGateway(
     ),
     analysisTool(
       "fit_tags",
-      "Fit one target or several parts against LiDAR, optionally after staging operations. Use $refs for proposed parts.",
+      "Fit one target or several parts against LiDAR, optionally after staging operations. Use $refs for proposed parts. `recommended` is the side panel's ridge reading, scored and ready to apply; start heights from it.",
       schema.fit,
       fit,
     ),

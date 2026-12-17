@@ -62,11 +62,17 @@ export async function fitProposal(
       signal,
       known,
     );
-    const candidates = result.candidates.map((c) => {
+    const staged = <T extends { tags: Record<string, string> }>(c: T) => {
       const tags: GatewayOperation = { action: "set_tags", id: targets[i], tags: c.tags };
       return { ...c, operations: parts ? [tags] : [...operations, tags] };
+    };
+    const { recommended } = result;
+    fits.push({
+      ...result,
+      part: targets[i],
+      recommended: recommended && staged(recommended),
+      candidates: result.candidates.map(staged),
     });
-    fits.push({ ...result, part: targets[i], candidates });
   }
   // Staging only validates the combined operations; it throws if they cannot apply.
   if (!parts) {

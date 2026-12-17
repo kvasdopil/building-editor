@@ -1079,6 +1079,12 @@ The read-only `get_instructions` tool returns the [reconstruction guide](../../.
 as Markdown through WebMCP and `window.mcp` before a building is selected. It requires no draft
 or survey data. The guide owns the recommended workflow and examples for agents.
 
+`fit_tags` also returns the side panel's laser recommendation for the target as `recommended`,
+scored like a ranked candidate and carrying its own operations. When the search returns, it does
+not depend on the search ranges. Agents
+start from it for heights: it reads the ridge, while ranked candidates minimise the typical miss
+and sit lower. It is absent when the panel has no recommendation.
+
 The [block tools](../../../README.md#block-surveys-and-fitting) work on a loaded
 box with up to 50 parents and recheck membership and revisions before returning.
 `detect_features` combines buffered LiDAR observations of pointed and flat-topped
