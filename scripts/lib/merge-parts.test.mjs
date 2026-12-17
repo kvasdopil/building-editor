@@ -5,6 +5,9 @@ import test from "node:test";
 register("./ts-hooks.mjs", import.meta.url);
 const { geometryHasVertex } = await import("../../src/lib/geometry-edits.ts");
 const { mergePartsAcrossEdge } = await import("../../src/lib/merge-parts.ts");
+const { gatewayLookup, gatewayRevision, gatewayTarget, planGatewayBatch } =
+  await import("../../src/lib/gateway-edits.ts");
+const { applyEditsToBuilding } = await import("../../src/lib/edits.ts");
 const { appendHistory, historyStateAt } = await import("../../src/lib/edit-history.ts");
 const { buildChangeset } = await import("../../src/lib/osm/changeset.ts");
 const { normalizeOsmTags } = await import("../../src/lib/osm/parse.ts");
@@ -88,6 +91,37 @@ test("a drawn part folds back into the existing part it was sliced from", () => 
   assert.equal(merge.absorbed, drawn);
   assert.deepEqual(merge.state.createdParts, {});
   assert.deepEqual(merge.state.geometryEdits, {}, "both footprints are exactly as in OSM again");
+});
+
+test("the gateway's merge_parts folds a slice back into its OSM part the same way", () => {
+  const features = collection(building(), way(2, { "building:part": "yes" }, "part"));
+  const sliced = slice(features, empty(), "way/2");
+  const [drawn] = Object.keys(sliced.createdParts);
+  const model = applyEditsToBuilding(
+    gatewayTarget(gatewayLookup(features, sliced), "way/1"),
+    sliced.edits,
+  );
+  const { state } = planGatewayBatch(features, sliced, 2, [
+    {
+      building: "way/1",
+      revision: gatewayRevision(model),
+      operations: [{ action: "merge_parts", ids: ["way/2", drawn], keep: "way/2" }],
+    },
+  ]);
+  assert.deepEqual(state.createdParts, {});
+  assert.deepEqual(state.geometryEdits, {}, "no stray nodes or pending outline change remain");
+  assert.throws(
+    () =>
+      planGatewayBatch(features, sliced, 2, [
+        {
+          building: "way/1",
+          revision: gatewayRevision(model),
+          operations: [{ action: "merge_parts", ids: ["way/2", drawn], keep: drawn }],
+        },
+      ]),
+    /Only locally drawn parts/,
+    "an OSM part is never merged away",
+  );
 });
 
 test("a cut end another part uses as a corner stays", () => {

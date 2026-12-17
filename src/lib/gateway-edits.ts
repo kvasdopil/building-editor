@@ -49,6 +49,7 @@ import { OsmBuildingLookup } from "./osm/building-lookup";
 import { sliceBuilding } from "./slice";
 import { belongsToBuilding } from "./parts";
 import { combineDraftParts, resetBuildings } from "./gateway-repair";
+import { mergeAdjacentParts, UnspliceableMerge } from "./merge-parts";
 import { movePartBoundary } from "./part-boundary";
 
 type MetricPoint = [number, number];
@@ -431,6 +432,30 @@ function shareJunctions(
   return next;
 }
 
+/**
+ * Two parts sharing one wall merge as the editor's own merge does: the wall's nodes go
+ * where they are straight-line points, and an outline left as OSM has it loses its
+ * override. Null when they share no single outer wall; the caller then unions them.
+ */
+function spliceMerge(
+  features: FeatureCollection,
+  state: MaterializedEditState,
+  building: BuildingElement,
+  keep: BuildingElement,
+  members: BuildingElement[],
+) {
+  const absorbed = members.find((item) => item !== keep);
+  const drawn = absorbed && state.createdParts[absorbed.id];
+  if (!absorbed || !drawn || drawn.properties.parent_id !== building.id)
+    throw Error("Only locally drawn parts can be reshaped or removed.");
+  try {
+    return mergeAdjacentParts(features, state, keep.id, absorbed.id).state;
+  } catch (error) {
+    if (error instanceof UnspliceableMerge) return null;
+    throw error;
+  }
+}
+
 /** Check all guards against the same snapshot, then stage in order without touching editor state. */
 export function planGatewayBatch(
   features: FeatureCollection,
@@ -512,6 +537,12 @@ export function planGatewayBatch(
           members.includes(building)
         )
           throw Error("Use distinct part IDs including the part to keep.");
+        const spliced =
+          members.length === 2 ? spliceMerge(features, state, building, keep, members) : null;
+        if (spliced) {
+          state = spliced;
+          continue;
+        }
         for (const item of members) {
           if (item !== keep) queued.push({ action: "remove_part", id: item.id });
         }

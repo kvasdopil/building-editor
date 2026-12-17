@@ -78,7 +78,9 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
   Both retain the draft ID and tags. Removing a part leaves the adjoining footprints in place.
 - `merge_parts({building, revision, ids, keep})` joins connected footprints into one. Include
   `keep` in `ids`. Its ID and tags survive. Only local parts can be consumed. A split of an
-  upstream part can be rejoined by keeping that upstream ID.
+  upstream part can be rejoined by keeping that upstream ID. Two parts that share one wall merge
+  as the editor's Merge parts does, removing the wall's straight-line nodes, so rejoining a split
+  leaves no pending outline change. Other merges union the footprints and keep those nodes.
 - `revert_building({building, revision})` resets the parent's draft tags and geometry, its
   original parts and all locally created parts belonging to it. A shared node edit blocks a standalone reset.
   Reset both owners together using one batch per building, with only this action in each.

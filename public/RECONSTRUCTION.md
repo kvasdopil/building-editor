@@ -298,7 +298,8 @@ renderer picks a tilted axis. Report any remaining mismatch.
 
 Use fresh IDs and the latest revision. These repairs work on draft parts from previous
 transactions. For a wrong partition, preview `{action: "merge_parts", ids: [a,b], keep: a}`
-and keep the tags of the surviving part. For a separate tower, use
+and keep the tags of the surviving part. Merging the two halves of a cut back removes the
+cut's untagged straight-line nodes, so the parent outline is left as OSM has it. For a separate tower, use
 `{action: "remove_part", id}`. To redraw one local part use
 `{action: "reshape_part", id, geometry}`. Check gaps and shared edges after reshaping.
 When asked to start over on one building, use `revert_building({building, revision})`.

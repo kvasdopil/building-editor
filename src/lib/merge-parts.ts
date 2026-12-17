@@ -216,13 +216,58 @@ export function mergePartsAcrossEdge(
     throw Error("Only a part drawn in this session can be merged away; both of these are in OSM.");
   const [survivor, absorbed] =
     selectedDrawn && !neighbourDrawn ? [neighbour, selectedId] : [selectedId, neighbour];
+  return spliceParts(features, before, geometries, survivor, absorbed, a, b);
+}
 
+/** Two parts whose shared wall cannot be deleted by splicing their outlines. */
+export class UnspliceableMerge extends Error {}
+
+/**
+ * Merge `absorbed`, a part drawn in this session, into `survivor` across the
+ * first wall of the survivor's outer rings that they share. Throws
+ * `UnspliceableMerge` when they share no outer wall or more than one.
+ */
+export function mergeAdjacentParts(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  survivor: string,
+  absorbed: string,
+): PartMerge {
+  if (!(absorbed in before.createdParts))
+    throw Error("Only a part drawn in this session can be merged away.");
+  const displayed = applyGeometryEdits(features, before.geometryEdits, before.createdParts);
+  const geometries = geometriesById(displayed);
+  const kept = geometries[survivor];
+  const gone = geometries[absorbed];
+  if (!kept || !gone) throw Error("Unknown part.");
+  for (const rings of polygonsOf(kept)) {
+    const keys = openRing(rings[0]).map(coordinateKey);
+    for (const [index, a] of keys.entries()) {
+      const b = keys[(index + 1) % keys.length];
+      const wall = outerWithEdge(gone, a, b);
+      if (wall?.ringIndex === 0)
+        return spliceParts(features, before, geometries, survivor, absorbed, a, b);
+    }
+  }
+  throw new UnspliceableMerge("These parts share no outer wall.");
+}
+
+function spliceParts(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  geometries: Record<string, EditableGeometry>,
+  survivor: string,
+  absorbed: string,
+  a: string,
+  b: string,
+): PartMerge {
   const kept = outerWithEdge(geometries[survivor], a, b);
   const gone = outerWithEdge(geometries[absorbed], a, b);
   if (!kept || !gone || kept.ringIndex !== 0 || gone.ringIndex !== 0)
-    throw Error("Only an outer wall can be deleted to merge two parts.");
+    throw new UnspliceableMerge("Only an outer wall can be deleted to merge two parts.");
   const spliced = spliceRings(kept.nodes, gone.nodes, a, b);
-  if (!spliced) throw Error("These parts do not share this wall in a way that can be merged.");
+  if (!spliced)
+    throw new UnspliceableMerge("These parts do not share this wall in a way that can be merged.");
 
   const sharedKeys = spliced.shared.map(coordinateKey);
   const ends = new Set([sharedKeys[0], sharedKeys[sharedKeys.length - 1]]);
@@ -269,7 +314,9 @@ export function mergePartsAcrossEdge(
   mergedPolygons.push(...absorbedPolygons.filter((_, index) => index !== gone.polygonIndex));
   const merged = geometryFrom(mergedPolygons, geometries[survivor].type === "Polygon");
   if (new Set(ring.map(coordinateKey)).size !== ring.length || !validFootprint(merged))
-    throw Error("These parts share more than one wall; merging them would leave a crossing.");
+    throw new UnspliceableMerge(
+      "These parts share more than one wall; merging them would leave a crossing.",
+    );
 
   const createdParts = { ...before.createdParts };
   delete createdParts[absorbed];

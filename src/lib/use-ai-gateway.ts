@@ -339,7 +339,7 @@ export function createGateway(
     ),
     repairTool(
       "merge_parts",
-      "Unite connected parts. Include keep in ids. Only local parts can be consumed.",
+      "Unite connected parts. Include keep in ids. Only local parts can be consumed. Two parts sharing one wall lose its straight-line nodes, so rejoining a cut leaves no outline change.",
       { ids: { ...schema.heightIds, minItems: 2 }, keep: schema.target },
       repairs.merge_parts,
     ),

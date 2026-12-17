@@ -1151,9 +1151,11 @@ The upload does not delete it. When an existing footprint ends up exactly as OSM
 regardless of ring start or winding, its override is dropped. Slicing and then merging back
 therefore leaves no pending change on the existing ways. The merge is one undo step, labelled
 "Merge parts". Two parts that both exist in OSM cannot be merged, because merging would mean
-deleting an upstream way. The gateway's `merge_parts` operation does not use this path: it unions
-the footprints and keeps the former wall's nodes as vertices, so a slice merged back by an agent
-still leaves those nodes and a pending outline change.
+deleting an upstream way. The gateway's `merge_parts` operation uses the same merge when it names
+two parts that share one outer wall, with `keep` as the survivor, so a slice merged back by an
+agent leaves no pending outline change either. Any other merge (three or more parts, or two that
+do not share exactly one wall node for node) is unioned instead: the former walls' nodes stay as
+vertices of the result.
 
 A shared part wall slides along its normal. The ends slide where they meet straight stretches
 of the pair's combined perimeter. Both sides receive the same coordinates and share the same

@@ -143,7 +143,11 @@ test("compound undo stays protected while fresh repair transactions can change s
     merged.createdParts[keep].properties.tags,
     state.createdParts[keep].properties.tags,
   );
-  assert.equal(merged.createdParts[keep].geometry.coordinates[0].length, 7);
+  // Merging the slice back drops the cut's nodes from the part and from the parent outline,
+  // as the editor's own merge does, so the parent is left exactly as OSM has it.
+  assert.ok(state.geometryEdits["way/12"]);
+  assert.equal(merged.createdParts[keep].geometry.coordinates[0].length, 5);
+  assert.deepEqual(merged.geometryEdits, {});
   const history = appendHistory(
     appendHistory({ schemaVersion: 1, cursor: 0, entries: [] }, state),
     merged,
@@ -938,6 +942,24 @@ test("residual colours saturate in opposite directions and agree at zero", async
   assert.deepEqual(residualColour(0), [240, 240, 240]);
   assert.deepEqual(residualColour(-5), [60, 60, 240]);
   assert.deepEqual(residualColour(3), [240, 60, 60]);
+});
+
+test("merging three parts still unions them and keeps the former walls' nodes", () => {
+  const { state } = applyBatch(features, [
+    { action: "create_part", geometry: rectangle(0, 0, 0.0003, 0.001) },
+    { action: "create_part", geometry: rectangle(0.0003, 0, 0.0006, 0.001) },
+    { action: "create_part", geometry: rectangle(0.0006, 0, 0.001, 0.001) },
+  ]);
+  const ids = Object.keys(state.createdParts);
+  const merged = applyBatch(
+    features,
+    [{ action: "merge_parts", ids, keep: ids[0] }],
+    state,
+    4,
+  ).state;
+  assert.deepEqual(Object.keys(merged.createdParts), [ids[0]]);
+  // Four corners and the four ends of the two former walls, closed.
+  assert.equal(merged.createdParts[ids[0]].geometry.coordinates[0].length, 9);
 });
 
 test("disconnected parts cannot be merged and a rejected merge leaves both in place", () => {
