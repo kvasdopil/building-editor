@@ -37,6 +37,16 @@ export interface BuildingProperties {
   [key: string]: unknown;
 }
 
+/** An element's OSM tags as a fresh object, keeping only string values. */
+export function tagsOf(properties: BuildingProperties | undefined): Record<string, string> {
+  const tags: Record<string, string> = {};
+  const raw = properties?.tags;
+  if (raw && typeof raw === "object")
+    for (const [key, value] of Object.entries(raw))
+      if (typeof value === "string") tags[key] = value;
+  return tags;
+}
+
 /** A building or building part with assembled polygon geometry. */
 export interface BuildingElement {
   id: string;

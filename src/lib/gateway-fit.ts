@@ -130,57 +130,86 @@ export async function fitTags(
   if (combinations.length * heights.length > 2000)
     throw Error("Limit the search to 2000 candidates by narrowing ranges or increasing step.");
   const edit = (changed: Record<string, string>) => ({ original: {}, changed, updatedAt: 0 });
-  const candidates = [];
   let tested = 0;
   let lastYield = Date.now();
+  const score = (shape: string, rise: number, orientation: string | undefined, height: number) => {
+    const tags: Record<string, string> = {
+      height: String(height),
+      "roof:shape": shape,
+      "roof:height": String(rise),
+    };
+    if (orientation || target.properties.roof_orientation)
+      tags["roof:orientation"] = orientation ?? "";
+    // A skillion falls one way: a mapped slope (numeric or a compass name) stays as it is
+    // and is scored as drawn; only a missing one takes the bearing the laser measured.
+    // Any other shape has no use for a direction.
+    const mapped = target.properties.roof_direction?.trim();
+    if (shape !== "skillion") {
+      if (mapped) tags["roof:direction"] = "";
+    } else if (!mapped && advice?.direction) tags["roof:direction"] = advice.direction;
+    const trial = applyEditsToBuilding(model, {
+      ...(part === building ? {} : { [building]: edit({ "roof:shape": "" }) }),
+      [part]: edit(tags),
+    });
+    const sample = renderedRoofSampler(trial, targetGrid);
+    const predicted = sample();
+    const own = model.parts.length ? sample((id) => id === part) : predicted;
+    const residuals = [];
+    let visible = 0;
+    for (let i = 0; i < targetGrid.points.count; i++) {
+      if (!Number.isFinite(predicted[i])) continue;
+      if (own[i] >= predicted[i] - 0.01) visible++;
+      residuals.push(Math.abs(targetGrid.points.zs[i] - ground - predicted[i]));
+    }
+    if (!visible) return null;
+    const operations: GatewayBatch["operations"] = [{ action: "set_tags", id: part, tags }];
+    return {
+      tags,
+      operations,
+      ...errors(residuals),
+      sampledReturns: residuals.length,
+      visibleReturns: visible,
+      coverage: residuals.length / indices.length,
+      unmatchedReturns: indices.length - residuals.length,
+    };
+  };
+  type Scored = NonNullable<ReturnType<typeof score>>;
+  const better = (a: Scored, b: Scored) =>
+    b.coverage - a.coverage || a.medianErrorM - b.medianErrorM || a.p90ErrorM - b.p90ErrorM;
+  const valid = (height: number, rise: number) =>
+    height > base && height > 0 && rise <= height - Math.max(0, base);
+  const candidates: Scored[] = [];
   for (const { shape, rise, orientation } of combinations)
     for (const height of heights) {
-      if (height <= base || height <= 0 || rise > height - Math.max(0, base)) continue;
+      if (!valid(height, rise)) continue;
       if (Date.now() - lastYield > 40) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         lastYield = Date.now();
       }
       signal.throwIfAborted();
-      const tags: Record<string, string> = {
-        height: String(height),
-        "roof:shape": shape,
-        "roof:height": String(rise),
-      };
-      if (orientation || target.properties.roof_orientation)
-        tags["roof:orientation"] = orientation ?? "";
-      if (target.properties.roof_direction) tags["roof:direction"] = "";
-      const trial = applyEditsToBuilding(model, {
-        ...(part === building ? {} : { [building]: edit({ "roof:shape": "" }) }),
-        [part]: edit(tags),
-      });
-      const sample = renderedRoofSampler(trial, targetGrid);
-      const predicted = sample();
-      const own = model.parts.length ? sample((id) => id === part) : predicted;
-      const residuals = [];
-      let visible = 0;
       tested++;
-      for (let i = 0; i < targetGrid.points.count; i++) {
-        if (!Number.isFinite(predicted[i])) continue;
-        if (own[i] >= predicted[i] - 0.01) visible++;
-        residuals.push(Math.abs(targetGrid.points.zs[i] - ground - predicted[i]));
-      }
-      if (!visible) continue;
-      const operations: GatewayBatch["operations"] = [{ action: "set_tags", id: part, tags }];
-      candidates.push({
-        tags,
-        operations,
-        ...errors(residuals),
-        sampledReturns: residuals.length,
-        visibleReturns: visible,
-        coverage: residuals.length / indices.length,
-        unmatchedReturns: indices.length - residuals.length,
-      });
+      const scored = score(shape, rise, orientation, height);
+      if (scored) candidates.push(scored);
     }
-  candidates.sort(
-    (a, b) =>
-      b.coverage - a.coverage || a.medianErrorM - b.medianErrorM || a.p90ErrorM - b.p90ErrorM,
-  );
+  candidates.sort(better);
   if (!candidates.length) throw Error("No valid visible roof in the search range.");
+  // The side panel's own recommendation, scored like a candidate so it can be applied as is.
+  // It reads the ridge, where the search above minimises the typical miss and runs lower.
+  let recommended: Scored | undefined;
+  const adviceHeight = Number(advice?.height);
+  if (advice && adviceHeight > 0) {
+    const shape = advice.shape && allowed.includes(advice.shape) ? advice.shape : "flat";
+    const rise = shape === "flat" ? 0 : Number(advice.roofHeight) || 0;
+    const orientations =
+      rise > 0 && ["gabled", "gambrel", "round"].includes(shape)
+        ? ["along", "across"]
+        : [undefined];
+    if (valid(adviceHeight, rise))
+      recommended = orientations
+        .map((orientation) => score(rise > 0 ? shape : "flat", rise, orientation, adviceHeight))
+        .filter((scored) => scored !== null)
+        .sort(better)[0];
+  }
   return {
     building,
     part,
@@ -190,6 +219,7 @@ export async function fitTags(
     survey: cloud.source,
     skeletonReady,
     advice,
+    recommended,
     tested,
     candidates: candidates.slice(0, top),
   };

@@ -1079,6 +1079,16 @@ The read-only `get_instructions` tool returns the [reconstruction guide](../../.
 as Markdown through WebMCP and `window.mcp` before a building is selected. It requires no draft
 or survey data. The guide owns the recommended workflow and examples for agents.
 
+`fit_tags` also returns the side panel's laser recommendation for the target as `recommended`,
+scored like a ranked candidate and carrying its own operations. When the search returns, it does
+not depend on the search ranges. Agents
+start from it for heights: it reads the ridge, while ranked candidates minimise the typical miss
+and sit lower. It is absent when the panel has no recommendation. A skillion, recommended or
+searched, is scored falling toward the mapped `roof:direction`, which its tags leave untouched
+(a compass name included), else toward the downslope bearing the laser measured (the advice's
+`direction`), which its tags then set; other shapes clear `roof:direction`. The same rule
+applies to `compare_models`' autosuggest.
+
 The [block tools](../../../README.md#block-surveys-and-fitting) work on a loaded
 box with up to 50 parents and recheck membership and revisions before returning.
 `detect_features` combines buffered LiDAR observations of pointed and flat-topped
@@ -1114,13 +1124,42 @@ geometry use one metric frame, fixed at the start of the building batch. A part 
 Create part, Slice or Add part can bind its draft ID to a name. Later operations on the same
 building resolve a `$name` reference to that ID. A forward or duplicate reference rejects the
 whole batch. On a drawn part, a tool tag write supersedes any pending inspector edit for
-that key. Other inspector edits remain in effect, including during final height validation.
+that key. Other inspector edits remain in effect. The final tags of each element the batch tags
+go through upload validation's tag checks on the keys the draft changes (every key of a drawn part,
+the pending overrides of an existing one); the first error rejects the batch with its message (see
+[OSM submission](osm-submission.md)).
 
 Outline moves record shared OSM node identity through the same transaction planner as map
 gestures. To delete a node, hover a selected footprint's corner and press Delete or Alt/Option-click
 it. Deletion removes the way's reference and retains the OSM node. The editor keeps tagged nodes,
 nodes shared by loaded ways or rings, pending OSM moves and merges, and relation-member anchors.
 It also preserves simple rings with at least three vertices and the containment of their holes.
+
+To merge two parts, select one, hover the wall it shares with exactly one other part, and press
+Delete or Alt/Option-click the wall (`lib/merge-parts.ts`). At least one of the two must be a part
+drawn in this session (`way/-N`). The drawn part is removed and the other part takes its
+footprint. If both are drawn, the selected part stays. The surviving part keeps its own tags.
+The removed part's tags and pending tag edits are discarded. The whole contiguous run of nodes
+the two parts share is deleted, not only the hovered segment. The run's interior nodes always
+leave the merged outline; its two ends leave it only where they become straight-line points.
+Each node in the run is also removed from every other footprint that uses it, unless one of these
+applies:
+
+- an OSM node there has tags, belongs to another loaded way, or has a pending move or merge
+- in some footprint the node is a real corner, not a point on a straight line between its
+  neighbours (within 5 cm)
+
+A node kept by these rules stays in every other footprint that uses it, and a kept end also stays
+in the merged outline, so shared corners keep the parts joined. As with node deletion, an OSM node whose last reference is removed stays in OSM.
+The upload does not delete it. When an existing footprint ends up exactly as OSM has it,
+regardless of ring start or winding, its override is dropped. Slicing and then merging back
+therefore leaves no pending change on the existing ways. The merge is one undo step, labelled
+"Merge parts". Two parts that both exist in OSM cannot be merged, because merging would mean
+deleting an upstream way. The gateway's `merge_parts` operation uses the same merge when it names
+two parts that share one outer wall, with `keep` as the survivor, so a slice merged back by an
+agent leaves no pending outline change either. Any other merge (three or more parts, or two that
+do not share exactly one wall node for node) is unioned instead: the former walls' nodes stay as
+vertices of the result.
 
 A shared part wall slides along its normal. The ends slide where they meet straight stretches
 of the pair's combined perimeter. Both sides receive the same coordinates and share the same

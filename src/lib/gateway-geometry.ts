@@ -276,6 +276,42 @@ export function validFootprint(geometry: EditableGeometry): boolean {
   return true;
 }
 
+/**
+ * Why the OSM node now at `node` must stay in the data, or null when nothing
+ * outside `owners` refers to it (or no upstream node is there at all, as for a
+ * vertex drawn in this session). Tags, another loaded way, and a pending move
+ * or merge each keep it.
+ */
+export function upstreamNodeKeepReason(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  node: string,
+  owners: string[],
+): string | null {
+  const movedNodes = Object.values(before.geometryEdits).flatMap((edit) => edit.movedNodes ?? []);
+  const upstream = buildNodeIndex(features);
+  for (const existing of upstream.byId.values()) {
+    const moves = movedNodes.filter(
+      (move) =>
+        move.nodeId === existing.id ||
+        (move.nodeId === undefined &&
+          coordinateKey(move.from) === coordinateKey(existing.coordinates)),
+    );
+    const occupiesNode = moves.length
+      ? moves.some((move) => coordinateKey(move.to) === node)
+      : node === coordinateKey(existing.coordinates);
+    const mergeTarget = movedNodes.some(
+      (move) => move.targetNodeId === existing.id && coordinateKey(move.to) === node,
+    );
+    if (!occupiesNode && !mergeTarget) continue;
+    if (Object.keys(existing.tags).length) return "This OSM node has tags and must be kept.";
+    if (existing.ownerIds.some((id) => !owners.includes(id)))
+      return "Another OSM way also uses this node.";
+    if (moves.length || mergeTarget) return "This OSM node has a pending move or merge.";
+  }
+  return null;
+}
+
 /** Remove one way reference. The upload planner never deletes the upstream node itself. */
 export function deleteOutlineNode(
   features: FeatureCollection,
@@ -303,27 +339,8 @@ export function deleteOutlineNode(
       }
   }
 
-  const movedNodes = Object.values(before.geometryEdits).flatMap((edit) => edit.movedNodes ?? []);
-  const upstream = buildNodeIndex(features);
-  for (const existing of upstream.byId.values()) {
-    const moves = movedNodes.filter(
-      (move) =>
-        move.nodeId === existing.id ||
-        (move.nodeId === undefined &&
-          coordinateKey(move.from) === coordinateKey(existing.coordinates)),
-    );
-    const occupiesNode = moves.length
-      ? moves.some((move) => coordinateKey(move.to) === node)
-      : node === coordinateKey(existing.coordinates);
-    const mergeTarget = movedNodes.some(
-      (move) => move.targetNodeId === existing.id && coordinateKey(move.to) === node,
-    );
-    if (!occupiesNode && !mergeTarget) continue;
-    if (Object.keys(existing.tags).length) throw Error("This OSM node has tags and must be kept.");
-    if (existing.ownerIds.some((id) => id !== target.id))
-      throw Error("Another OSM way also uses this node.");
-    if (moves.length || mergeTarget) throw Error("This OSM node has a pending move or merge.");
-  }
+  const kept = upstreamNodeKeepReason(features, before, node, [target.id]);
+  if (kept) throw Error(kept);
 
   const geometry = removeGeometryRingNode(
     geometries[target.id],

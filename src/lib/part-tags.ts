@@ -1,4 +1,4 @@
-import type { BuildingProperties } from "./buildings";
+import { tagsOf, type BuildingProperties } from "./buildings";
 
 /** roof:shape values the renderer models and the inspector offers. */
 export const ROOF_SHAPES = [
@@ -21,19 +21,13 @@ export const PART_ROOF_KEYS = [
   "roof:height",
 ] as const;
 
-function rawTags(properties: BuildingProperties): Record<string, string> {
-  return properties.tags && typeof properties.tags === "object"
-    ? { ...(properties.tags as Record<string, string>) }
-    : {};
-}
-
 /**
  * A generic region has no differences from its parent yet. Height is the one
  * value every generated part carries explicitly; other parent values remain
  * effective defaults in the editor instead of duplicated OSM tags.
  */
 export function inheritedPartTags(parent: BuildingProperties): Record<string, string> {
-  const height = rawTags(parent).height;
+  const height = tagsOf(parent).height;
   return {
     "building:part": "yes",
     ...(height === undefined ? {} : { height }),
@@ -41,7 +35,7 @@ export function inheritedPartTags(parent: BuildingProperties): Record<string, st
 }
 
 function explicitRoofTags(parent: BuildingProperties): Record<string, string> {
-  const tags = rawTags(parent);
+  const tags = tagsOf(parent);
   return Object.fromEntries(PART_ROOF_KEYS.flatMap((key) => (tags[key] ? [[key, tags[key]]] : [])));
 }
 
@@ -52,7 +46,7 @@ export function firstPartTags(parent: BuildingProperties): Record<string, string
 
 /** A closed-loop tower starts at the same explicit vertical extent as its parent. */
 export function inheritedTowerPartTags(parent: BuildingProperties): Record<string, string> {
-  const { height, min_height } = rawTags(parent);
+  const { height, min_height } = tagsOf(parent);
   return {
     "building:part": "yes",
     ...(height === undefined ? {} : { height }),
@@ -70,8 +64,8 @@ export function copiedPartTags(
   properties: BuildingProperties,
   parent: BuildingProperties,
 ): Record<string, string> {
-  const tags = rawTags(properties);
-  const parentTags = rawTags(parent);
+  const tags = tagsOf(properties);
+  const parentTags = tagsOf(parent);
   for (const [key, value] of Object.entries(tags)) {
     if (key !== "building:part" && key !== "height" && parentTags[key] === value) delete tags[key];
   }

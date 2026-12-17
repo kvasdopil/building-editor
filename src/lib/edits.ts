@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeatureCollection } from "geojson";
-import type {
-  BuildingElement,
-  BuildingProperties,
-  BuildingSelection,
-  BuildingWithParts,
+import {
+  tagsOf,
+  type BuildingElement,
+  type BuildingProperties,
+  type BuildingSelection,
+  type BuildingWithParts,
 } from "./buildings";
 import type { CreatedPartMap, GeometryEditMap } from "./geometry-edits";
 import { EDIT_STORE, GEOMETRY_STORE, idbClear, idbDelete, idbEntries, idbGet, idbPut } from "./idb";
@@ -55,8 +56,7 @@ function applyEditToProperties(
 ): BuildingProperties {
   if (!edit || Object.keys(edit.changed).length === 0) return properties;
 
-  const rawTags = (properties.tags ?? {}) as Record<string, string>;
-  const tags = { ...rawTags, ...edit.changed };
+  const tags = { ...tagsOf(properties), ...edit.changed };
   const role = properties.role === "part" ? "part" : "building";
 
   return {

@@ -20,6 +20,7 @@ Related documents:
 - `roof:shape` is read from what the roof does where it meets each stretch of wall — falling over it, running along it as a gable end, or climbing away from it as the high side of a single pitch — weighted by wall length.
 - Every suggestion carries an **error**: the roof those tags describe is built with the app's own `roofSurface()` and measured against the **survey returns inside the element**, as the mean distance over the closest-fitting 90%. Not against the fitted cells, which the first version did. The panel shows it beside `roof:shape` together with the same measurement for the element's current tags, and applies the whole combination in one press.
 - That error chooses **`roof:height` and nothing else**: every half-metre rise from 0.5 m up to the smaller of six tenths of the building and 8 m is tried against the points, with no condition on the roof already fitting, and the closest one is offered. The measured ridge always stands as `height`, and the walls always decide the shape.
+- For a skillion the advice also reports `direction`, the cells' mean downslope bearing, which its error is measured with. The gateway's `fit_tags` and `compare_models` autosuggest score a skillion with it only where no `roof:direction` is mapped: a mapped slope is the mapper's reading and is kept (on way/1595097569 the mapped 218° beat the measured 171° on median, lost on p90). The panel's advice rows do not offer it yet.
 
 ## Why
 

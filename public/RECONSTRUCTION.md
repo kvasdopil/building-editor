@@ -46,6 +46,8 @@ check the tower count and courtyard evidence without changing the map.
 5. **Propose the simplest faithful parts.** Follow the modelling rules below.
    Start with the ground footprint, then add supported upper volumes. Use one
    operation list with named references so geometry and tags undo together.
+   For heights and roof rise, start from `fit_tags(...).recommended`: the value the
+   side panel suggests, read at the ridge, scored with ready `operations`.
    Constrain `fit_tags` to plausible shapes and dimensions. For a proposed split,
    pass `operations` and `parts: ["$west", "$east"]` using the names bound by the
    cut. Review each fit and evaluate the returned combined operations together.
@@ -250,7 +252,8 @@ async function previewFit(bbox, building, part) {
     step: 0.5,
     top: 3,
   });
-  const batches = [{ building, revision, operations: fit.candidates[0].operations }];
+  const choice = fit.recommended ?? fit.candidates[0];
+  const batches = [{ building, revision, operations: choice.operations }];
   const score = await api.evaluate_area({ bbox, batches });
   const comparison = await api.compare_models(batches[0]);
   return { fit, batches, score, comparison };
@@ -295,7 +298,8 @@ renderer picks a tilted axis. Report any remaining mismatch.
 
 Use fresh IDs and the latest revision. These repairs work on draft parts from previous
 transactions. For a wrong partition, preview `{action: "merge_parts", ids: [a,b], keep: a}`
-and keep the tags of the surviving part. For a separate tower, use
+and keep the tags of the surviving part. Merging the two halves of a cut back removes the
+cut's untagged straight-line nodes, so the parent outline is left as OSM has it. For a separate tower, use
 `{action: "remove_part", id}`. To redraw one local part use
 `{action: "reshape_part", id, geometry}`. Check gaps and shared edges after reshaping.
 When asked to start over on one building, use `revert_building({building, revision})`.

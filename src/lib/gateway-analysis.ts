@@ -62,11 +62,17 @@ export async function fitProposal(
       signal,
       known,
     );
-    const candidates = result.candidates.map((c) => {
+    const staged = <T extends { tags: Record<string, string> }>(c: T) => {
       const tags: GatewayOperation = { action: "set_tags", id: targets[i], tags: c.tags };
       return { ...c, operations: parts ? [tags] : [...operations, tags] };
+    };
+    const { recommended } = result;
+    fits.push({
+      ...result,
+      part: targets[i],
+      recommended: recommended && staged(recommended),
+      candidates: result.candidates.map(staged),
     });
-    fits.push({ ...result, part: targets[i], candidates });
   }
   // Staging only validates the combined operations; it throws if they cannot apply.
   if (!parts) {
@@ -103,18 +109,22 @@ export async function compareModels(context: Analysis) {
   if (!grid) throw Error("No usable LiDAR grid.");
   await initializeHippedRoofGeometry();
   const targets = model.parts.length ? model.parts : [model.building];
-  const recommendations = targets.map(({ id, polygons }) => {
+  const recommendations = targets.map(({ id, polygons, properties }) => {
     signal.throwIfAborted();
     const advice = roofAdviceFor(grid, polygons, {})?.recommended;
-    return { id, advice: advice ?? null };
+    return { id, advice: advice ?? null, mapped: properties.roof_direction };
   });
   const edits = Object.fromEntries(
-    recommendations.flatMap(({ id, advice }) => {
+    recommendations.flatMap(({ id, advice, mapped }) => {
       if (!advice) return [];
       const changed: Record<string, string> = { height: advice.height };
       if (advice.shape) {
         changed["roof:shape"] = advice.shape;
         changed["roof:height"] = advice.roofHeight ?? "";
+        // As fit_tags scores it: a skillion keeps a mapped slope untouched, else takes the
+        // measured one; any other shape goes without.
+        if (advice.shape !== "skillion") changed["roof:direction"] = "";
+        else if (!mapped?.trim()) changed["roof:direction"] = advice.direction ?? "";
       }
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
@@ -156,7 +166,7 @@ export async function compareModels(context: Analysis) {
     current: current.score,
     autosuggest: autosuggest.score,
     proposed: proposed.score,
-    recommendations,
+    recommendations: recommendations.map(({ id, advice }) => ({ id, advice })),
     improvementPercent: {
       vsCurrent: improvement(current, proposed),
       vsAutosuggest: improvement(autosuggest, proposed),
