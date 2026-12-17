@@ -1131,6 +1131,30 @@ it. Deletion removes the way's reference and retains the OSM node. The editor ke
 nodes shared by loaded ways or rings, pending OSM moves and merges, and relation-member anchors.
 It also preserves simple rings with at least three vertices and the containment of their holes.
 
+To merge two parts, select one, hover the wall it shares with exactly one other part, and press
+Delete or Alt/Option-click the wall (`lib/merge-parts.ts`). At least one of the two must be a part
+drawn in this session (`way/-N`). The drawn part is removed and the other part takes its
+footprint. If both are drawn, the selected part stays. The surviving part keeps its own tags.
+The removed part's tags and pending tag edits are discarded. The whole contiguous run of nodes
+the two parts share is deleted, not only the hovered segment. The run's interior nodes always
+leave the merged outline; its two ends leave it only where they become straight-line points.
+Each node in the run is also removed from every other footprint that uses it, unless one of these
+applies:
+
+- an OSM node there has tags, belongs to another loaded way, or has a pending move or merge
+- in some footprint the node is a real corner, not a point on a straight line between its
+  neighbours (within 5 cm)
+
+A node kept by these rules stays in every other footprint that uses it, and a kept end also stays
+in the merged outline, so shared corners keep the parts joined. As with node deletion, an OSM node whose last reference is removed stays in OSM.
+The upload does not delete it. When an existing footprint ends up exactly as OSM has it,
+regardless of ring start or winding, its override is dropped. Slicing and then merging back
+therefore leaves no pending change on the existing ways. The merge is one undo step, labelled
+"Merge parts". Two parts that both exist in OSM cannot be merged, because merging would mean
+deleting an upstream way. The gateway's `merge_parts` operation does not use this path: it unions
+the footprints and keeps the former wall's nodes as vertices, so a slice merged back by an agent
+still leaves those nodes and a pending outline change.
+
 A shared part wall slides along its normal. The ends slide where they meet straight stretches
 of the pair's combined perimeter. Both sides receive the same coordinates and share the same
 OSM node identities. The editor checks the pair for changed coverage or new overlaps and checks

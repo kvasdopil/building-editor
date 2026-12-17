@@ -23,6 +23,7 @@ import { ChangesSidebar } from "./ChangesSidebar";
 import { useAiGateway } from "@/lib/use-ai-gateway";
 import { gatewayRevision, planGatewayBatch } from "@/lib/gateway-edits";
 import { deleteOutlineNode, edgeId, metricFrame } from "@/lib/gateway-geometry";
+import { mergePartsAcrossEdge } from "@/lib/merge-parts";
 import { movePartBoundary, partAcrossEdge, preparePartBoundary } from "@/lib/part-boundary";
 import { SubmitDialog } from "./SubmitDialog";
 import {
@@ -891,6 +892,21 @@ function withinEdgeHandle(
 ): boolean {
   const point = map.project(midpoint);
   return Math.hypot(click.x - point.x, click.y - point.y) <= EDGE_HANDLE_PIXELS;
+}
+
+/** The two corners of a selected footprint's segment. */
+function selectionEdge(
+  selection: BuildingSelection,
+  segment: SelectionSegment | null,
+): [LngLat, LngLat] | null {
+  if (!segment) return null;
+  const footprint = selection.selected.polygons[segment.polygonIndex];
+  const ring = footprint && [footprint.outer, ...footprint.holes][segment.ringIndex];
+  if (!ring) return null;
+  const nodes = openRing(ring);
+  const start = nodes[segment.segmentIndex];
+  const end = nodes[(segment.segmentIndex + 1) % nodes.length];
+  return start && end ? [start, end] : null;
 }
 
 /** The stretch of wall a midpoint handle belongs to, and the line it moves on. */
@@ -2184,7 +2200,7 @@ export function MapView() {
     ready: edits.ready && geometryReady,
     apply: applyHistoryState,
   });
-  const { clear: clearEditHistory } = editHistory;
+  const { clear: clearEditHistory, labelNext: labelNextEdit } = editHistory;
   const geometryRevertReason = editHistory.geometryRevertReason;
   const acceptGeometryTransaction = useCallback(
     (nextGeometryEdits: GeometryEditMap, nextCreatedParts: CreatedPartMap) => {
@@ -3680,6 +3696,8 @@ export function MapView() {
       }, 0);
     };
     let hoveredNode: LngLat | null = null;
+    /** The wall under the pointer when no corner is, which Delete merges away. */
+    let hoveredEdge: [LngLat, LngLat] | null = null;
     const draftState = () => ({
       edits: editsRef.current,
       geometryEdits: geometryEditsRef.current,
@@ -4109,13 +4127,44 @@ export function MapView() {
         setNotice(error instanceof Error ? error.message : "Could not delete the node.");
       }
     };
+    const isPart = selection.selected.properties.role === "part";
+    const mergeAcross = (edge: [LngLat, LngLat]) => {
+      try {
+        const merge = mergePartsAcrossEdge(
+          liveFeaturesRef.current,
+          draftState(),
+          selection.selected.id,
+          edge,
+        );
+        labelNextEdit("Merge parts", merge.state);
+        applyHistoryState(merge.state);
+        setSelection(
+          selectFromLocalGeometry(
+            liveFeaturesRef.current,
+            merge.survivor,
+            merge.state.geometryEdits,
+            merge.state.createdParts,
+          ),
+        );
+        hoveredEdge = null;
+        setEdgeHover(null);
+        setNotice(
+          `Merged ${merge.absorbed} into ${merge.survivor}` +
+            (merge.removedNodes
+              ? `; ${merge.removedNodes} stray ${merge.removedNodes === 1 ? "node" : "nodes"} removed`
+              : ""),
+        );
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not merge the parts.");
+      }
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && (drag || edgeDrag)) {
         event.preventDefault();
         cancelDrag();
         return;
       }
-      if (event.key !== "Delete" || !hoveredNode || !canDeleteNode()) return;
+      if (event.key !== "Delete" || (!hoveredNode && !hoveredEdge) || !canDeleteNode()) return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -4123,7 +4172,8 @@ export function MapView() {
       )
         return;
       event.preventDefault();
-      deleteNode(hoveredNode);
+      if (hoveredNode) deleteNode(hoveredNode);
+      else if (hoveredEdge) mergeAcross(hoveredEdge);
     };
 
     const onMouseDown = (event: MapMouseEvent) => {
@@ -4141,6 +4191,15 @@ export function MapView() {
         window.addEventListener("mouseup", suppressNextSelectionClick, { once: true });
         deleteNode(handle.coordinates);
         return;
+      }
+      if (!handle && isPart && event.originalEvent.altKey && canDeleteNode()) {
+        const edge = selectionEdge(selection, nearestSelectionSegment(map, selection, event.point));
+        if (edge) {
+          event.preventDefault();
+          window.addEventListener("mouseup", suppressNextSelectionClick, { once: true });
+          mergeAcross(edge);
+          return;
+        }
       }
 
       // A midpoint handle moves the whole wall it belongs to. Corner handles
@@ -4299,6 +4358,8 @@ export function MapView() {
           layers: ["live-building-fill", "live-part-fill"],
         }).length > 0;
       hoveredNode = handle?.coordinates ?? null;
+      // Only a part merges across a wall; Delete over the building outline stays a no-op.
+      hoveredEdge = isPart ? selectionEdge(selection, segment) : null;
       setNodeHover(hoveredNode);
       // The highlight is the whole affordance: it shows up exactly where a
       // press would take the wall, and nowhere else.
@@ -4312,6 +4373,7 @@ export function MapView() {
 
     const clearNodeHover = () => {
       hoveredNode = null;
+      hoveredEdge = null;
       if (drag || edgeDrag) return;
       setNodeHover(null);
       setEdgeHover(null);
@@ -4358,6 +4420,7 @@ export function MapView() {
     applyHistoryState,
     cutHoleActive,
     editHistory.grouping,
+    labelNextEdit,
     live,
     lod1Match,
     lod1Visible,

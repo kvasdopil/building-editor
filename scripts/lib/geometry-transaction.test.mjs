@@ -3,7 +3,7 @@ import { register } from "node:module";
 import test from "node:test";
 
 register("./ts-hooks.mjs", import.meta.url);
-const { planGeometryGesture, planSliceGeometry, geometryTransactionIssue } =
+const { planGeometryGesture, geometryTransactionIssue } =
   await import("../../src/lib/geometry-transaction.ts");
 const {
   recordNodeMoves,
@@ -18,8 +18,7 @@ const { appendHistory, historyStateAt, geometryRevertReason } =
   await import("../../src/lib/edit-history.ts");
 const { buildChangeset } = await import("../../src/lib/osm/changeset.ts");
 const { normalizeOsmTags } = await import("../../src/lib/osm/parse.ts");
-const { selectFromOsm } = await import("../../src/lib/osm/select.ts");
-const { sliceBuilding } = await import("../../src/lib/slice.ts");
+const { sliceDraft } = await import("./slice-fixture.mjs");
 const { coordinateKey } = await import("../../src/lib/osm/precision.ts");
 
 // Synthetic member topology, not a downloaded copy of the reported relation.
@@ -90,28 +89,11 @@ function drag(features, state, from, to, only) {
     ...planGeometryGesture({ features, ...state, geometries, moves: [{ from, to }] }),
   };
 }
-function slice(features, state) {
-  const selection = selectFromOsm(
-    applyGeometryEdits(features, state.geometryEdits, state.createdParts),
-    "relation/1",
-  );
-  const result = sliceBuilding(
-    selection.building,
-    selection.parts,
-    [
-      [0.0005, 0],
-      [0.0005, 0.001],
-    ],
-    false,
-  );
-  assert.ok(result, "slice must partition the fixture");
-  const planned = planSliceGeometry(state, selection.building, selection.parts, result, 1);
-  return {
-    edits: state.edits,
-    geometryEdits: planned.geometryEdits,
-    createdParts: planned.createdParts,
-  };
-}
+const slice = (features, state) =>
+  sliceDraft(features, state, "relation/1", [
+    [0.0005, 0],
+    [0.0005, 0.001],
+  ]);
 
 test("projection round-off does not split a shared vertex or its move chain", () => {
   const from = [0.001, 0.001];

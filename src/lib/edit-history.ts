@@ -56,12 +56,13 @@ export function appendHistory(
   after: MaterializedEditState,
   id = crypto.randomUUID(),
   createdAt = Date.now(),
+  label?: string,
 ): EditHistoryDocument {
   const before = historyStateAt(document, document.cursor);
   if (serialized(before) === serialized(after)) return document;
   const entry: EditHistoryEntry = {
     id,
-    label: describeEdit(before, after),
+    label: label ?? describeEdit(before, after),
     createdAt,
     before,
     after,
@@ -180,6 +181,8 @@ export function useEditHistory({
     ending: boolean;
   } | null>(null);
   const [grouping, setGrouping] = useState(false);
+  /** A name for the next recorded step that its state change alone cannot tell. */
+  const nextLabelRef = useRef<{ label: string; after: string } | null>(null);
   currentRef.current = current;
   documentRef.current = document;
 
@@ -260,7 +263,17 @@ export function useEditHistory({
       return;
     }
 
-    persist(appendHistory(active, current));
+    const named = nextLabelRef.current;
+    nextLabelRef.current = null;
+    persist(
+      appendHistory(
+        active,
+        current,
+        undefined,
+        undefined,
+        named?.after === encoded ? named.label : undefined,
+      ),
+    );
   }, [current, persist, ready]);
 
   const moveTo = useCallback(
@@ -315,6 +328,11 @@ export function useEditHistory({
     });
   }, []);
 
+  /** Name the step that will record `after`, e.g. "Merge parts". */
+  const labelNext = useCallback((label: string, after: MaterializedEditState) => {
+    nextLabelRef.current = { label, after: serialized(after) };
+  }, []);
+
   return useMemo(
     () => ({
       ready: document !== null,
@@ -330,10 +348,11 @@ export function useEditHistory({
       redo: () => moveTo((documentRef.current?.cursor ?? 0) + 1),
       beginGroup,
       endGroup,
+      labelNext,
       clear,
       geometryRevertReason: (entity: string) =>
         geometryRevertReason(documentRef.current, currentRef.current, entity),
     }),
-    [beginGroup, clear, document, endGroup, grouping, moveTo],
+    [beginGroup, clear, document, endGroup, grouping, labelNext, moveTo],
   );
 }
