@@ -627,7 +627,13 @@ export interface RoofReading {
   /** Fitted cells the reading was taken from. */
   cells: number;
   /** The whole recommendation, whether or not OSM already agrees with it. */
-  recommended: { height: string; roofHeight?: string; shape: string };
+  recommended: {
+    height: string;
+    roofHeight?: string;
+    shape: string;
+    /** A skillion's measured downslope bearing, degrees from north, as `roof:direction` takes it. */
+    direction?: string;
+  };
   /** The building's height above its own ground, metres — the scale a miss is worth reading against. */
   scale: number;
   /** Mean distance from the points to the recommended roof, metres. */
@@ -795,6 +801,8 @@ export function roofAdviceFor(
       height: formatHeight(advisedTop - grid.ground),
       roofHeight: offerRise ? formatHeight(advisedTop - advisedEaves) : undefined,
       shape,
+      direction:
+        shape === "skillion" ? String(Math.round(downslopeBearing(cells)) % 360) : undefined,
     },
     scale: advisedTop - grid.ground,
     miss,

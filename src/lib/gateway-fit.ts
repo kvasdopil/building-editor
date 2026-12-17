@@ -140,7 +140,12 @@ export async function fitTags(
     };
     if (orientation || target.properties.roof_orientation)
       tags["roof:orientation"] = orientation ?? "";
-    if (target.properties.roof_direction) tags["roof:direction"] = "";
+    // A skillion falls one way: score it toward the slope the laser measured, or the
+    // mapped one. Any other shape has no use for a direction.
+    if (shape === "skillion") {
+      const direction = advice?.direction ?? target.properties.roof_direction;
+      if (direction) tags["roof:direction"] = direction;
+    } else if (target.properties.roof_direction) tags["roof:direction"] = "";
     const trial = applyEditsToBuilding(model, {
       ...(part === building ? {} : { [building]: edit({ "roof:shape": "" }) }),
       [part]: edit(tags),

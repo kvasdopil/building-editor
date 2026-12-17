@@ -459,6 +459,41 @@ test("dry-run scoring distinguishes a rendered gable from a flat roof over the s
     new AbortController().signal,
   );
   assert.deepEqual(narrow.recommended.tags, wide.recommended.tags);
+  // A single pitch falling to the south: the skillion is scored toward the measured slope.
+  const pitched = dense.map(([lon, lat, z, cls]) => [
+    lon,
+    lat,
+    cls ? z : 25 + 14 * (lat / 0.0004),
+    cls,
+  ]);
+  const leaning = { ...survey, z: Float32Array.from(pitched, (p) => p[2]) };
+  const lean = await fitTags(
+    flat,
+    leaning,
+    { building: "way/12", shapes: ["skillion"], step: 1, top: 1 },
+    new AbortController().signal,
+  );
+  assert.equal(lean.advice.shape, "skillion", JSON.stringify(lean.advice));
+  assert.ok(Math.abs(+lean.advice.direction - 180) <= 5, lean.advice.direction);
+  assert.equal(lean.recommended.tags["roof:direction"], lean.advice.direction);
+  const skillion = lean.candidates.find((c) => c.tags["roof:shape"] === "skillion");
+  assert.equal(skillion.tags["roof:direction"], lean.advice.direction);
+  // Facing the other way, the same roof misses by far more.
+  const facing = (direction) =>
+    evaluateGatewayModel(
+      group,
+      applyEditsToBuilding(group, {
+        "way/12": {
+          original: {},
+          changed: { ...lean.recommended.tags, "roof:direction": direction },
+          updatedAt: 0,
+        },
+      }),
+      leaning,
+      { includeImage: false },
+    );
+  const [toward, away] = await Promise.all([facing("180"), facing("0")]);
+  assert.ok(toward.medianErrorM < away.medianErrorM - 2, JSON.stringify([toward, away]));
   assert.equal(flat.building.properties.tags["roof:shape"], "flat");
   await assert.rejects(
     fitTags(flat, cloud, { ...input, step: 0 }, new AbortController().signal),

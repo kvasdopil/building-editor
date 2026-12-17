@@ -121,6 +121,8 @@ export async function compareModels(context: Analysis) {
       if (advice.shape) {
         changed["roof:shape"] = advice.shape;
         changed["roof:height"] = advice.roofHeight ?? "";
+        // As fit_tags scores it: a skillion toward the measured slope, any other shape without one.
+        changed["roof:direction"] = advice.direction ?? "";
       }
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
