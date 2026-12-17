@@ -548,7 +548,8 @@ A hipped roof uses the footprint's interior straight skeleton. Every outer and h
 moves inward at the same rate; edge-collapse and split events form the hips, ridges and valleys, so
 concave L-, H- and T-shaped footprints remain one continuous equal-pitch roof rather than a collection
 of rectangular roofs. The skeleton's propagation time becomes elevation from the eaves to the tagged
-`roof:height`, and each skeleton face is triangulated independently to retain hard facet creases. The
+`roof:height`. Each skeleton face keeps vertices of its own to retain hard facet creases, but the
+faces are assembled into one sealed sheet first (see below). The
 CGAL/Wasm engine initializes once when the 3D viewer mounts. Until it is ready, or whenever a weakly
 simple skeleton cannot be constructed, the same footprint uses the existing pyramidal roof as a safe
 fallback instead of disappearing.
@@ -581,16 +582,39 @@ bounding-rectangle ridge spans the empty notch and runs across the wings rather 
 walls a gable replaces are read from the skeleton itself: a face that collapses to a point at half
 its own edge's length is where a hip end would sit, and measuring that apex against the edge rather
 than against the whole roof is what separates a narrow wing from a shallow bay window. Those walls
-are pushed outward along their own normals before the skeleton is built, so their hip faces land
-outside the outline; clipping the lifted skeleton back to the outline then cuts the ridge vertically
-at each of them, which is what a gable is. Moving a wall away never changes propagation time inside
-the outline, so the pitch is the one the tagged `roof:height` implies, identical to the hipped
-roof's. Every wing therefore carries the ridge to its own end wall at one equal pitch. A gambrel
+are pushed outward before the skeleton is built, their two corners sliding along the neighbouring
+walls' own lines, so their hip faces land outside the outline; clipping the lifted skeleton back to
+the outline then cuts the ridge vertically at each of them, which is what a gable is. Every other
+wall keeps its line, so moving a capped wall away never changes propagation time inside the
+outline, and the pitch is the one the tagged `roof:height` implies, identical to the hipped roof's:
+a gabled roof never dips below the hipped roof on the same outline, and covers all of it. A capped
+wall whose neighbour does not lead away from the outline (its direction more than 60° from the
+cap's outward normal) is a kink in a long side rather than a wing end, and keeps its hip; neighbours that
+close in on each other before the offset end the wing in one point; a pushed outline that would
+cross itself falls back to the bounding-rectangle sweep. Every wing therefore carries the ridge to its own end wall at one equal pitch. A gambrel
 keeps its 15° panel rotation, but measures the break from the eaves against the outline's inradius
 rather than a rectangle's half width, so the break wraps every wing at a single height; each
 skeleton face is split along that break to keep it a hard crease, and the gable end walls inherit
 the split. The skeleton comes from the frame footprints and is clipped to the rendered ones, so a
 part sharing its outline's roof still lands on that outline's ridge.
+
+Every skeleton roof — hipped, mansard, and the concave gabled and gambrel ones — is one sealed
+sheet: each interior edge belongs to exactly two triangles running it in opposite directions, each
+footprint edge to one, no corner sits on the middle of another triangle's edge, no corner pinches
+two fans of faces together, and no triangles overlap. The engine reports corners in single
+precision and crowds several events into one spot on near-regular outlines, so faces built one at a
+time would leave zero-area triangles and T-junctions that a consumer closing the roof into a solid
+(Mapgen's 3D print) reads as cracks. Corners closer than 3×10⁻⁴ of the footprint's bounding-box
+diagonal (7 mm across a 20 m building) are welded, lowest first so eaves corners stay where the
+footprint puts them; every face is given each corner lying on its edges; corners on a straight run
+are left out of the triangulation and fanned back in; a sliver's long edge is flipped when that
+thickens it; and a needle's short edge is collapsed, never moving a corner that lies on the
+footprint. A face with area that still cannot be triangulated makes the whole roof fall back (to the
+pyramid for hipped and mansard, to the bounding-rectangle sweep for gabled and gambrel) rather than
+render with a hole. The mansard break is cut once per shared edge,
+so both triangles on it meet at the same point. A facet plane is read through its widest triple of
+skeleton corners, so single-precision corners do not tilt it. `scripts/lib/roof-sheet.test.mjs`
+checks this on the Stockholm buildings that printed flat.
 
 `roof:orientation=across` names a rectangle's shorter edge, which a branched ridge has not got, so
 an outline tagged `across` keeps the bounding-rectangle sweep. So does an outline with no capped

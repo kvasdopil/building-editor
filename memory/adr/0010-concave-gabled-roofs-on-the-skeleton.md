@@ -22,9 +22,16 @@ Related documents:
   collapses to a point at half its own edge's length is where a hip end would sit. The apex is
   measured against that edge rather than against the whole roof, which is what separates a narrow
   wing from a shallow bay window.
-- Those walls are suppressed by pushing them outward along their own normals before the skeleton is
-  built, so their hip faces land outside the outline. Clipping the lifted skeleton back to the
-  outline then cuts the ridge vertically at each of them.
+- Those walls are suppressed by pushing them outward before the skeleton is built, their corners
+  sliding along the neighbouring walls' own lines, so their hip faces land outside the outline.
+  Clipping the lifted skeleton back to the outline then cuts the ridge vertically at each of them.
+  (Amended 2026-12-17: the corners first moved along the cap's normal, which turns any neighbour
+  not square to the cap. On Stockholm's way/1594725395 that tilted a side wall's slope and pulled
+  it inside the outline, leaving a corner of the footprint without roof; the gable dipped up to 3 m
+  below the hipped roof. A cap whose neighbour does not lead away from the outline, more than 60°
+  from the cap's outward normal, is now not a wing end and keeps its hip. Neighbours that close in on
+  each other before the offset end the wing in one point, and a pushed outline that would cross
+  itself falls back to the bounding-rectangle sweep.)
 - Propagation time is normalized against the **unsuppressed** skeleton's maximum, so the pitch
   matches the hipped roof's for the same `roof:height`.
 - A gambrel's break is measured from the eaves against the outline's inradius instead of a
@@ -44,7 +51,8 @@ Related documents:
 - Hipped, gabled and gambrel differ only in two knobs — which walls are suppressed, and the height
   ramp. Building them from one skeleton makes that explicit instead of keeping two unrelated
   constructions, and it is why gambrel needed no new plan geometry, only a piecewise ramp.
-- Suppressing a wall by moving it outward reproduces an infinitely weighted skeleton edge. CGAL
+- Suppressing a wall by moving it outward, with every other wall kept on its line, reproduces an
+  infinitely weighted skeleton edge. CGAL
   supports weighted skeletons but the `straight-skeleton` Wasm binding exposes coordinates only, and
   moving a wall away provably cannot change propagation time inside the outline.
 - The break wrapping every wing at one height is how a gambrel is actually framed, and it falls out

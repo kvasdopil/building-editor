@@ -45,3 +45,7 @@ Related documents:
 - [0015 - Reconstruction tools use the editor's local draft](0015-local-reconstruction.md):
   Keeps browser tools on the editor's undo path and uses rendered roofs for dry runs.
   Read before changing agent instructions, revision checks, batch references or model scoring.
+- [0016 - Skeleton roofs are assembled into one sealed sheet](0016-skeleton-roofs-are-one-sealed-sheet.md):
+  Why hipped, mansard and concave gabled and gambrel faces are welded and re-triangulated together at
+  a footprint-relative tolerance, so the roof closes into a solid for Mapgen's 3D print. Read this
+  before changing how skeleton faces become triangles.

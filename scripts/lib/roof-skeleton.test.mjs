@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
+import { heightAt } from "./roof-sheet.mjs";
 
 // The CGAL/Wasm skeleton is built for the browser and refuses to load without
 // these; the renderer supplies them natively. Set before importing the module.
@@ -59,32 +60,6 @@ const withoutEngine = {
 };
 
 const engineReady = await initializeHippedRoofGeometry();
-
-/** Roof height at a plan position, read off the built triangles. */
-function heightAt(surface, [x, y]) {
-  const { positions, indices } = surface;
-  const count = indices ? indices.length : positions.length / 3;
-  let best = null;
-  for (let i = 0; i < count; i += 3) {
-    const at = (offset) => (indices ? indices[i + offset] : i + offset) * 3;
-    const [a, b, c] = [at(0), at(1), at(2)];
-    const corner = (index) => [positions[index], positions[index + 2]];
-    const [ax, ay] = corner(a);
-    const [bx, by] = corner(b);
-    const [cx, cy] = corner(c);
-    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (Math.abs(area) < 1e-12) continue;
-    const u = ((x - ax) * (cy - ay) - (y - ay) * (cx - ax)) / area;
-    const v = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / area;
-    if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
-    const height =
-      positions[a + 1] +
-      u * (positions[b + 1] - positions[a + 1]) +
-      v * (positions[c + 1] - positions[a + 1]);
-    best = Math.max(best ?? height, height);
-  }
-  return best;
-}
 
 test("the skeleton engine loads", () => {
   assert.equal(engineReady, true);
