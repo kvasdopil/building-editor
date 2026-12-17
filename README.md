@@ -200,7 +200,7 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   `visibleReturns` for occlusion. `recommended` is the side panel's own suggestion for the
   target, scored the same way and independent of the search ranges; prefer it for heights, as
   it reads the ridge. It is absent when the search finds no visible roof. Skillions are scored
-  toward the measured downslope bearing (`advice.direction`), else the mapped `roof:direction`. Supply draft operations to fit named outputs
+  toward the mapped `roof:direction`, left untouched, else the measured downslope bearing (`advice.direction`). Supply draft operations to fit named outputs
   such as `part: "$west"`. Single-target candidates include the staged operations.
   With `parts` (1–50 distinct targets), `fits` contains independent tag candidates.
   The top-level `operations` stages geometry once and adds each winner. Compare the

@@ -109,20 +109,22 @@ export async function compareModels(context: Analysis) {
   if (!grid) throw Error("No usable LiDAR grid.");
   await initializeHippedRoofGeometry();
   const targets = model.parts.length ? model.parts : [model.building];
-  const recommendations = targets.map(({ id, polygons }) => {
+  const recommendations = targets.map(({ id, polygons, properties }) => {
     signal.throwIfAborted();
     const advice = roofAdviceFor(grid, polygons, {})?.recommended;
-    return { id, advice: advice ?? null };
+    return { id, advice: advice ?? null, mapped: properties.roof_direction };
   });
   const edits = Object.fromEntries(
-    recommendations.flatMap(({ id, advice }) => {
+    recommendations.flatMap(({ id, advice, mapped }) => {
       if (!advice) return [];
       const changed: Record<string, string> = { height: advice.height };
       if (advice.shape) {
         changed["roof:shape"] = advice.shape;
         changed["roof:height"] = advice.roofHeight ?? "";
-        // As fit_tags scores it: a skillion toward the measured slope, any other shape without one.
-        changed["roof:direction"] = advice.direction ?? "";
+        // As fit_tags scores it: a skillion keeps a mapped slope untouched, else takes the
+        // measured one; any other shape goes without.
+        if (advice.shape !== "skillion") changed["roof:direction"] = "";
+        else if (!mapped?.trim()) changed["roof:direction"] = advice.direction ?? "";
       }
       return [[id, { original: {}, changed, updatedAt: 0 }]];
     }),
@@ -164,7 +166,7 @@ export async function compareModels(context: Analysis) {
     current: current.score,
     autosuggest: autosuggest.score,
     proposed: proposed.score,
-    recommendations,
+    recommendations: recommendations.map(({ id, advice }) => ({ id, advice })),
     improvementPercent: {
       vsCurrent: improvement(current, proposed),
       vsAutosuggest: improvement(autosuggest, proposed),

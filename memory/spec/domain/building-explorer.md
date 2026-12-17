@@ -1084,8 +1084,10 @@ scored like a ranked candidate and carrying its own operations. When the search 
 not depend on the search ranges. Agents
 start from it for heights: it reads the ridge, while ranked candidates minimise the typical miss
 and sit lower. It is absent when the panel has no recommendation. A skillion, recommended or
-searched, is scored falling toward the downslope bearing the laser measured (the advice's
-`direction`), else toward the mapped `roof:direction`; other shapes clear `roof:direction`.
+searched, is scored falling toward the mapped `roof:direction`, which its tags leave untouched
+(a compass name included), else toward the downslope bearing the laser measured (the advice's
+`direction`), which its tags then set; other shapes clear `roof:direction`. The same rule
+applies to `compare_models`' autosuggest.
 
 The [block tools](../../../README.md#block-surveys-and-fitting) work on a loaded
 box with up to 50 parents and recheck membership and revisions before returning.

@@ -478,6 +478,30 @@ test("dry-run scoring distinguishes a rendered gable from a flat roof over the s
   assert.equal(lean.recommended.tags["roof:direction"], lean.advice.direction);
   const skillion = lean.candidates.find((c) => c.tags["roof:shape"] === "skillion");
   assert.equal(skillion.tags["roof:direction"], lean.advice.direction);
+  // A mapped slope is kept: the laser's bearing only fills in a missing one.
+  const mapped = applyEditsToBuilding(flat, {
+    "way/12": { original: {}, changed: { "roof:direction": "200" }, updatedAt: 0 },
+  });
+  const kept = await fitTags(
+    mapped,
+    leaning,
+    { building: "way/12", shapes: ["skillion"], step: 1, top: 1 },
+    new AbortController().signal,
+  );
+  // The tags leave it alone, so the roof is scored as mapped and the operations never rewrite it.
+  assert.equal(kept.recommended.tags["roof:direction"], undefined);
+  assert.equal(kept.candidates[0].tags["roof:direction"], undefined);
+  assert.notEqual(kept.recommended.medianErrorM, lean.recommended.medianErrorM);
+  // A compass name the tools could not write is kept the same way.
+  const named = await fitTags(
+    applyEditsToBuilding(flat, {
+      "way/12": { original: {}, changed: { "roof:direction": "SSW" }, updatedAt: 0 },
+    }),
+    leaning,
+    { building: "way/12", shapes: ["skillion"], step: 1, top: 1 },
+    new AbortController().signal,
+  );
+  assert.equal(named.recommended.tags["roof:direction"], undefined);
   // Facing the other way, the same roof misses by far more.
   const facing = (direction) =>
     evaluateGatewayModel(
@@ -1081,6 +1105,7 @@ test("survey correction, parent ground and roof heights agree across the rendere
   assert.equal(area.buildings[0].p90ErrorM, 0);
   const comparison = await bridge.compare_models({ building });
   assert.equal(comparison.recommendations[0].advice.height, "12");
+  assert.deepEqual(Object.keys(comparison.recommendations[0]), ["id", "advice"]);
   assert.equal(comparison.current.p90ErrorM, 0);
   const fit = await bridge.fit_tags({ building, shapes: ["flat"], height: [9, 15] });
   assert.equal(fit.candidates[0].tags.height, "12");
