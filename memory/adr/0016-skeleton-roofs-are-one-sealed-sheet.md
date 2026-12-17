@@ -20,7 +20,9 @@ Related documents:
   corners within 3×10⁻⁴ of the footprint's bounding-box diagonal, lowest first, so eaves corners stay
   on the footprint. It then gives each face every corner lying on its edges, triangulates only the
   corners that shape a face and fans the rest back in, flips a sliver's long edge when that
-  thickens it, and collapses a needle's short edge.
+  thickens it, and collapses a needle's short edge, never moving a corner that lies on the
+  footprint. A face with area that cannot be triangulated fails the whole sheet, so the roof falls
+  back as it did before rather than rendering with a hole.
 - Faces still keep vertices of their own, so hips, valleys, ridges and profile breaks stay hard
   creases on screen. Only positions are shared, and they are bitwise equal wherever faces meet.
 - The mansard break is cut once per shared edge, from its two corners in a fixed order.

@@ -512,12 +512,16 @@ function shapingCorners(ring: number[], corners: SheetPoint[], tolerance: number
  * back to the triangle on whose edge it lies, fanning that triangle out from
  * its opposite corner. The face keeps every corner its neighbours share with it
  * without any triangle running three corners along one line.
+ *
+ * A face thinner than the tolerance has no shaping triangle and yields none.
+ * A face with area that still cannot be triangulated yields null, so the roof
+ * falls back rather than rendering with a hole.
  */
 function triangulateSheetFace(
   rings: number[][],
   corners: SheetPoint[],
   tolerance: number,
-): [number, number, number][] {
+): [number, number, number][] | null {
   const kept = rings.map((ring) => shapingCorners(ring, corners, tolerance));
   const shaped = rings.map((ring, ringIndex) => ring.filter((_, index) => kept[ringIndex][index]));
   if (shaped[0].length < 3) return [];
@@ -528,6 +532,8 @@ function triangulateSheetFace(
     shaped[0].map(toVector),
     holes.map((hole) => hole.map(toVector)),
   ).map(([first, second, third]) => [ids[first], ids[second], ids[third]]);
+  if (triangles.length === 0) return null;
+  let unplaced = false;
 
   rings.forEach((ring, ringIndex) => {
     if (shaped[ringIndex].length < 3) return;
@@ -547,9 +553,14 @@ function triangulateSheetFace(
       const owner = triangles.findIndex(
         (triangle) => triangle.includes(first) && triangle.includes(last),
       );
-      if (owner < 0) continue;
-      const opposite = triangles[owner].find((corner) => corner !== first && corner !== last);
-      if (opposite === undefined) continue;
+      const opposite =
+        owner < 0
+          ? undefined
+          : triangles[owner].find((corner) => corner !== first && corner !== last);
+      if (opposite === undefined) {
+        unplaced = true;
+        continue;
+      }
       const chain = [first, ...between, last];
       const fan = chain
         .slice(0, -1)
@@ -557,7 +568,7 @@ function triangulateSheetFace(
       triangles.splice(owner, 1, ...fan);
     }
   });
-  return withoutSlivers(triangles, corners, tolerance);
+  return unplaced ? null : withoutSlivers(triangles, corners, tolerance);
 }
 
 /** A triangle's smallest height in plan: its area over its longest edge. */
@@ -635,7 +646,11 @@ function withoutSlivers(
  * collapse needles. Each interior edge then belongs to exactly two triangles
  * and each footprint edge to one.
  */
-function roofSheet(faces: SheetPoint[][][], tolerance: number): RoofSheet {
+function roofSheet(
+  faces: SheetPoint[][][],
+  tolerance: number,
+  outline: Point2[][],
+): RoofSheet | null {
   const corners: SheetPoint[] = [];
   const cells = new Map<string, number[]>();
   const cell = (value: number) => Math.floor(value / tolerance);
@@ -666,21 +681,22 @@ function roofSheet(faces: SheetPoint[][][], tolerance: number): RoofSheet {
   // A needle — thinner than the tolerance, but with a short edge just past it,
   // as where several skeleton events crowd a near-regular tower's apex — has
   // no flip that thickens it. Collapse that short edge into its lower corner
-  // and assemble the faces again, until none is left. Eaves corners never
-  // move: they are where the footprint puts them.
+  // and assemble the faces again, until none is left. A corner on the
+  // footprint never moves, eaves and gable ends alike: others collapse into
+  // it, so the roof's edge stays on the walls.
   const alias = corners.map((_, index) => index);
   const resolve = (corner: number): number => {
     let current = corner;
     while (alias[current] !== current) current = alias[current];
     return current;
   };
-  const lowest = Math.min(...corners.map((corner) => corner[2]));
-  const onEaves = (corner: number) => corners[corner][2] <= lowest;
+  const onOutline = corners.map(([x, y]) => distanceToRings([x, y], outline) <= tolerance);
   let sheetFaces: SheetFace[] = [];
   for (let pass = 0; pass < SHEET_NEEDLE_PASSES; pass++) {
     const resolved = welded.map((rings) => rings.map((ring) => ring.map(resolve)));
     const live = [...new Set(resolved.flat(2))];
     sheetFaces = [];
+    let failed = false;
     resolved.forEach((rings, source) => {
       const holes = rings
         .slice(1)
@@ -696,11 +712,13 @@ function roofSheet(faces: SheetPoint[][][], tolerance: number): RoofSheet {
             ...(sheetFaces.some((face) => face.source === source) ? [] : holes),
           ];
           const triangles = triangulateSheetFace(loopRings, corners, tolerance);
-          if (triangles.length > 0) sheetFaces.push({ source, triangles, rings: loopRings });
+          if (!triangles) failed = true;
+          else if (triangles.length > 0) sheetFaces.push({ source, triangles, rings: loopRings });
         }
       }
     });
 
+    if (failed) return null;
     let collapsed = false;
     for (const face of sheetFaces) {
       for (const triangle of face.triangles) {
@@ -717,15 +735,18 @@ function roofSheet(faces: SheetPoint[][][], tolerance: number): RoofSheet {
         const shortest = edges.reduce((best, edge) => (edge.length < best.length ? edge : best));
         if (shortest.length > tolerance * SHEET_NEEDLE_EDGE_RATIO) continue;
         const [start, end] = [resolve(shortest.start), resolve(shortest.end)];
-        if (start === end || (onEaves(start) && onEaves(end))) continue;
-        const [keep, drop] = corners[start][2] <= corners[end][2] ? [start, end] : [end, start];
+        if (start === end || (onOutline[start] && onOutline[end])) continue;
+        const [keep, drop] =
+          onOutline[start] || (!onOutline[end] && corners[start][2] <= corners[end][2])
+            ? [start, end]
+            : [end, start];
         alias[drop] = keep;
         collapsed = true;
       }
     }
     if (!collapsed) break;
   }
-  return { corners, faces: sheetFaces };
+  return sheetFaces.length > 0 ? { corners, faces: sheetFaces } : null;
 }
 
 /** Footprint span times the sheet tolerance ratio, never zero. */
@@ -770,8 +791,8 @@ function straightSkeletonRoofSurface(
       }
       // The sheet's third value is propagation time, lifted only once the
       // faces are sealed, so a crease can still be cut at a fixed time.
-      const sheet = roofSheet(faces, sheetTolerance(outer));
-      if (sheet.faces.length === 0) return null;
+      const sheet = roofSheet(faces, sheetTolerance(outer), [outer, ...holes]);
+      if (!sheet) return null;
 
       const lift = ([x, y, time]: SheetPoint): [number, number, number] => {
         const progress = Math.max(0, Math.min(1, time / maximumTime));
@@ -2081,6 +2102,10 @@ function addSkeletonSheet(
 
     // A piece edge running along a suppressed wall is a gable end: fill it in
     // from the flat eaves to the slope, the way the band sweep fills its ends.
+    // It is found with the sheet's own tolerance because welding may have
+    // moved a clipped corner that far off the wall; an edge that near a wall
+    // and above the eaves can only be on a gable, since every other wall's
+    // slope starts at the eaves.
     for (const ring of face.rings) {
       for (let index = 0; index < ring.length; index++) {
         const [startX, startY, startTop] = sheet.corners[ring[index]];
@@ -2197,15 +2222,9 @@ function skeletonGabledSurface(
       }
       // Pieces are clipped one at a time, so seal them into one sheet before
       // lifting: neighbours then share every corner, at one height.
-      addSkeletonSheet(
-        roofSheet(pieces, tolerance),
-        rings,
-        eaves,
-        tolerance,
-        positions,
-        indices,
-        walls,
-      );
+      const sheet = roofSheet(pieces, tolerance, rings);
+      if (!sheet) return null;
+      addSkeletonSheet(sheet, rings, eaves, tolerance, positions, indices, walls);
     }
   } catch {
     return null;

@@ -29,7 +29,7 @@ function footprintOf(way, scale) {
   return nodes.map(([x, y]) => [(x - lon) * 111320 * cosLat * scale, (lat - y) * 111320 * scale]);
 }
 
-function roofOf(way, scale) {
+function roofOf(way, scale, shape = way.tags["roof:shape"]) {
   const { tags } = way;
   // The gambrels state roof:levels only; a level of roof is about 3 m.
   const roofHeight = Number(tags["roof:height"] ?? 3 * Number(tags["roof:levels"] ?? 1));
@@ -37,7 +37,7 @@ function roofOf(way, scale) {
   const footprint = { outer, holes: [] };
   const surface = roofSurface(
     {
-      shape: tags["roof:shape"],
+      shape,
       orientation: tags["roof:orientation"] === "across" ? "across" : "along",
       direction: parseRoofDirection(tags["roof:direction"]),
       directionFromCompass: false,
@@ -71,11 +71,73 @@ const FRAMES = [
 ];
 
 for (const way of ways) {
-  for (const { name, scale, weld } of FRAMES) {
-    test(`${way.id} (${way.tags["roof:shape"]}) is one sealed sheet in ${name}`, () => {
-      const { surface, outer } = roofOf(way, scale);
-      const problems = roofSheetProblems(surface, [outer], { weld });
-      assert.equal(problems.length, 0, describeProblems(problems, scale));
+  // A hipped outline also carries the mansard's break through the same sheet.
+  const shapes =
+    way.tags["roof:shape"] === "hipped" ? ["hipped", "mansard"] : [way.tags["roof:shape"]];
+  for (const shape of shapes) {
+    for (const { name, scale, weld } of FRAMES) {
+      test(`${way.id} (${shape}) is one sealed sheet in ${name}`, () => {
+        const { surface, outer } = roofOf(way, scale, shape);
+        const problems = roofSheetProblems(surface, [outer], { weld });
+        assert.equal(problems.length, 0, describeProblems(problems, scale));
+      });
+    }
+  }
+}
+
+const SKELETON_SHAPES = ["hipped", "mansard", "gabled", "gambrel"];
+const planFor = (shape) => ({
+  shape,
+  orientation: "along",
+  directionFromCompass: false,
+  eaves: 10,
+  top: 15,
+});
+
+// Outlines that exercise the sheet's hole path and a gable wing whose sides
+// close in on each other past its end wall.
+const SYNTHETIC = {
+  "a courtyard block": {
+    outer: [
+      [0, 0],
+      [40, 0],
+      [40, 30],
+      [0, 30],
+    ],
+    holes: [
+      [
+        [12, 10],
+        [12, 20],
+        [28, 20],
+        [28, 10],
+      ],
+    ],
+  },
+  "an L with a tapering wing": {
+    // The wing's sides meet 20 m past its end wall, inside the push distance,
+    // so the pushed wing ends in that one point.
+    outer: [
+      [0, 0],
+      [30, 0],
+      [30, 10],
+      [13, 11],
+      [9, 30],
+      [4, 30],
+      [0, 11],
+    ],
+    holes: [],
+  },
+};
+
+for (const [name, footprint] of Object.entries(SYNTHETIC)) {
+  for (const shape of SKELETON_SHAPES) {
+    test(`${name} (${shape}) is one sealed sheet`, () => {
+      const surface = roofSurface(planFor(shape), [footprint], [footprint]);
+      assert.ok(surface?.indices, `${shape} builds on the skeleton`);
+      const problems = roofSheetProblems(surface, [footprint.outer, ...footprint.holes], {
+        weld: 6e-4,
+      });
+      assert.equal(problems.length, 0, describeProblems(problems, 1));
     });
   }
 }

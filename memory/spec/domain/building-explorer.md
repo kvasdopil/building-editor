@@ -588,8 +588,8 @@ the outline then cuts the ridge vertically at each of them, which is what a gabl
 wall keeps its line, so moving a capped wall away never changes propagation time inside the
 outline, and the pitch is the one the tagged `roof:height` implies, identical to the hipped roof's:
 a gabled roof never dips below the hipped roof on the same outline, and covers all of it. A capped
-wall whose neighbour does not lead away from the outline (its direction within 60° of the cap's
-outward normal) is a kink in a long side rather than a wing end, and keeps its hip; neighbours that
+wall whose neighbour does not lead away from the outline (its direction more than 60° from the
+cap's outward normal) is a kink in a long side rather than a wing end, and keeps its hip; neighbours that
 close in on each other before the offset end the wing in one point; a pushed outline that would
 cross itself falls back to the bounding-rectangle sweep. Every wing therefore carries the ridge to its own end wall at one equal pitch. A gambrel
 keeps its 15° panel rotation, but measures the break from the eaves against the outline's inradius
@@ -608,7 +608,10 @@ time would leave zero-area triangles and T-junctions that a consumer closing the
 diagonal (7 mm across a 20 m building) are welded, lowest first so eaves corners stay where the
 footprint puts them; every face is given each corner lying on its edges; corners on a straight run
 are left out of the triangulation and fanned back in; a sliver's long edge is flipped when that
-thickens it; and a needle's short edge is collapsed. The mansard break is cut once per shared edge,
+thickens it; and a needle's short edge is collapsed, never moving a corner that lies on the
+footprint. A face with area that still cannot be triangulated makes the whole roof fall back (to the
+pyramid for hipped and mansard, to the bounding-rectangle sweep for gabled and gambrel) rather than
+render with a hole. The mansard break is cut once per shared edge,
 so both triangles on it meet at the same point. A facet plane is read through its widest triple of
 skeleton corners, so single-precision corners do not tilt it. `scripts/lib/roof-sheet.test.mjs`
 checks this on the Stockholm buildings that printed flat.

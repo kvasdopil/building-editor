@@ -28,8 +28,10 @@ Related documents:
   (Amended 2026-12-17: the corners first moved along the cap's normal, which turns any neighbour
   not square to the cap. On Stockholm's way/1594725395 that tilted a side wall's slope and pulled
   it inside the outline, leaving a corner of the footprint without roof; the gable dipped up to 3 m
-  below the hipped roof. A cap whose neighbour does not lead away from the outline is now not a wing
-  end and keeps its hip.)
+  below the hipped roof. A cap whose neighbour does not lead away from the outline, more than 60°
+  from the cap's outward normal, is now not a wing end and keeps its hip. Neighbours that close in on
+  each other before the offset end the wing in one point, and a pushed outline that would cross
+  itself falls back to the bounding-rectangle sweep.)
 - Propagation time is normalized against the **unsuppressed** skeleton's maximum, so the pitch
   matches the hipped roof's for the same `roof:height`.
 - A gambrel's break is measured from the eaves against the outline's inradius instead of a
