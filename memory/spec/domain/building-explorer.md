@@ -203,7 +203,8 @@ calculation without changing that upstream outline. Other invalid source geometr
 
 Straight cuts must work in either direction at concave corners and at a node shared by an outer
 ring and a courtyard ring. They stop at their drawn endpoints; extending their supporting line
-must not divide other wings or parts. Existing multipart parts remain unchanged unless the cut
+must not divide other wings or parts, nor leave a corner on any wall it crosses beyond them: the
+pieces rejoined there keep only their original corners. Existing multipart parts remain unchanged unless the cut
 actually increases their number of regions. Open-path bends may lie in a part extending beyond
 the parent outline, under the same coverage rule as the completed cut. Failure notices distinguish
 uncovered gaps, missing boundary endpoints, non-dividing paths, and geometry-operation failures.
@@ -211,7 +212,9 @@ uncovered gaps, missing boundary endpoints, non-dividing paths, and geometry-ope
 The offline [Slice regressions](../../../scripts/lib/slice.test.mjs) use an attributed geometry
 snapshot of relation/29065, including way/1560006184, to verify both drawing directions, shared
 courtyard/exterior corners, preserved area, non-overlapping pieces, finite endpoints, multipart
-sources, overhanging parts, and rejected uncovered gaps.
+sources, overhanging parts, and rejected uncovered gaps. The [courtyard slice
+regressions](../../../scripts/lib/courtyard-slice.test.mjs) cut Gamla riksdagshuset's mansard
+relation (relation/21288969), whose extended cut line crosses the domed corner towers' walls.
 
 If a building is already selected when the first Slice node is placed, its building group is tested
 first for both boundary snaps and interior-loop containment. Only a click that is not on or inside
