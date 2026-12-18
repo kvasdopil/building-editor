@@ -49,3 +49,7 @@ Related documents:
   Why hipped, mansard and concave gabled and gambrel faces are welded and re-triangulated together at
   a footprint-relative tolerance, so the roof closes into a solid for Mapgen's 3D print. Read this
   before changing how skeleton faces become triangles.
+- [0017 - Touching courtyards step apart before the skeleton](0017-touching-courtyards-step-apart-for-the-skeleton.md):
+  Why a courtyard corner touching the outline or another courtyard steps a few centimetres at most into its
+  courtyard first: the skeleton engine froze for seconds on such footprints. Read this before changing
+  what rings the skeleton is given.

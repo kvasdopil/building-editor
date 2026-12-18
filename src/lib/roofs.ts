@@ -338,6 +338,57 @@ function skeletonRing(points: Point2[], counterClockwise: boolean): Point2[] | n
   return [...directed, directed[0]];
 }
 
+/**
+ * The polygon the skeleton engine is given: the outer ring counter-clockwise and
+ * each hole clockwise, closed, so material lies left of every ring.
+ *
+ * A courtyard that touches another ring — sharing a corner with the outer wall
+ * where it reaches a corner tower mapped as a part of its own, or with another
+ * courtyard — is valid OSM, but the engine cannot take it: alone it fails, and
+ * with a few such courtyards it searches for seconds and gigabytes first,
+ * freezing the editor on every redraw (ADR 0017). Each courtyard corner that
+ * close to another ring steps into its own courtyard along the bisector of its
+ * two walls' courtyard-side normals. The gap is measured on `span`, so builds
+ * of one footprint step its courtyards alike.
+ */
+function skeletonRings(
+  outer: Point2[],
+  holes: Point2[][],
+  span: Point2[] = outer,
+): Point2[][] | null {
+  const outerRing = skeletonRing(outer, true);
+  if (!outerRing) return null;
+  const holeRings: Point2[][] = [];
+  for (const hole of holes) {
+    const ring = skeletonRing(hole, false);
+    if (!ring) return null;
+    holeRings.push(ring);
+  }
+  // Two sheet tolerances, 14 mm across a 20 m building: the sheet then does not
+  // weld a moved corner back onto the one it left.
+  const gap = 2 * sheetTolerance(span);
+  const rings = [outerRing, ...holeRings];
+  const intoCourtyard = (from: Point2, to: Point2): Point2 | null => {
+    const direction = unitDirection(from, to);
+    return direction && [direction[1], -direction[0]];
+  };
+  const separated = holeRings.map((hole) => {
+    const others = rings.filter((ring) => ring !== hole);
+    const open = hole.slice(0, -1);
+    const moved = open.map((point, index): Point2 => {
+      if (distanceToRings(point, others) > gap) return point;
+      const incoming = intoCourtyard(open[(index + open.length - 1) % open.length], point);
+      const outgoing = intoCourtyard(point, open[(index + 1) % open.length]);
+      if (!incoming || !outgoing) return point;
+      const step =
+        unitDirection([0, 0], [incoming[0] + outgoing[0], incoming[1] + outgoing[1]]) ?? incoming;
+      return [point[0] + step[0] * gap, point[1] + step[1] * gap];
+    });
+    return [...moved, moved[0]];
+  });
+  return [outerRing, ...separated];
+}
+
 function skeletonFace(vertices: StraightSkeletonVertex[]): StraightSkeletonVertex[] {
   const face: StraightSkeletonVertex[] = [];
   for (const vertex of vertices) {
@@ -769,16 +820,11 @@ function straightSkeletonRoofSurface(
 
   try {
     for (const footprint of footprints) {
-      const outer = skeletonRing(footprint.outer, true);
-      if (!outer) return null;
-      const holes: Point2[][] = [];
-      for (const footprintHole of footprint.holes) {
-        const hole = skeletonRing(footprintHole, false);
-        if (!hole) return null;
-        holes.push(hole);
-      }
+      const rings = skeletonRings(footprint.outer, footprint.holes);
+      if (!rings) return null;
+      const outer = rings[0];
 
-      const skeleton = straightSkeletonBuilder.buildFromPolygon([outer, ...holes]);
+      const skeleton = straightSkeletonBuilder.buildFromPolygon(rings);
       if (!skeleton) return null;
       const maximumTime = Math.max(...skeleton.vertices.map((vertex) => vertex[2]));
       if (!Number.isFinite(maximumTime) || maximumTime <= 1e-9) return null;
@@ -791,7 +837,7 @@ function straightSkeletonRoofSurface(
       }
       // The sheet's third value is propagation time, lifted only once the
       // faces are sealed, so a crease can still be cut at a fixed time.
-      const sheet = roofSheet(faces, sheetTolerance(outer), [outer, ...holes]);
+      const sheet = roofSheet(faces, sheetTolerance(outer), rings);
       if (!sheet) return null;
 
       const lift = ([x, y, time]: SheetPoint): [number, number, number] => {
@@ -1646,20 +1692,19 @@ function undirectedEdgeKey(first: Point2, second: Point2): string {
  * A face carries exactly two eaves-level vertices and those are its generating
  * edge's endpoints, which is what lets a gable suppress individual walls.
  */
-function skeletonFacets(outer: Point2[], holes: Point2[][]): SkeletonFacets | null {
+function skeletonFacets(
+  outer: Point2[],
+  holes: Point2[][],
+  span: Point2[] = outer,
+): SkeletonFacets | null {
   if (!straightSkeletonBuilder) return null;
-  const outerRing = skeletonRing(outer, true);
-  if (!outerRing) return null;
-  const holeRings: Point2[][] = [];
-  for (const hole of holes) {
-    const ring = skeletonRing(hole, false);
-    if (!ring) return null;
-    holeRings.push(ring);
-  }
+  const rings = skeletonRings(outer, holes, span);
+  if (!rings) return null;
+  const outerRing = rings[0];
 
   let skeleton: ReturnType<StraightSkeletonBuilder["buildFromPolygon"]>;
   try {
-    skeleton = straightSkeletonBuilder.buildFromPolygon([outerRing, ...holeRings]);
+    skeleton = straightSkeletonBuilder.buildFromPolygon(rings);
   } catch {
     return null;
   }
@@ -2185,7 +2230,7 @@ function skeletonGabledSurface(
       const reach = capOffsetDistance(built.outer);
       const pushedRing = ringWithCapsPushedOut(built.outer, caps, reach);
       if (!pushedRing) return null;
-      const pushed = skeletonFacets(pushedRing, frame.holes);
+      const pushed = skeletonFacets(pushedRing, frame.holes, frame.outer);
       if (!pushed) return null;
 
       // The unsuppressed skeleton states the outline's true ridge time, and the
