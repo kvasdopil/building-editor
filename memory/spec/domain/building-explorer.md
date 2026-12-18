@@ -214,7 +214,8 @@ snapshot of relation/29065, including way/1560006184, to verify both drawing dir
 courtyard/exterior corners, preserved area, non-overlapping pieces, finite endpoints, multipart
 sources, overhanging parts, and rejected uncovered gaps. The [courtyard slice
 regressions](../../../scripts/lib/courtyard-slice.test.mjs) cut Gamla riksdagshuset's mansard
-relation (relation/21288969), whose extended cut line crosses the domed corner towers' walls.
+relation (relation/21288969) free of its three courtyards in two cuts, the second following a
+courtyard wall, and check the upload that rewrites and then dissolves the relation.
 
 If a building is already selected when the first Slice node is placed, its building group is tested
 first for both boundary snaps and interior-loop containment. Only a click that is not on or inside

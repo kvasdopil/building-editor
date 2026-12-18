@@ -95,6 +95,7 @@ test("validator offers a usable fix snapshot and points to the overhang", () => 
       nodes: [{ id: -1, action: "create", coordinates: [0, 0] }],
       ways: [],
       relations: [],
+      deletions: [],
       dropped: [],
       issues: [],
       entries: [{ ref: "way/2", tagChanges: [] }],

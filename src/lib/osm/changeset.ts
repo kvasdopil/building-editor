@@ -85,6 +85,34 @@ interface ChangesetRelation {
   tags: Tags;
 }
 
+/**
+ * An element the upload removes. Ways are deleted `if-unused`, so OSM keeps any
+ * that a relation outside the loaded data still lists.
+ */
+interface ChangesetDeletion {
+  type: OsmElementType;
+  id: number;
+  version: number;
+}
+
+/** A deletion as posted to the upload route: an existing element and the version read. */
+export function isChangesetDeletion(value: unknown): value is ChangesetDeletion {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    "id" in value &&
+    "version" in value &&
+    (value.type === "node" || value.type === "way" || value.type === "relation") &&
+    typeof value.id === "number" &&
+    Number.isInteger(value.id) &&
+    value.id > 0 &&
+    typeof value.version === "number" &&
+    Number.isInteger(value.version) &&
+    value.version > 0
+  );
+}
+
 interface TagChange {
   key: string;
   from?: string;
@@ -110,6 +138,8 @@ export interface ChangesetPlan {
   nodes: ChangesetNode[];
   ways: ChangesetWay[];
   relations: ChangesetRelation[];
+  /** Elements removed: a relation left with one ring, and member ways no ring uses any more. */
+  deletions: ChangesetDeletion[];
   entries: ChangesetEntry[];
   /** Vertices resolved onto a node that already exists in OSM. */
   reusedNodes: number;
@@ -175,6 +205,18 @@ function roleRingsOf(geometry: EditableGeometry): RoleRing[] {
       coordinates,
     })),
   );
+}
+
+/** Two closed node lists that walk the same ring, from any start, either way round. */
+function sameCycle(first: number[], second: number[]): boolean {
+  const a = first.slice(0, -1);
+  const b = second.slice(0, -1);
+  if (a.length !== b.length || a.length === 0) return false;
+  const start = b.indexOf(a[0]);
+  if (start < 0) return false;
+  const forward = a.every((node, index) => node === b[(start + index) % b.length]);
+  const backward = a.every((node, index) => node === b[(start - index + b.length) % b.length]);
+  return forward || backward;
 }
 
 function sameCoordinate(a: LngLat, b: LngLat): boolean {
@@ -274,6 +316,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
   const newNodeByKey = new Map<string, number>();
   const ways = new Map<string, ChangesetWay>();
   const relations = new Map<string, ChangesetRelation>();
+  const deletions: ChangesetDeletion[] = [];
   const entries = new Map<string, ChangesetEntry>();
   const issues: Issue[] = [];
   const dropped: string[] = [];
@@ -744,6 +787,174 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
     return { properties, osmId, version };
   };
 
+  /** Grid keys of every vertex of the parts drawn in `ref`'s building. */
+  const createdVertexKeys = (ref: string) =>
+    new Set(
+      Object.entries(createdParts)
+        .filter(([partRef]) => groupOf(partRef).has(ref))
+        .flatMap(([, part]) => ringsOf(part.geometry).flat(2))
+        .map((point) => coordinateKey(roundToOsmGrid(point))),
+    );
+
+  /**
+   * Rewrite a multipolygon whose edited rings no longer line up with its member
+   * ways, as after a slice through a courtyard: the courtyard's inner way ends
+   * up as part of an outer ring, or of a new part. This needs every member to
+   * be an untagged closed way that no other loaded relation lists, so each
+   * ring belongs to exactly one way and a way can be handed to another ring or
+   * removed without losing anything.
+   *
+   * Each edited ring keeps the member way of its role it shares the most nodes
+   * with, rewritten to the new ring; rings left over get new ways, and members
+   * left over are deleted. A relation left with a single outer ring is no
+   * longer a multipolygon: that ring's way takes its tags and the relation is
+   * deleted, as JOSM's "Disconnect" of a one-ring multipolygon would leave it.
+   */
+  const rewriteClosedMembers = (
+    ref: string,
+    target: { properties: BuildingProperties; osmId: number; version: number },
+    override: GeometryEditMap[string],
+    tags: Tags,
+  ): boolean => {
+    // Only a slice re-partitions rings without dropping a corner or crossing
+    // itself; every node a member held must survive on a new ring or a part
+    // cut off in the same edit.
+    if (override.kind !== "slice") return false;
+    const { geometry } = override;
+    const memberWays = relationMemberWays(target.properties.member_ways);
+    const members = target.properties.members;
+    if (!Array.isArray(members) || members.length === 0) return false;
+    // A way another relation lists, such as a courtyard the building outline
+    // and its part share, would be reshaped or deleted under that relation too.
+    const elsewhere = new Set(
+      [...rawById]
+        .filter(([other]) => other !== ref)
+        .flatMap(([, feature]) =>
+          relationMemberWays((feature.properties as BuildingProperties | null)?.member_ways),
+        )
+        .map((way) => way.id),
+    );
+    const rewritable = (members as { type: string; ref: number; role: string }[]).every(
+      (member) => {
+        const way = memberWays.find((candidate) => candidate.id === member.ref);
+        return (
+          member.type === "way" &&
+          (member.role === "outer" || member.role === "inner") &&
+          way !== undefined &&
+          !elsewhere.has(way.id) &&
+          way.version > 0 &&
+          way.nodes.length >= 4 &&
+          way.nodes[0] === way.nodes[way.nodes.length - 1] &&
+          Object.keys(way.tags).length === 0
+        );
+      },
+    );
+    if (!rewritable) return false;
+    const surviving = createdVertexKeys(ref);
+    for (const point of ringsOf(geometry).flat(2))
+      surviving.add(coordinateKey(roundToOsmGrid(point)));
+    const moved = (node: number, point: LngLat) =>
+      movedNodes.get(node)?.to ?? mergedExistingNodes.get(node)?.to ?? point;
+    const kept = memberWays.every((way) =>
+      way.nodes.every((node, index) =>
+        surviving.has(coordinateKey(roundToOsmGrid(moved(node, way.coordinates[index])))),
+      ),
+    );
+    if (!kept) return false;
+
+    const scope = groupOf(ref);
+    const rings = roleRingsOf(geometry).map((ring) => ({
+      role: ring.role,
+      resolved: resolveRing(ring.coordinates, ref, scope),
+    }));
+    if (rings.some(({ resolved }) => resolved.nodes.length < 4)) return false;
+
+    // Greedy by shared nodes, so the way that already holds most of a ring
+    // keeps its history, and a courtyard nothing reused is the one deleted.
+    const candidates = rings
+      .flatMap((ring, ringIndex) =>
+        memberWays.map((way) => ({
+          ringIndex,
+          way,
+          shared:
+            way.role === ring.role
+              ? new Set(way.nodes).size -
+                new Set(way.nodes.filter((node) => !ring.resolved.nodes.includes(node))).size
+              : 0,
+        })),
+      )
+      .filter(({ shared }) => shared > 0)
+      .sort((a, b) => b.shared - a.shared);
+    const wayOfRing = new Map<number, (typeof memberWays)[number]>();
+    const assigned = new Set<number>();
+    for (const { ringIndex, way } of candidates) {
+      if (wayOfRing.has(ringIndex) || assigned.has(way.id)) continue;
+      wayOfRing.set(ringIndex, way);
+      assigned.add(way.id);
+    }
+
+    const single = rings.length === 1 && rings[0].role === "outer";
+    const wayTags = Object.fromEntries(Object.entries(tags).filter(([key]) => key !== "type"));
+    const entry = entryFor(ref, {
+      ref,
+      action: "modify",
+      target: ref,
+      version: target.version,
+    });
+    entry.tagChanges = tagChanges(tagsOf(target.properties), single ? wayTags : tags);
+    const written: ChangesetMember[] = [];
+    let reused = 0;
+    let created = 0;
+    for (const [ringIndex, ring] of rings.entries()) {
+      const way = wayOfRing.get(ringIndex);
+      const wayRef = way ? `way/${way.id}` : `${ref}#ring-${ringIndex + 1}`;
+      const unchanged = way !== undefined && !single && sameCycle(way.nodes, ring.resolved.nodes);
+      reused += ring.resolved.reused;
+      created += ring.resolved.created;
+      const id = way?.id ?? nextPlaceholder--;
+      written.push({ type: "way", ref: id, role: ring.role });
+      if (unchanged) continue;
+      ways.set(wayRef, {
+        ref: wayRef,
+        id,
+        version: way?.version,
+        action: way ? "modify" : "create",
+        nodes: ring.resolved.nodes,
+        area: true,
+        tags: single ? wayTags : (way?.tags ?? {}),
+      });
+    }
+    entry.geometry = { reusedNodes: reused, newNodes: created, movedNodes: 0, sharedWith: [] };
+
+    const removed = memberWays.filter((way) => !assigned.has(way.id));
+    for (const way of removed) deletions.push({ type: "way", id: way.id, version: way.version });
+    const removedList = removed.map((way) => `way/${way.id}`).join(", ");
+
+    if (single) {
+      const kept = written[0];
+      deletions.unshift({ type: "relation", id: target.osmId, version: target.version });
+      entry.target = `way/${kept.ref}`;
+      entry.notes.push(
+        `Only one ring is left, so ${ref} is no longer a multipolygon: way/${kept.ref} takes its tags and the relation is deleted.`,
+      );
+    } else {
+      relations.set(ref, {
+        ref,
+        id: target.osmId,
+        version: target.version,
+        action: "modify",
+        members: written,
+        tags,
+      });
+      entry.notes.push(`${ref}'s member list is rewritten to match its new rings.`);
+    }
+    if (removed.length > 0)
+      entry.notes.push(
+        `${removedList} ${removed.length === 1 ? "is" : "are"} no longer used by any ring and ${removed.length === 1 ? "is" : "are"} deleted; ${removed.length === 1 ? "its" : "their"} nodes all live on in the new rings and parts.`,
+      );
+    return true;
+  };
+
   // 1. Created parts: new ways (or a new multipolygon) with the drawn geometry.
   for (const [ref, feature] of Object.entries(createdParts)) {
     const properties = feature.properties;
@@ -807,13 +1018,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
         // An exterior addition can turn part of one closed outer member into
         // an internal shared wall. Those old nodes survive on the new part;
         // ownership of the remaining outer ring is still that same closed way.
-        const additionVertices = new Set(
-          Object.entries(createdParts)
-            .filter(([partRef]) => groupOf(partRef).has(ref))
-            .map(([, part]) => part)
-            .flatMap((part) => ringsOf(part.geometry).flat(2))
-            .map((point) => coordinateKey(roundToOsmGrid(point))),
-        );
+        const additionVertices = createdVertexKeys(ref);
         const survivingAnchors = (rawRing: RoleRing, edited: RoleRing, anchors: LngLat[]) => {
           if (
             !["add-part", "slice"].includes(override.kind) ||
@@ -1010,6 +1215,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
         }
       }
 
+      if (raw && rewriteClosedMembers(ref, target, override, tags)) continue;
       issues.push(
         issue(
           "error",
@@ -1108,13 +1314,26 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
   for (const node of createdNodes) positions.set(node.id, node.coordinates);
   const positionOf = (nodeId: number) => positions.get(nodeId);
 
-  glueNewNodes({ createdNodes, ways, entryFor, rawById, positionOf, issues, groupOf });
+  const deletedWays = new Set(
+    deletions.filter((element) => element.type === "way").map((element) => element.id),
+  );
+  glueNewNodes({
+    createdNodes,
+    ways,
+    deletedWays,
+    entryFor,
+    rawById,
+    positionOf,
+    issues,
+    groupOf,
+  });
   dropUnchangedWays({ ways, entries, rawById, dropped });
 
   return {
     nodes,
     ways: [...ways.values()],
     relations: [...relations.values()],
+    deletions,
     entries: [...entries.values()].sort((a, b) => a.ref.localeCompare(b.ref)),
     reusedNodes,
     mergedNodes: mergedNodes + mergedExistingNodes.size,
@@ -1178,6 +1397,8 @@ function dropUnchangedWays(context: {
  */
 function glueNewNodes(context: {
   createdNodes: { id: number; coordinates: LngLat; ref: string }[];
+  /** Member ways this upload deletes: no wall to join a node to. */
+  deletedWays: Set<number>;
   ways: Map<string, ChangesetWay>;
   entryFor: (ref: string, base: Omit<ChangesetEntry, "notes" | "tagChanges">) => ChangesetEntry;
   rawById: Map<string, Feature>;
@@ -1186,7 +1407,8 @@ function glueNewNodes(context: {
   issues: Issue[];
   groupOf: (elementId: string) => Set<string>;
 }) {
-  const { createdNodes, ways, entryFor, rawById, positionOf, issues, groupOf } = context;
+  const { createdNodes, ways, deletedWays, entryFor, rawById, positionOf, issues, groupOf } =
+    context;
   if (createdNodes.length === 0) return;
 
   /** The buildings and parts the new nodes were drawn against. Neighbouring
@@ -1231,7 +1453,8 @@ function glueNewNodes(context: {
       for (const member of relationMemberWays(properties.member_ways)) {
         if (
           !["", "inner", "outer"].includes(member.role) ||
-          member.nodes.length !== member.coordinates.length
+          member.nodes.length !== member.coordinates.length ||
+          deletedWays.has(member.id)
         )
           continue;
         hosts.push(
@@ -1349,7 +1572,7 @@ function glueNewNodes(context: {
 }
 
 export function changesetSize(plan: ChangesetPlan): number {
-  return plan.nodes.length + plan.ways.length + plan.relations.length;
+  return plan.nodes.length + plan.ways.length + plan.relations.length + plan.deletions.length;
 }
 
 function escapeXml(value: string): string {
@@ -1448,6 +1671,18 @@ export function toOsmChangeXml(plan: ChangesetPlan, changesetId?: number): strin
     lines.push(...nodes.map(nodeXml), ...ways.map(wayXml), ...relations.map(relationXml));
     lines.push(`  </${action}>`);
   }
+
+  // Deletes come last, once nothing written above still lists them. The
+  // relation goes first and unconditionally; its ways only if nothing outside
+  // the loaded data still uses them.
+  const deletion = (element: ChangesetDeletion) =>
+    `    <${element.type} id="${element.id}" version="${element.version}"${attribute}/>`;
+  const relationDeletions = plan.deletions.filter((element) => element.type === "relation");
+  const memberDeletions = plan.deletions.filter((element) => element.type !== "relation");
+  if (relationDeletions.length > 0)
+    lines.push(`  <delete>`, ...relationDeletions.map(deletion), `  </delete>`);
+  if (memberDeletions.length > 0)
+    lines.push(`  <delete if-unused="true">`, ...memberDeletions.map(deletion), `  </delete>`);
 
   lines.push(`</osmChange>`);
   return lines.join("\n");

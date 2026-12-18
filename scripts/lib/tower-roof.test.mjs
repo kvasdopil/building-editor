@@ -95,6 +95,7 @@ function overlapIssue(base, tower) {
     nodes: [],
     ways: [],
     relations: [],
+    deletions: [],
     dropped: [],
     issues: [],
     entries: [{ ref: tower.id, tagChanges: [] }],

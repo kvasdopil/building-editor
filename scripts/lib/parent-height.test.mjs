@@ -37,6 +37,7 @@ function validate(features, written = ["way/2"]) {
       dropped: [],
       issues: [],
       entries: written.map((ref) => ({ ref, tagChanges: [] })),
+      deletions: [],
     },
   });
 }
