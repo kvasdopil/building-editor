@@ -57,6 +57,15 @@ export function cutStraight(shape: Flatten.Polygon, cut: Flatten.Segment): Flatt
   }
   const along = ([x]: Position) => x;
   const onLine = ([, y]: Position) => y === 0;
+  const key = ([x, y]: Position) => `${x},${y}`;
+  const original = new Set(rings.flat().map(key));
+  // Clipping on the whole line adds a corner wherever it crosses a wall, the
+  // drawn stretch or not. Off that stretch the pieces are joined back, and the
+  // corner is left as a stray node partway along an unchanged wall.
+  const stray = (point: Position) =>
+    onLine(point) &&
+    (along(point) < -1e-6 || along(point) > cut.length + 1e-6) &&
+    !original.has(key(point));
   const seams = pieces.map((piece) =>
     piece.geometry.coordinates.flatMap((ring) =>
       ring.slice(1).flatMap((end, i) => {
@@ -95,6 +104,7 @@ export function cutStraight(shape: Flatten.Polygon, cut: Flatten.Segment): Flatt
         const face = result.addFace(
           ring
             .slice(0, -1)
+            .filter((point) => !stray(point))
             .map(([x, y]) =>
               Flatten.point(
                 origin.x + direction.x * x + normal.x * y,
