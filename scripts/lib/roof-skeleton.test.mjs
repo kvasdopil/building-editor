@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
-import { heightAt } from "./roof-sheet.mjs";
+import { roofSheetProblems, heightAt } from "./roof-sheet.mjs";
 
 // The CGAL/Wasm skeleton is built for the browser and refuses to load without
 // these; the renderer supplies them natively. Set before importing the module.
@@ -133,3 +133,134 @@ test("a concave gambrel breaks at one height across both wings", () => {
   const gabled = heightAt(surfaceFor("gabled", L_SHAPE), [20, 1.25]);
   assert.ok(slope > gabled + 0.1, `steeper lower panel: ${slope} vs ${gabled}`);
 });
+
+// A courtyard reaching the corner where a corner tower, mapped as its own part,
+// is cut out of the outline: the two rings share that node. Valid OSM, but the
+// skeleton engine cannot take touching rings, so the roof fell back to a pyramid.
+const NOTCHED_COURTYARD = {
+  outer: [
+    [8, 0],
+    [30, 0],
+    [30, 30],
+    [0, 30],
+    [0, 8],
+    [8, 8],
+  ],
+  holes: [
+    [
+      [8, 8],
+      [16, 8],
+      [16, 16],
+      [8, 16],
+    ],
+  ],
+};
+// Kammarrätten, relation/21288969, in metres: three courtyards, two of them
+// touching the outer ring where the domed corner towers meet it. The engine
+// searched for six seconds and two gigabytes on this one before giving up, and
+// the editor rebuilt the roof on every edit.
+const TOUCHING_COURTYARDS = {
+  outer: [
+    [-1.51, -28.58],
+    [15.14, -28.77],
+    [15.67, -17.89],
+    [23.69, -17.98],
+    [23.24, 2.82],
+    [23.05, 16.63],
+    [25.5, 16.63],
+    [24.97, 28.3],
+    [0.67, 27.95],
+    [-24.1, 27.47],
+    [-25.33, -17.55],
+    [-15.48, -17.52],
+    [-15.79, -28.35],
+  ],
+  holes: [
+    [
+      [-15.13, -6.56],
+      [-5.6, -6.85],
+      [-5.74, -11.21],
+      [-7.61, -11.16],
+      [-7.81, -17.75],
+      [-15.48, -17.52],
+      [-15.38, -14.34],
+      [-14.05, -14.39],
+      [-13.94, -10.8],
+      [-15.26, -10.76],
+    ],
+    [
+      [4.46, -7.0],
+      [15.84, -7.18],
+      [15.67, -17.89],
+      [6.17, -17.75],
+      [6.28, -10.99],
+      [4.4, -10.95],
+    ],
+    [
+      [-13.28, 13.89],
+      [1.64, 13.52],
+      [3.73, 12.18],
+      [6.57, 12.19],
+      [9.25, 13.32],
+      [11.45, 13.26],
+      [11.18, 2.4],
+      [-13.56, 3.03],
+    ],
+  ],
+};
+
+// Two courtyards meeting corner to corner in the middle of a block.
+const KISSING_COURTYARDS = {
+  outer: [
+    [0, 0],
+    [40, 0],
+    [40, 40],
+    [0, 40],
+  ],
+  holes: [
+    [
+      [10, 10],
+      [20, 10],
+      [20, 20],
+      [10, 20],
+    ],
+    [
+      [20, 20],
+      [30, 20],
+      [30, 30],
+      [20, 30],
+    ],
+  ],
+};
+
+/** The courtyard step, 6×10⁻⁴ of the bounding-box diagonal, with half again to spare. */
+const stepTolerance = ({ outer }) => {
+  const xs = outer.map(([x]) => x);
+  const ys = outer.map(([, y]) => y);
+  const diagonal = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  return 1.5 * 6e-4 * diagonal;
+};
+
+for (const { name, courtyards } of [
+  { name: "a courtyard sharing a corner with the outline", courtyards: NOTCHED_COURTYARD },
+  { name: "three courtyards, two touching the outline", courtyards: TOUCHING_COURTYARDS },
+  { name: "two courtyards sharing a corner", courtyards: KISSING_COURTYARDS },
+]) {
+  for (const shape of ["hipped", "mansard"]) {
+    test(`${name} gets a skeleton ${shape} roof, sealed`, () => {
+      const started = performance.now();
+      const surface = surfaceFor(shape, courtyards);
+      const elapsed = performance.now() - started;
+      // The pyramid fallback is the only builder without an index buffer.
+      assert.ok(surface.indices, "built from the skeleton, not the pyramid fallback");
+      assert.ok(elapsed < 2000, `built in ${Math.round(elapsed)} ms`);
+      // The touching corners step into their courtyards; the sheet is checked
+      // against the mapped rings, so allow that step.
+      const problems = roofSheetProblems(surface, [courtyards.outer, ...courtyards.holes], {
+        weld: 6e-4,
+        tolerance: stepTolerance(courtyards),
+      });
+      assert.deepEqual(problems, []);
+    });
+  }
+}

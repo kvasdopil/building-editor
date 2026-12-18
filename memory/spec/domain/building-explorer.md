@@ -553,6 +553,14 @@ faces are assembled into one sealed sheet first (see below). The
 CGAL/Wasm engine initializes once when the 3D viewer mounts. Until it is ready, or whenever a weakly
 simple skeleton cannot be constructed, the same footprint uses the existing pyramidal roof as a safe
 fallback instead of disappearing.
+A courtyard that touches another ring — sharing a corner with the outer ring where it reaches a
+separately mapped corner tower, or with another courtyard — is valid OSM, but the engine cannot take
+touching rings. Each courtyard corner within two sheet weld tolerances of another ring therefore
+steps that far into its own courtyard before the skeleton is built (14 mm across a 20 m building),
+so such a footprint gets its skeleton roof in milliseconds rather than a pyramid after a long search.
+Hipped and mansard roofs are then sealed against the stepped courtyard rings, so at a touching corner
+the roof edge stands up to that step inside the courtyard wall
+([ADR 0017](../../adr/0017-touching-courtyards-step-apart-for-the-skeleton.md)).
 
 A mansard roof uses the same complete-footprint straight skeleton and fallback as a hipped roof, but
 each face has a hard profile break 30% of the propagation distance from its eave. The lower panel
