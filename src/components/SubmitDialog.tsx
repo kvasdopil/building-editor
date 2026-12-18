@@ -734,6 +734,8 @@ export function SubmitDialog({
                   `${pluralize(modifiedWays, "way")} modified`,
                   createdRelations > 0 && `${pluralize(createdRelations, "relation")} created`,
                   modifiedRelations > 0 && `${pluralize(modifiedRelations, "relation")} modified`,
+                  plan.deletions.length > 0 &&
+                    `${pluralize(plan.deletions.length, "element")} deleted`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}

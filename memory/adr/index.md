@@ -53,3 +53,7 @@ Related documents:
   Why a courtyard corner touching the outline or another courtyard steps a few centimetres at most into its
   courtyard first: the skeleton engine froze for seconds on such footprints. Read this before changing
   what rings the skeleton is given.
+- [0018 - Slicing a multipolygon through its courtyards rewrites its members](0018-slicing-a-multipolygon-through-its-courtyards.md):
+  Why such a Slice is uploaded by rewriting the member list, deleting unused courtyard ways and a
+  relation left with one ring, instead of staying blocked. Read before changing relation uploads or
+  adding deletions.

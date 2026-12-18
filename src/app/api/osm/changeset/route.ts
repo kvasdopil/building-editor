@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { track } from "@vercel/analytics/server";
 import { readJsonBody } from "@/lib/json-request";
-import { changesetTags, type ChangesetPlan } from "@/lib/osm/changeset";
+import {
+  changesetSize,
+  changesetTags,
+  isChangesetDeletion,
+  type ChangesetPlan,
+} from "@/lib/osm/changeset";
 import { isProductionHost, OAUTH_BASE, readSession } from "@/lib/osm/oauth";
 import { UploadError, uploadChangeset } from "@/lib/osm/upload";
 
@@ -22,10 +27,17 @@ export async function POST(request: Request) {
   const plan = body.plan;
   const comment = typeof body.comment === "string" ? body.comment : "";
   const source = typeof body.source === "string" ? body.source : undefined;
-  if (!plan || !Array.isArray(plan.ways) || !Array.isArray(plan.nodes)) {
+  if (
+    !plan ||
+    !Array.isArray(plan.ways) ||
+    !Array.isArray(plan.nodes) ||
+    !Array.isArray(plan.relations) ||
+    !Array.isArray(plan.deletions) ||
+    !plan.deletions.every(isChangesetDeletion)
+  ) {
     return NextResponse.json({ error: "Expected a changeset plan" }, { status: 400 });
   }
-  if (plan.nodes.length + plan.ways.length + plan.relations.length === 0) {
+  if (changesetSize(plan) === 0) {
     return NextResponse.json({ error: "The changeset is empty" }, { status: 400 });
   }
   if (comment.trim().length === 0) {
@@ -34,7 +46,7 @@ export async function POST(request: Request) {
 
   const analytics = {
     target: isProductionHost(new URL(OAUTH_BASE).host) ? "production" : "development",
-    elements: plan.nodes.length + plan.ways.length + plan.relations.length,
+    elements: changesetSize(plan),
   };
 
   try {
