@@ -7,9 +7,10 @@ register("./ts-hooks.mjs", import.meta.url);
 const { osmToBuildings } = await import("../../src/lib/osm/parse.ts");
 const { selectFromOsm } = await import("../../src/lib/osm/select.ts");
 const { sliceBuilding } = await import("../../src/lib/slice.ts");
-const { geometryTransactionIssue, planSliceGeometry } =
+const { geometryTransactionIssue, planGeometryGesture, planSliceGeometry } =
   await import("../../src/lib/geometry-transaction.ts");
-const { applyGeometryEdits } = await import("../../src/lib/geometry-edits.ts");
+const { applyGeometryEdits, removeGeometryRingNode } =
+  await import("../../src/lib/geometry-edits.ts");
 const { buildChangeset, toOsmChangeXml } = await import("../../src/lib/osm/changeset.ts");
 const { buildSubmissionReview } = await import("../../src/lib/osm/submission-review.ts");
 
@@ -185,4 +186,101 @@ test("a member way another relation also lists keeps the relation edit blocked",
   const raw = osmToBuildings(shared);
   const { state } = slice(raw, empty(), SOUTH_CUT);
   assert.match(geometryTransactionIssue(raw, empty(), state), /Edit not applied.*multipolygon/);
+});
+
+test("a courtyard corner a tower keeps can be taken off the building's courtyard", () => {
+  const raw = features();
+  const BUILDING = "relation/139295";
+  const review = (state) =>
+    buildSubmissionReview({
+      input: { features: raw, tagEdits: {}, ...state },
+      displayed: applyGeometryEdits(raw, state.geometryEdits, state.createdParts),
+    }).validation;
+  const geometryOf = (state, id) =>
+    applyGeometryEdits(raw, state.geometryEdits, state.createdParts).features.find(
+      (feature) => feature.properties.id === id,
+    ).geometry;
+
+  // A corner put just past the courtyard's west wall, next to the dome's
+  // corner (node 401550477): the courtyard now runs out to that corner and
+  // back through the new one, as after dragging a corner onto a wall whose
+  // shared end was dragged elsewhere.
+  const geometry = structuredClone(geometryOf(empty(), BUILDING));
+  const ring = geometry.coordinates[0][1];
+  const at = ring.findIndex(([lon, lat]) => lon === 18.0649104 && lat === 59.3240112);
+  assert.deepEqual(ring[at + 1], [18.0647764, 59.3240027]);
+  ring.splice(at + 1, 0, [18.0647729, 59.3240169]);
+  const spiked = {
+    ...empty(),
+    ...planGeometryGesture({
+      features: raw,
+      geometryEdits: {},
+      createdParts: {},
+      geometries: { [BUILDING]: geometry },
+      kind: "add-node",
+    }),
+  };
+  const [crossing] = review(spiked).issues;
+  assert.equal(crossing.check, "self-intersecting-way");
+  assert.deepEqual(crossing.fix.coordinate, [18.0647764, 59.3240027], "the spike's tip goes");
+
+  const { fix } = crossing;
+  const fixed = structuredClone(spiked);
+  fixed.geometryEdits[BUILDING].geometry = removeGeometryRingNode(
+    geometryOf(spiked, BUILDING),
+    fix.polygonIndex,
+    fix.ringIndex,
+    fix.nodeIndex,
+    fix.coordinate,
+  );
+  assert.equal(geometryTransactionIssue(raw, spiked, fixed), null);
+  assert.deepEqual(review(fixed).issues, []);
+
+  const plan = buildChangeset({ features: raw, tagEdits: {}, ...fixed });
+  const way = (id) => plan.ways.find((entry) => entry.id === id);
+  assert.ok(!way(34589998).nodes.includes(401550477), "the courtyard lets go of the corner");
+  assert.ok(way(34589998).nodes.includes(-1));
+  assert.ok(way(1552909483).nodes.includes(401550477), "the part's courtyard keeps it");
+  assert.equal(way(1552909485), undefined, "the dome is untouched");
+  assert.deepEqual(plan.deletions, []);
+});
+
+test("a corner only the building's own courtyard way holds stays on it", () => {
+  // Node 6275008150 is on the building's courtyard (way 34589998) and on the
+  // part's (way 1552909483). Taking it off the building's courtyard is fine
+  // while the part's own way keeps it; once the part lists the same way as
+  // the building, nothing else holds it and it would be left on no way.
+  const corner = [18.0647695, 59.324031];
+  const without = (raw) => {
+    const geometry = structuredClone(
+      applyGeometryEdits(raw, {}, {}).features.find(
+        (feature) => feature.properties.id === "relation/139295",
+      ).geometry,
+    );
+    const ring = geometry.coordinates[0][1];
+    ring.splice(
+      ring.findIndex(([lon, lat]) => lon === corner[0] && lat === corner[1]),
+      1,
+    );
+    return {
+      ...empty(),
+      ...planGeometryGesture({
+        features: raw,
+        geometryEdits: {},
+        createdParts: {},
+        geometries: { "relation/139295": geometry },
+      }),
+    };
+  };
+  const raw = features();
+  assert.equal(geometryTransactionIssue(raw, empty(), without(raw)), null);
+
+  const shared = structuredClone(fixture);
+  const part = shared.elements.find((element) => element.id === 21288969);
+  part.members.find((member) => member.ref === 1552909483).ref = 34589998;
+  const sharing = osmToBuildings(shared);
+  assert.match(
+    geometryTransactionIssue(sharing, empty(), without(sharing)),
+    /Edit not applied.*relation\/139295.*multipolygon/,
+  );
 });

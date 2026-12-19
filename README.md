@@ -508,8 +508,9 @@ formats from JOSM's `numeric.mapcss`, geometry rules from its `geometry.mapcss` 
 tests, coverage from [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings).
 Geometry findings have a **Show** action that zooms to a red marker at the exact failing point.
 Self-intersections also name the two crossing edges; **Fix** is offered only for a single local
-backtrack where removing the folded-over corner makes the whole ring simple, never for an ambiguous
-bow-tie. A consecutive duplicated node also offers **Fix** when one redundant local corner can be
+backtrack or spike where removing the folded-over corner or the spike's tip makes the whole ring
+simple, never for an ambiguous bow-tie. A corner another part of the building still uses can be
+removed this way, even from a multipolygon's courtyard. A consecutive duplicated node also offers **Fix** when one redundant local corner can be
 removed while leaving a simple ring.
 Highlights:
 

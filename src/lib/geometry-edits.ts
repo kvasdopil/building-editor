@@ -612,12 +612,16 @@ function withoutRingNode(nodes: LngLat[], nodeIndex: number): LngLat[] {
 }
 
 /**
- * Find the one safe automatic repair for a common boolean-geometry artefact.
+ * Find the one safe automatic repair for a spike that folds back on itself.
  *
- * `A → B → C → D` locally folds back when C lands on the earlier A-B edge.
- * Removing B preserves the new attachment C and the exterior C-D path. This is
- * deliberately narrow: a general bow-tie has two plausible interiors and must
- * be fixed by the mapper, not guessed at by the editor.
+ * `A → B → C → D` folds back when C lands on the earlier A-B edge, a common
+ * boolean-geometry artefact: removing B keeps the new attachment C and the
+ * exterior C-D path. It also folds back when B lands on the later C-D edge, as
+ * when a corner is dragged onto a wall whose end C is a shared corner dragged
+ * elsewhere: C is then the tip of a spike that returns through B, and removing
+ * C keeps both walls. This is deliberately narrow: a general bow-tie has two
+ * plausible interiors and must be fixed by the mapper, not guessed at by the
+ * editor.
  */
 export function localBacktrackRepair(
   nodes: LngLat[],
@@ -635,12 +639,20 @@ export function localBacktrackRepair(
       const bIndex = (first + 1) % open.length;
       const b = open[bIndex];
       const c = open[second];
-      const closest = closestPointOnSegment(c, a, b);
-      if (closest.at <= 0 || closest.at >= 1 || metersBetween(c, closest.closest) > toleranceMeters)
-        continue;
-      const repaired = withoutRingNode(open, bIndex);
+      const d = open[(second + 1) % open.length];
+      const onSegment = (point: LngLat, start: LngLat, end: LngLat) => {
+        const closest = closestPointOnSegment(point, start, end);
+        return (
+          closest.at > 0 &&
+          closest.at < 1 &&
+          metersBetween(point, closest.closest) <= toleranceMeters
+        );
+      };
+      const tip = onSegment(c, a, b) ? bIndex : onSegment(b, c, d) ? second : null;
+      if (tip === null) continue;
+      const repaired = withoutRingNode(open, tip);
       if (!ringIsSimple(repaired)) continue;
-      repairs.push({ nodeIndex: bIndex, coordinate: b, at: crossing.at });
+      repairs.push({ nodeIndex: tip, coordinate: open[tip], at: crossing.at });
     }
   }
   const unique = [...new Map(repairs.map((repair) => [repair.nodeIndex, repair])).values()];
