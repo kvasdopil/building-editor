@@ -57,3 +57,6 @@ Related documents:
   Why such a Slice is uploaded by rewriting the member list, deleting unused courtyard ways and a
   relation left with one ring, instead of staying blocked. Read before changing relation uploads or
   adding deletions.
+- [0019 - A ring may drop a corner another footprint keeps](0019-a-ring-may-drop-a-corner-another-footprint-keeps.md):
+  Why the review can remove a spike's tip and a member way may drop a node another footprint of the
+  building still uses. Read before changing the retained-node rule or the ring repairs.

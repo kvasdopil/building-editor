@@ -89,11 +89,25 @@ for (const reverse of [false, true])
     });
   }
 
-test("removing a relation anchor without retaining it on the new part stays blocked", () => {
+test("removing a relation anchor no footprint keeps stays blocked", () => {
   const result = addPartToBuilding(group.building, group.parts.length, across);
   const state = stateFor(result);
   state.createdParts = {};
-  assert.match(geometryTransactionIssue(fixture, empty, state), /Edit not applied/);
+  // The existing part also uses the entrance node; take it off that too.
+  const part = fixture.features.find((f) => f.properties.id === "way/1560006185");
+  const ring = part.geometry.coordinates[0];
+  const entrance = part.properties.node_ids.indexOf(1659654334);
+  const without = ring.filter(
+    ([lon, lat]) => lon !== ring[entrance][0] || lat !== ring[entrance][1],
+  );
+  state.geometryEdits["way/1560006185"] = {
+    kind: "reshape",
+    geometry: { type: "Polygon", coordinates: [without] },
+  };
+  assert.match(
+    geometryTransactionIssue(fixture, empty, state),
+    /Edit not applied.*relation\/29065.*multipolygon/,
+  );
 });
 
 test("inside, detached, self-crossing and point-only additions remain invalid", () => {

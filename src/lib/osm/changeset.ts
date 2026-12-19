@@ -797,6 +797,48 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
     );
 
   /**
+   * Whether node `id`, now at `at`, stays on a way after it leaves one of
+   * `ref`'s rings: on a part drawn in `ref`'s building, or on a loaded way of
+   * another footprint there that is not one of `ref`'s own members (a member
+   * way is rewritten through `ref` itself) and, if that footprint is edited,
+   * still has a corner at `at`. Node ids, not positions, so a duplicate node
+   * at the same spot is no evidence.
+   */
+  const keptByAnotherWay = (ref: string, members: Set<number>) => {
+    const drawn = createdVertexKeys(ref);
+    const others = [...groupOf(ref)]
+      .filter((id) => id !== ref && !(id in createdParts))
+      .map((id) => {
+        const properties = rawById.get(id)?.properties as BuildingProperties | null | undefined;
+        const nodeIds: unknown = properties?.node_ids;
+        const ways = Array.isArray(nodeIds)
+          ? [nodeIds]
+          : relationMemberWays(properties?.member_ways)
+              .filter((way) => !members.has(way.id))
+              .map((way) => way.nodes);
+        const edited = geometryEdits[id]?.geometry;
+        return {
+          nodes: new Set(ways.flat()),
+          corners: edited
+            ? new Set(
+                ringsOf(edited)
+                  .flat(2)
+                  .map((point) => coordinateKey(roundToOsmGrid(point))),
+              )
+            : null,
+        };
+      });
+    return (id: number | undefined, at: LngLat) => {
+      const key = coordinateKey(roundToOsmGrid(at));
+      return (
+        drawn.has(key) ||
+        (id !== undefined &&
+          others.some(({ nodes, corners }) => nodes.has(id) && (!corners || corners.has(key))))
+      );
+    };
+  };
+
+  /**
    * Rewrite a multipolygon whose edited rings no longer line up with its member
    * ways, as after a slice through a courtyard: the courtyard's inner way ends
    * up as part of an outer ring, or of a new part. This needs every member to
@@ -1015,13 +1057,21 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
         // every original boundary node survives unchanged. Pair rings by their
         // ordered anchors rather than array position; array position carries no
         // OSM topology and made harmless multipolygon reordering unuploadable.
-        // An exterior addition can turn part of one closed outer member into
-        // an internal shared wall. Those old nodes survive on the new part;
-        // ownership of the remaining outer ring is still that same closed way.
-        const additionVertices = createdVertexKeys(ref);
+        // A closed member may also leave old nodes behind that another
+        // footprint of the building still uses: an exterior addition turns
+        // part of the outer ring into an internal wall kept by the new part,
+        // and removing a corner a courtyard shares with a tower leaves it on
+        // the tower. Ownership of the remaining ring is still that same way.
+        const stays = keptByAnotherWay(ref, new Set(memberWays.map((member) => member.id)));
+        const nodeAt = new Map<string, number>();
+        for (const member of memberWays)
+          for (const [index, point] of member.coordinates.entries()) {
+            const node = member.nodes[index];
+            const at = movedNodes.get(node)?.to ?? mergedExistingNodes.get(node)?.to ?? point;
+            nodeAt.set(coordinateKey(roundToOsmGrid(at)), node);
+          }
         const survivingAnchors = (rawRing: RoleRing, edited: RoleRing, anchors: LngLat[]) => {
           if (
-            !["add-part", "slice"].includes(override.kind) ||
             (override.kind === "add-part" && rawRing.role !== "outer") ||
             !memberWays.some(
               (member) =>
@@ -1044,7 +1094,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
             (point) => !editedKeys.has(coordinateKey(roundToOsmGrid(point))),
           );
           return new Set(kept.map((point) => coordinateKey(roundToOsmGrid(point)))).size >= 3 &&
-            retired.every((point) => additionVertices.has(coordinateKey(roundToOsmGrid(point))))
+            retired.every((point) => stays(nodeAt.get(coordinateKey(roundToOsmGrid(point))), point))
             ? kept
             : anchors;
         };
