@@ -9,40 +9,21 @@ import { recommendSeparationLines } from "./separation-lines";
 import { buildSurfaceGrid, gridToLonLat, surfaceGridImage } from "./surface-grid";
 
 /**
- * What the LiDAR view shows. `colour` shows each point in the survey's own
- * orthophoto sample, `height` replaces that with a rainbow ramp over the
- * heights currently in view — or over a band of them chosen with
+ * What the LiDAR view shows. `height` colours each point by a rainbow ramp over
+ * the heights currently in view — or over a band of them chosen with
  * `setHeightWindow`, which also hides everything outside it — reading relief
- * and roof shape that the flat top-down view otherwise hides, and `diff`
- * colours each point by how far it
- * sits above or below the roof this app models from the OSM tags. `surface`
+ * and roof shape that the flat top-down view otherwise hides, and `diff` colours
+ * each point by how far it sits above or below the roof this app models from
+ * the OSM tags. `surface`
  * sets the points aside and rasterises the outline into half-metre cells
  * instead, each filled with all three surface readings at once: hue for the
  * facing direction, saturation for the steepness, brightness for the height —
  * overlaid with the recommended part-separation lines, bright where the
  * detector would accept them and faint where they are only worth a review.
  */
-export type LidarColourMode = "colour" | "height" | "surface" | "diff";
-
-/** How each mode reaches the shader's `u_mode`; `surface` never does. */
-const COLOUR_MODE_UNIFORM: Record<LidarColourMode, number> = {
-  colour: 0,
-  height: 1,
-  diff: 2,
-  surface: 0,
-};
+export type LidarColourMode = "height" | "surface" | "diff";
 
 const MAX_MERCATOR_LATITUDE = 85.051129;
-
-const METERS_PER_DEG_LAT = 111320;
-
-/**
- * How far apart two neighbouring points may be and still be joined by a line.
- * Points are stored in the order the scanner recorded them, so a link between
- * consecutive points traces the sweep of the beam; the threshold cuts the links
- * that would otherwise jump between two unrelated stretches of a flight.
- */
-const MAX_LINK_M = 20;
 
 /**
  * The disagreement, in metres, at which the difference colouring reaches full
@@ -68,52 +49,6 @@ function toMercator(longitude: number, latitude: number): [number, number] {
     (longitude + 180) / 360,
     (1 - Math.log(Math.tan(radians) + 1 / Math.cos(radians)) / Math.PI) / 2,
   ];
-}
-
-/**
- * The metric step from each point to the one before it, as east/north/up metres,
- * or `NaN` where the two are not linked at all.
- *
- * A laser tile keeps its points in the order the scanner produced them — along
- * the sweep of the beam, sweep after sweep, flight line after flight line — so
- * the step from one stored point to the next is a step along the beam's own
- * path, not a step to an arbitrary neighbour. Both the drawn links and their
- * angles are read off it, so the rule for what counts as a step lives here
- * once: same survey, and no further apart than `MAX_LINK_M`.
- */
-function metricSteps(cloud: LidarCloud): Float32Array {
-  const steps = new Float32Array(cloud.count * 3).fill(Number.NaN);
-  const cosLat = Math.cos(((cloud.lat[0] ?? 0) * Math.PI) / 180);
-  const maxSquared = MAX_LINK_M * MAX_LINK_M;
-
-  for (let index = 1; index < cloud.count; index++) {
-    if (cloud.surveys[index] !== cloud.surveys[index - 1]) continue;
-    const east = (cloud.lon[index] - cloud.lon[index - 1]) * METERS_PER_DEG_LAT * cosLat;
-    const north = (cloud.lat[index] - cloud.lat[index - 1]) * METERS_PER_DEG_LAT;
-    if (east * east + north * north > maxSquared) continue;
-    steps[index * 3] = east;
-    steps[index * 3 + 1] = north;
-    steps[index * 3 + 2] = cloud.z[index] - cloud.z[index - 1];
-  }
-
-  return steps;
-}
-
-/**
- * Index pairs joining each stored point to the next one, for `gl.LINES`. Where
- * the survey is intact these read as the scanner's own raster; where the cloud
- * has been merged, thinned or clipped they fan out instead, which is exactly
- * the difference worth seeing.
- */
-function linkNeighbours(count: number, steps: Float32Array): Uint32Array {
-  const links = new Uint32Array(Math.max(0, count - 1) * 2);
-  let at = 0;
-  for (let index = 1; index < count; index++) {
-    if (Number.isNaN(steps[index * 3])) continue;
-    links[at++] = index - 1;
-    links[at++] = index;
-  }
-  return links.subarray(0, at);
 }
 
 function compileShader(
@@ -146,25 +81,18 @@ export class LidarMapLayer implements CustomLayerInterface {
   private program: WebGLProgram | null = null;
   private vertexArray: WebGLVertexArrayObject | null = null;
   private positionBuffer: WebGLBuffer | null = null;
-  private colourBuffer: WebGLBuffer | null = null;
-  private linkBuffer: WebGLBuffer | null = null;
   private matrixLocation: WebGLUniformLocation | null = null;
   private pointSizeLocation: WebGLUniformLocation | null = null;
-  private isPointLocation: WebGLUniformLocation | null = null;
   private heightBuffer: WebGLBuffer | null = null;
   private differenceBuffer: WebGLBuffer | null = null;
   private modeLocation: WebGLUniformLocation | null = null;
   private rampRangeLocation: WebGLUniformLocation | null = null;
   private positions = new Float32Array();
-  private colours: Float32Array<ArrayBufferLike> = new Float32Array();
   private heights: Float32Array<ArrayBufferLike> = new Float32Array();
   private differences: Float32Array<ArrayBufferLike> = new Float32Array();
-  private links: Uint32Array<ArrayBufferLike> = new Uint32Array();
   private pointCount = 0;
-  private linkCount = 0;
   private visible = false;
-  private linksVisible = false;
-  private mode: LidarColourMode = "colour";
+  private mode: LidarColourMode = "height";
   /** The ends of the ramp for the current mode, over the points in view. */
   private rampRange: [number, number] = [0, 1];
   /** The lowest and highest survey height currently on screen, in metres. */
@@ -206,7 +134,6 @@ export class LidarMapLayer implements CustomLayerInterface {
     this.gridQuadReady = false;
     this.pointCount = cloud?.count ?? 0;
     this.positions = new Float32Array(this.pointCount * 2);
-    this.colours = cloud?.colours ?? new Float32Array();
     this.heights = cloud?.z ?? new Float32Array();
     // Differences are measured against a particular cloud, so a new one leaves
     // them behind rather than colouring these points with the last building's
@@ -221,14 +148,11 @@ export class LidarMapLayer implements CustomLayerInterface {
         this.positions[index * 2] = x - this.originX;
         this.positions[index * 2 + 1] = y - this.originY;
       }
-      this.links = linkNeighbours(cloud.count, metricSteps(cloud));
     } else {
       this.originX = 0;
       this.originY = 0;
-      this.links = new Uint32Array();
       this.differences = new Float32Array();
     }
-    this.linkCount = this.links.length / 2;
 
     this.upload();
     if (this.mode === "surface") this.ensureGrid();
@@ -250,25 +174,19 @@ export class LidarMapLayer implements CustomLayerInterface {
    */
   setDifferences(differences: Float32Array | null): void {
     this.differences = differences ?? new Float32Array();
-    // Only this buffer changed: positions, colours, heights and links are the
-    // same points, and re-sending all of them on every sibling selection would
-    // push tens of megabytes for nothing.
+    // Only this buffer changed: positions and heights are the same points, and
+    // re-sending all of them on every sibling selection would push tens of
+    // megabytes for nothing.
     this.uploadDifferences();
     this.refitRamp();
     this.map?.triggerRepaint();
   }
 
-  /** Hide the links to read the bare dots; the colours are unaffected. */
-  setLinksVisible(linksVisible: boolean): void {
-    this.linksVisible = linksVisible;
-    this.map?.triggerRepaint();
-  }
-
   /**
    * Narrow the height mode to a band of survey heights, or pass `null` to show
-   * the whole viewport again. Only the ramp uniform changes: the points, their
-   * heights and their links stay exactly as uploaded, so dragging a handle
-   * repaints without touching a buffer.
+   * the whole viewport again. Only the ramp uniform changes: the points and
+   * their heights stay exactly as uploaded, so dragging a handle repaints
+   * without touching a buffer.
    */
   setHeightWindow(window: [number, number] | null): void {
     this.heightWindow = window;
@@ -464,19 +382,16 @@ export class LidarMapLayer implements CustomLayerInterface {
       `#version 300 es
       uniform mat4 u_matrix;
       uniform float u_point_size;
-      // 0 = survey colour, 1 = height ramp, 2 = OSM difference. The surface
-      // mode draws a textured quad through its own program instead.
+      // 1 = height ramp, 2 = OSM difference. The surface mode draws a textured
+      // quad through its own program instead.
       uniform int u_mode;
       uniform vec2 u_ramp_range;
       in vec2 a_position;
-      in vec3 a_colour;
       in float a_height;
       in vec2 a_difference;
       out vec3 v_colour;
       // 0 where the point belongs on screen, 1 where the height mode's band
-      // excludes it. Interpolated rather than flat on purpose: a link with one
-      // excluded end reads above zero along all but its very tip, so it goes
-      // with the point it was drawn to.
+      // excludes it.
       out float v_excluded;
 
       /** Pure hue, with the angle given in sixths of a turn from red. */
@@ -536,14 +451,7 @@ export class LidarMapLayer implements CustomLayerInterface {
         gl_PointSize = u_point_size;
         float span = max(u_ramp_range.y - u_ramp_range.x, 0.01);
         v_excluded = 0.0;
-        if (u_mode == 1) {
-          float t = (a_height - u_ramp_range.x) / span;
-          // The ramp's ends are also the band's ends, so a point outside them
-          // is one the controls asked not to see. Left in the buffer and
-          // dropped here, which is why narrowing the band costs no upload.
-          if (t < -0.001 || t > 1.001) v_excluded = 1.0;
-          v_colour = srgb_to_linear(violet_to_red(t));
-        } else if (u_mode == 2) {
+        if (u_mode == 2) {
           // Nothing modelled under this point, so there is nothing for it to
           // agree or disagree with. Grey says that, where any ramp colour would
           // claim a measurement that was never made.
@@ -553,7 +461,12 @@ export class LidarMapLayer implements CustomLayerInterface {
             v_colour = srgb_to_linear(difference_ramp(a_difference.x, u_ramp_range.y));
           }
         } else {
-          v_colour = a_colour;
+          float t = (a_height - u_ramp_range.x) / span;
+          // The ramp's ends are also the band's ends, so a point outside them
+          // is one the controls asked not to see. Left in the buffer and
+          // dropped here, which is why narrowing the band costs no upload.
+          if (t < -0.001 || t > 1.001) v_excluded = 1.0;
+          v_colour = srgb_to_linear(violet_to_red(t));
         }
       }`,
     );
@@ -562,7 +475,6 @@ export class LidarMapLayer implements CustomLayerInterface {
       gl.FRAGMENT_SHADER,
       `#version 300 es
       precision highp float;
-      uniform float u_is_point;
       in vec3 v_colour;
       in float v_excluded;
       out vec4 frag_colour;
@@ -576,11 +488,8 @@ export class LidarMapLayer implements CustomLayerInterface {
 
       void main() {
         if (v_excluded > 0.001) discard;
-        // gl_PointCoord is only defined while drawing points; the round mask
-        // has to be skipped when the same program draws the links.
-        if (u_is_point > 0.5 && distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
-        float alpha = u_is_point > 0.5 ? 0.94 : 0.35;
-        frag_colour = vec4(linear_to_srgb(v_colour) * alpha, alpha);
+        if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
+        frag_colour = vec4(linear_to_srgb(v_colour) * 0.94, 0.94);
       }`,
     );
 
@@ -600,25 +509,18 @@ export class LidarMapLayer implements CustomLayerInterface {
     this.program = program;
     this.matrixLocation = gl.getUniformLocation(program, "u_matrix");
     this.pointSizeLocation = gl.getUniformLocation(program, "u_point_size");
-    this.isPointLocation = gl.getUniformLocation(program, "u_is_point");
     this.modeLocation = gl.getUniformLocation(program, "u_mode");
     this.rampRangeLocation = gl.getUniformLocation(program, "u_ramp_range");
     this.vertexArray = gl.createVertexArray();
     this.positionBuffer = gl.createBuffer();
-    this.colourBuffer = gl.createBuffer();
     this.heightBuffer = gl.createBuffer();
     this.differenceBuffer = gl.createBuffer();
-    this.linkBuffer = gl.createBuffer();
 
     gl.bindVertexArray(this.vertexArray);
     const positionLocation = gl.getAttribLocation(program, "a_position");
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
     gl.enableVertexAttribArray(positionLocation);
     gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
-    const colourLocation = gl.getAttribLocation(program, "a_colour");
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.colourBuffer);
-    gl.enableVertexAttribArray(colourLocation);
-    gl.vertexAttribPointer(colourLocation, 3, gl.FLOAT, false, 0, 0);
     const heightLocation = gl.getAttribLocation(program, "a_height");
     gl.bindBuffer(gl.ARRAY_BUFFER, this.heightBuffer);
     gl.enableVertexAttribArray(heightLocation);
@@ -627,7 +529,6 @@ export class LidarMapLayer implements CustomLayerInterface {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.differenceBuffer);
     gl.enableVertexAttribArray(differenceLocation);
     gl.vertexAttribPointer(differenceLocation, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.linkBuffer);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
@@ -764,14 +665,8 @@ export class LidarMapLayer implements CustomLayerInterface {
     gl.bindVertexArray(this.vertexArray);
     gl.uniformMatrix4fv(this.matrixLocation, false, this.localizedMatrix);
     gl.uniform1f(this.pointSizeLocation, Math.min(3, 1.5 * (globalThis.devicePixelRatio || 1)));
-    gl.uniform1i(this.modeLocation, COLOUR_MODE_UNIFORM[this.mode]);
+    gl.uniform1i(this.modeLocation, this.mode === "diff" ? 2 : 1);
     gl.uniform2f(this.rampRangeLocation, this.rampRange[0], this.rampRange[1]);
-    // The links go down first, so the points they connect stay readable on top.
-    if (this.linksVisible && this.linkCount > 0) {
-      gl.uniform1f(this.isPointLocation, 0);
-      gl.drawElements(gl.LINES, this.linkCount * 2, gl.UNSIGNED_INT, 0);
-    }
-    gl.uniform1f(this.isPointLocation, 1);
     gl.drawArrays(gl.POINTS, 0, this.pointCount);
     gl.bindVertexArray(null);
   }
@@ -805,10 +700,8 @@ export class LidarMapLayer implements CustomLayerInterface {
   onRemove(map: MaplibreMap, gl: WebGL2RenderingContext): void {
     map.off("moveend", this.onMoveEnd);
     if (this.positionBuffer) gl.deleteBuffer(this.positionBuffer);
-    if (this.colourBuffer) gl.deleteBuffer(this.colourBuffer);
     if (this.heightBuffer) gl.deleteBuffer(this.heightBuffer);
     if (this.differenceBuffer) gl.deleteBuffer(this.differenceBuffer);
-    if (this.linkBuffer) gl.deleteBuffer(this.linkBuffer);
     if (this.gridQuadBuffer) gl.deleteBuffer(this.gridQuadBuffer);
     if (this.edgeBuffer) gl.deleteBuffer(this.edgeBuffer);
     if (this.gridTexture) gl.deleteTexture(this.gridTexture);
@@ -823,10 +716,8 @@ export class LidarMapLayer implements CustomLayerInterface {
     this.program = null;
     this.vertexArray = null;
     this.positionBuffer = null;
-    this.colourBuffer = null;
     this.heightBuffer = null;
     this.differenceBuffer = null;
-    this.linkBuffer = null;
     this.gridProgram = null;
     this.gridVertexArray = null;
     this.gridQuadBuffer = null;
@@ -860,18 +751,12 @@ export class LidarMapLayer implements CustomLayerInterface {
 
   private upload(): void {
     const gl = this.gl;
-    if (!gl || !this.positionBuffer || !this.colourBuffer || !this.linkBuffer) return;
-    if (!this.heightBuffer || !this.differenceBuffer) return;
+    if (!gl || !this.positionBuffer || !this.heightBuffer || !this.differenceBuffer) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.positions, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.colourBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.colours, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.heightBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.heights, gl.STATIC_DRAW);
     this.uploadDifferences();
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.linkBuffer);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.links, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
   }
 }

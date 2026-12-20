@@ -693,20 +693,17 @@ selection: with a building selected it shows that building's cloud, and with non
 mode, it shows the scan for whatever is on screen, read again when a movement settles. That
 view-wide read is limited to 9 z16 tiles, because a dense city tile holds over a million points;
 past that the toolbar asks to zoom in, and it says so where no survey covers the view. Only
-**Color** and **Height** are offered there, since Normal and Diff are measured against one
-building. Whatever the chosen underlay needs sits on a second toolbar row
+Height is shown there, since Normal and Diff are measured against one
+building, and a selector of one colouring is not drawn. Whatever the chosen underlay needs sits on a second toolbar row
 rather than beside the switch, so the switch keeps its place as its options come and go: `Photos`
-puts the four-way alignment button there, and `LiDAR` a **Color / Height / Normal / Diff** selector plus a
-**Lines** checkbox, which draws the links between consecutively recorded points; it starts off, so
-the mode opens on the bare dots. A colouring that needs controls of its own gets a third row under
+puts the four-way alignment button there, and `LiDAR` a **Height / Normal / Diff** selector once a building is selected. A colouring that needs controls of its own gets a third row under
 that one rather than crowding the selector: the height band is the only one so far.
 
 The whole view is in the URL hash alongside the selection, as `&`-separated segments — for example
-`#way/42764754&normals&lines=1`. The segment that parses as an OSM reference is the
-selection; `photos`, `lidar`, `height`, `normals` and `diff` name the underlay together with its
-colouring,
-since those read as one choice; `lines=1` carries the Lines toggle away from its
-default. Only non-defaults are written, so an ordinary link stays `#way/42764754`. `normals` and
+`#way/42764754&normals`. The segment that parses as an OSM reference is the
+selection; `photos`, `lidar`, `normals` and `diff` name the underlay together with its
+colouring, since those read as one choice (`lidar` is the point cloud by height, and the older
+`height` still opens it). Only non-defaults are written, so an ordinary link stays `#way/42764754`. `normals` and
 `diff` are honoured only when the hash also names an element; without one they open the plain
 point cloud.
 
@@ -722,7 +719,7 @@ given the reference segment rather than the whole hash; handed the whole hash it
 null for any URL carrying a view, which cost both the deep link and, through the deselect path, the
 reference in the URL.
 
-`Color` is the survey's own orthophoto sample. `Height` replaces it with a rainbow ramp — violet at
+`Height`, the default, colours each point by a rainbow ramp — violet at
 the lowest point, through blue, green and yellow, to red at the highest. The ramp is fitted to the
 heights of the points inside the current viewport, refitted when a movement settles rather than per
 frame, so zooming into a courtyard spreads the full sweep over its few metres instead of over the

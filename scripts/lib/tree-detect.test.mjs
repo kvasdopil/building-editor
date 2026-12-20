@@ -207,7 +207,8 @@ test("a view is sized in tiles without listing them", () => {
 
 test("a LiDAR link opens without a building, but Normal and Diff need one", () => {
   assert.equal(effectiveView("#lidar").mode, "lidar");
-  assert.equal(effectiveView("#height").mode, "height");
+  // Height is the plain LiDAR view now; its old word still opens it.
+  assert.equal(effectiveView("#height").mode, "lidar");
   assert.equal(effectiveView("#diff").mode, "lidar");
   assert.equal(effectiveView("#way/1&diff").mode, "diff");
   // A link from before LOD1 was removed still opens.
