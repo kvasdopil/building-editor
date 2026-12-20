@@ -292,7 +292,7 @@ export class TreeMode {
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (enabled) this.viewChanged();
-    this.publish();
+    else this.publish();
   }
 
   setFilter(filter: TreeFilter): void {
@@ -313,7 +313,7 @@ export class TreeMode {
       }
     }
     if (this.enabled) this.viewChanged();
-    this.publish();
+    else this.publish();
   }
 
   /** Queue the tiles now in view. Call when the map settles. */

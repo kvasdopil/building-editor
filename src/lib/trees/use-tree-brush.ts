@@ -87,14 +87,20 @@ export function useTreeBrush(
       stroke.y = event.offsetY;
     };
 
-    const finish = (event: PointerEvent) => {
-      if (!stroke || event.pointerId !== stroke.pointerId) return;
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    /** Store and report what the stroke changed, however it ended. */
+    const settle = () => {
+      if (!stroke) return;
       const { accepted, returned } = stroke;
       stroke = undefined;
       if (accepted === 0 && returned === 0) return;
       treeModeRef.current?.saveAccepted();
       onStrokeRef.current({ accepted, returned });
+    };
+
+    const finish = (event: PointerEvent) => {
+      if (!stroke || event.pointerId !== stroke.pointerId) return;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      settle();
     };
 
     const hide = () => {
@@ -109,6 +115,8 @@ export function useTreeBrush(
     canvas.addEventListener("pointercancel", finish);
     canvas.addEventListener("pointerleave", hide);
     return () => {
+      // The brush can be put away mid-stroke, by a mode change for one.
+      settle();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", finish);
