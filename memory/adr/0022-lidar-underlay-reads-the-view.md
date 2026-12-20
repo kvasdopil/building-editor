@@ -20,14 +20,18 @@ for whatever is on screen.
 
 ## Decision
 
-- With LiDAR on and no building selected, in either mode, the map reads the laser tiles covering
+- With LiDAR on, in either mode, the map reads the laser tiles covering
   the view through the same `fetchLidarBounds` the 3D view uses, again each time a movement
   settles, and aborts the read it replaces.
 - A view touching more than 9 z16 tiles is not read; the toolbar asks to zoom in. The view is
   sized arithmetically (`tileCountForBounds`), never by listing its tiles.
-- Only Height is shown there, without a selector (Color was offered too, until that colouring was
-  removed from the map). Normal and Diff stay tied to a selected building.
-- With a selection the underlay is unchanged.
+- Only the colourings that need no building are offered there: Height, and since then Ground
+  (Color was offered too, until that colouring was removed from the map). Diff and Surface stay
+  tied to a selected building.
+- A selection does not change that for Height and Ground (at first it did: a selected building
+  showed only its own cloud, which made the same colouring look different with and without one).
+  The building's cloud is drawn for Diff and Surface, and stands in for the view's where the view
+  has none.
 
 ## Why
 
@@ -40,4 +44,6 @@ for whatever is on screen.
 
 - Panning with LiDAR on can read up to nine tiles per settle from each survey route, where a
   selection read the tiles of one building. Each is cached after its first read.
+- A selected building looked at in Height or Ground holds two clouds: its own, read by the 3D
+  view, and the view's. Only one is on the GPU at a time.
 - A hash of `#lidar`, or the older `#height`, with no element now opens the point cloud.

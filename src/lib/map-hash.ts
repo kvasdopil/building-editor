@@ -20,9 +20,9 @@ import { parseOsmRef } from "./osm/ref";
  * point cloud under its three colourings: the underlay and the colour it is
  * drawn in are one choice to a reader, so they are one word in the URL too.
  */
-type ViewMode = "map" | "photos" | "lidar" | "surface" | "diff";
+type ViewMode = "map" | "photos" | "lidar" | "ground" | "surface" | "diff";
 
-const VIEW_MODES: ViewMode[] = ["map", "photos", "lidar", "surface", "diff"];
+const VIEW_MODES: ViewMode[] = ["map", "photos", "lidar", "ground", "surface", "diff"];
 
 /** Hash words from before renames, still honoured in links already shared. */
 const LEGACY_VIEW_MODES: Record<string, ViewMode> = {
@@ -99,6 +99,8 @@ export function viewState(mode: ViewMode): {
       return { photos: true, lidar: false, colour: "height" };
     case "lidar":
       return { photos: false, lidar: true, colour: "height" };
+    case "ground":
+      return { photos: false, lidar: true, colour: "ground" };
     case "surface":
       return { photos: false, lidar: true, colour: "surface" };
     case "diff":
@@ -112,6 +114,7 @@ export function viewState(mode: ViewMode): {
 export function viewMode(photos: boolean, lidar: boolean, colour: LidarColourMode): ViewMode {
   if (photos) return "photos";
   if (!lidar) return "map";
+  if (colour === "ground") return "ground";
   if (colour === "surface") return "surface";
   if (colour === "diff") return "diff";
   return "lidar";

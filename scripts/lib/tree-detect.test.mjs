@@ -211,6 +211,8 @@ test("a LiDAR link opens without a building, but Normal and Diff need one", () =
   assert.equal(effectiveView("#height").mode, "lidar");
   assert.equal(effectiveView("#diff").mode, "lidar");
   assert.equal(effectiveView("#way/1&diff").mode, "diff");
+  // Height above the terrain needs no building either.
+  assert.equal(effectiveView("#ground").mode, "ground");
   // A link from when LiDAR could draw lines still opens, the segment ignored.
   assert.equal(effectiveView("#way/1&surface&lines=1").mode, "surface");
   assert.equal(hashRef("#way/1&surface&lines=1"), "way/1");

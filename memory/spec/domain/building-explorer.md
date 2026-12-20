@@ -27,11 +27,11 @@ map pan, zoom and bearing changes and survives toggling Photos for the current s
 raster layers have no per-layer translation, so imagery renders in a separate non-interactive map
 beneath the editing map; its camera follows the editing camera plus the stored Mercator offset.
 A mutually exclusive "LiDAR" toggle replaces the basemap with the laser point cloud while retaining
-the building and part boundaries: the same merged cloud the 3D view uses when a building is
-selected, and the scan for the whole view when none is. The map
+the building and part boundaries: the scan for the whole view for Height and Ground, and for Diff and Surface the same merged
+cloud the 3D view uses for the selected building. The map
 layer is strictly top-down: it projects longitude and latitude into Web Mercator XY, discards survey
 height for positioning, and remains under the editor overlays. Closing the selection keeps LiDAR
-on and falls back to the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
+on, on the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
 
 On mobile, the map has no building-colors legend, editing toolbar, pending-change count, or
 Map/Photos/LiDAR selector. Selecting a building splits the viewport horizontally: the map occupies
@@ -680,20 +680,23 @@ ordinary map pitch remains locked to zero, and footprint boundaries stay above t
 
 The basemap, the imagery and the point cloud are three positions of one **Map / Photos / LiDAR**
 switch rather than independent toggles, because each replaces the one below it. `LiDAR` needs no
-selection: with a building selected it shows that building's cloud, and with none, or in Trees
-mode, it shows the scan for whatever is on screen, read again when a movement settles. That
-view-wide read is limited to 9 z16 tiles, because a dense city tile holds over a million points;
-past that the toolbar asks to zoom in, and it says so where no survey covers the view. Only
-Height is shown there, since Diff and Surface are measured against one building, and a selector of
-one colouring is not drawn. Whatever the chosen underlay needs sits on a second toolbar row rather
-than beside the switch, so the switch keeps its place as its options come and go: `Photos` puts the
-four-way alignment button there, and `LiDAR` a **Height / Diff / Surface** selector once a building
-is selected. A colouring that needs controls of its own gets a row under that one rather than
-crowding the selector: the height band is the only one so far, shown once there are points to band.
+selection: **Height** and **Ground** show the scan for whatever is on screen, read again when a
+movement settles, whether or not a building is selected, so panning away from a selected building
+keeps the points coming. That view-wide read is limited to 9 z16 tiles, because a dense city tile
+holds over a million points; past that the toolbar asks to zoom in, and it says so where no survey
+covers the view. A selected building's own cloud, the one its 3D view read, stands in wherever the
+view has no scan of its own: zoomed out past the limit, or before the first read lands. **Diff**
+and **Surface** are measured against one building, so they are offered only with a selection and
+draw that building's cloud alone. Whatever the chosen underlay needs sits on a second toolbar row rather than beside the
+switch, so the switch keeps its place as its options come and go: `Photos` puts the four-way
+alignment button there, and `LiDAR` a **Height / Ground** selector that gains **Diff** and
+**Surface** once a building is selected. A colouring that needs controls of its own gets a row
+under that one rather than crowding the selector: the height band, which both height colourings
+share, is the only one so far, shown once there are points to band.
 
 The whole view is in the URL hash alongside the selection, as `&`-separated segments — for example
 `#way/42764754&surface`. The segment that parses as an OSM reference is the selection; `photos`,
-`lidar`, `surface` and `diff` name the underlay together with its colouring, since those read as
+`lidar`, `ground`, `surface` and `diff` name the underlay together with its colouring, since those read as
 one choice (`lidar` is the point cloud by height; the older `height`, `normals` and `grid` still
 open what they became, and an old `lines=1` is ignored). Only non-defaults are written, so an
 ordinary link stays `#way/42764754`. `surface` and `diff` are honoured only when the hash also
@@ -715,7 +718,22 @@ reference in the URL.
 the lowest point, through blue, green and yellow, to red at the highest. The ramp is fitted to the
 heights of the points inside the current viewport, refitted when a movement settles rather than per
 frame, so zooming into a courtyard spreads the full sweep over its few metres instead of over the
-tallest roof in the padded cloud.
+tallest roof in the scan.
+
+`Ground` runs the same ramp over each point's height above the terrain under it instead of above
+sea level, which takes the slope of the land out of the picture: on a hillside a ten-metre tree
+reads as ten metres wherever it stands. The terrain is Mapterhorn at the finest zoom published
+there, found by asking from z17 down until a tile exists (z16 in Stockholm, about 0.6 m a sample);
+a view too wide for sixteen tiles of a zoom is read coarser, so a full nine-tile view is usually
+read at z15. Only a tile that does not exist sends the search coarser: a read that fails leaves the
+points on their survey heights and is asked again the next time the colouring is looked at, so a
+passing fault is never taken for the region's resolution ([ADR 0023](../../adr/0023-ground-colouring-reads-finest-terrain.md)).
+It is read when the colouring is first looked at, once per cloud, and until it arrives the points
+keep their survey heights. Survey heights are used as they
+are, so a survey whose datum sits off Mapterhorn's shows that offset on every point; over Laserdata
+Skog in Stockholm the ground returns sit within centimetres of zero. The band works the same way,
+in metres above the ground, and is cleared when the colouring changes because a band in one
+measure means nothing in the other.
 
 A two-handle slider on a third toolbar row narrows the ramp to a band of those heights and hides
 every point outside it, which is what makes a roof readable at all where trees stand over it or the
@@ -723,8 +741,8 @@ ground falls away beneath it. Its ends are the fitted range itself, so it always
 heights that are there to look at, and the ramp is painted between the handles rather than described
 beside them. A pan or zoom refits the ends and clamps a chosen band into them; a band that ends up
 covering the new ends stops being a band, so the view leads again instead of freezing at numbers
-that were chosen somewhere else. Selecting another building clears it, because a band measured
-against one roof means nothing over the next.
+that were chosen somewhere else. Selecting a building leaves it alone, since the band is over the
+view rather than over one roof.
 
 Both the band and the ramp are uniforms on the existing point program: a handle moves the two
 numbers the shader already divides by, and the excluded points are discarded in the fragment stage
@@ -1056,9 +1074,10 @@ than letting the last tile to arrive replace the feature: keying by OSM id alone
 showing one wing, picked by fetch order. A tile read whose members close no outer ring contributes
 no feature at all, so nothing is ever drawn from a fragment.
 
-Mapterhorn z13 terrain is read through the app's fixed-grid `/api/terrain` route and decoded in the
-3D preview. It defines ground elevation only and is never an edit target or a source of OSM height
-tags.
+Mapterhorn terrain is read through the app's `/api/terrain` route and decoded in the browser: the
+3D preview reads its fixed z13 grid, and the LiDAR underlay's Ground colouring reads the finest
+zoom the region has, up to z17. It defines ground elevation only and is never an edit target or a
+source of OSM height tags.
 
 Height and color logic follows OSM tags as delivered in FT-03 of [EP-001](../../plans/epics/EP-001-osm-editing/index.md).
 

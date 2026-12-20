@@ -7,12 +7,16 @@ import type { Footprint } from "./buildings";
 import type { LidarCloud } from "./lidar";
 import { recommendSeparationLines } from "./separation-lines";
 import { buildSurfaceGrid, gridToLonLat, surfaceGridImage } from "./surface-grid";
+import { heightsAboveTerrain } from "./terrain";
 
 /**
  * What the LiDAR view shows. `height` colours each point by a rainbow ramp over
  * the heights currently in view — or over a band of them chosen with
  * `setHeightWindow`, which also hides everything outside it — reading relief
- * and roof shape that the flat top-down view otherwise hides, and `diff` colours
+ * and roof shape that the flat top-down view otherwise hides. `ground` is the
+ * same ramp and the same band over each point's height above the finest
+ * Mapterhorn terrain under it, which takes the slope of the land out of the
+ * picture; until that terrain has arrived it shows the survey heights. `diff` colours
  * each point by how far it sits above or below the roof this app models from
  * the OSM tags. `surface`
  * sets the points aside and rasterises the outline into half-metre cells
@@ -21,7 +25,7 @@ import { buildSurfaceGrid, gridToLonLat, surfaceGridImage } from "./surface-grid
  * overlaid with the recommended part-separation lines, bright where the
  * detector would accept them and faint where they are only worth a review.
  */
-export type LidarColourMode = "height" | "surface" | "diff";
+export type LidarColourMode = "height" | "ground" | "surface" | "diff";
 
 const MAX_MERCATOR_LATITUDE = 85.051129;
 
@@ -89,6 +93,9 @@ export class LidarMapLayer implements CustomLayerInterface {
   private rampRangeLocation: WebGLUniformLocation | null = null;
   private positions = new Float32Array();
   private heights: Float32Array<ArrayBufferLike> = new Float32Array();
+  /** Each point's height above the terrain, once the `ground` mode has asked for it. */
+  private aboveGround: Float32Array | null = null;
+  private groundRequest: AbortController | null = null;
   private differences: Float32Array<ArrayBufferLike> = new Float32Array();
   private pointCount = 0;
   private visible = false;
@@ -135,6 +142,10 @@ export class LidarMapLayer implements CustomLayerInterface {
     this.pointCount = cloud?.count ?? 0;
     this.positions = new Float32Array(this.pointCount * 2);
     this.heights = cloud?.z ?? new Float32Array();
+    // Measured against this cloud's points, like the differences below.
+    this.groundRequest?.abort();
+    this.groundRequest = null;
+    this.aboveGround = null;
     // Differences are measured against a particular cloud, so a new one leaves
     // them behind rather than colouring these points with the last building's
     // numbers until fresh ones arrive.
@@ -156,6 +167,7 @@ export class LidarMapLayer implements CustomLayerInterface {
 
     this.upload();
     if (this.mode === "surface") this.ensureGrid();
+    if (this.mode === "ground") this.ensureGround();
     this.refitRamp();
     this.map?.triggerRepaint();
   }
@@ -209,8 +221,39 @@ export class LidarMapLayer implements CustomLayerInterface {
     // The raster costs a pass over the cloud, so it is built when it is first
     // looked at rather than on every selection.
     if (mode === "surface") this.ensureGrid();
+    if (mode === "ground") this.ensureGround();
+    // The two height modes share one buffer, filled with whichever is shown.
+    this.uploadHeights();
     this.refitRamp();
     this.map?.triggerRepaint();
+  }
+
+  /** Whether the mode is one of the two that run the ramp over a height. */
+  private rampsHeights(): boolean {
+    return this.mode === "height" || this.mode === "ground";
+  }
+
+  /** The heights the ramp runs over: above the terrain where asked for and known. */
+  private shownHeights(): Float32Array<ArrayBufferLike> {
+    return this.mode === "ground" && this.aboveGround ? this.aboveGround : this.heights;
+  }
+
+  /** Read the terrain under the cloud and measure each point against it, once per cloud. */
+  private ensureGround(): void {
+    const cloud = this.cloud;
+    if (!cloud || this.aboveGround || this.groundRequest) return;
+    const request = new AbortController();
+    this.groundRequest = request;
+    void heightsAboveTerrain(cloud, request.signal).then((above) => {
+      if (this.groundRequest !== request) return;
+      this.groundRequest = null;
+      // No terrain leaves the survey heights showing; the next look asks again.
+      if (!above) return;
+      this.aboveGround = above;
+      this.uploadHeights();
+      this.refitRamp();
+      this.map?.triggerRepaint();
+    });
   }
 
   /** Build the outline's cell raster and hand it to the GPU, once per cloud. */
@@ -303,7 +346,7 @@ export class LidarMapLayer implements CustomLayerInterface {
   /** Refit the ramp, but only while it is the thing being looked at. */
   private refitRamp(): void {
     if (!this.visible) return;
-    if (this.mode === "height") this.refreshHeightRange();
+    if (this.rampsHeights()) this.refreshHeightRange();
     if (this.mode === "diff") this.refreshDifferenceRange();
   }
 
@@ -320,8 +363,9 @@ export class LidarMapLayer implements CustomLayerInterface {
     }
     let low = Infinity;
     let high = -Infinity;
+    const heights = this.shownHeights();
     this.eachPointInView((index) => {
-      const height = this.heights[index];
+      const height = heights[index];
       if (height < low) low = height;
       if (height > high) high = height;
     });
@@ -342,7 +386,7 @@ export class LidarMapLayer implements CustomLayerInterface {
    * is refitted under every pan, while the window is the user's and outlives it.
    */
   private applyHeightRamp(): void {
-    if (this.mode !== "height") return;
+    if (!this.rampsHeights()) return;
     this.rampRange = this.heightWindow ?? this.viewHeightRange;
   }
 
@@ -754,9 +798,16 @@ export class LidarMapLayer implements CustomLayerInterface {
     if (!gl || !this.positionBuffer || !this.heightBuffer || !this.differenceBuffer) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.positions, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.heightBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.heights, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.uploadHeights();
     this.uploadDifferences();
+  }
+
+  private uploadHeights(): void {
+    const gl = this.gl;
+    if (!gl || !this.heightBuffer) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.heightBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.shownHeights(), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 }
