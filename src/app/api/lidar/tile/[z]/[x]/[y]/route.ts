@@ -13,7 +13,7 @@ import { tileRoute } from "@/lib/tile-route";
  */
 
 export const GET = tileRoute(async (tile) => {
-  const file = localTilePath("lidar", tile, ".bin");
+  const file = localTilePath(tile, ".bin");
   try {
     const body = await readFile(file);
     const sourceId = body.byteLength >= 16 ? body.readUInt32LE(12) : 0;

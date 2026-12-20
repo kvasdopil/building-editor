@@ -40,8 +40,6 @@ export interface Suggestion {
   /** Existing OSM value, when there is one. */
   current?: string;
   kind: "missing" | "differs";
-  /** Which measurement produced it, for the tooltip. */
-  source: "laser";
   /** Where the number comes from, for the tooltip. */
   note: string;
   /**
@@ -152,9 +150,9 @@ function compare(
 ): Suggestion | null {
   const current = tags[key];
   if (current === undefined || current === "")
-    return { key, value, kind: "missing", source: "laser", note, confident, error };
+    return { key, value, kind: "missing", note, confident, error };
   if (current.trim() === value) return null;
-  return { key, value, current, kind: "differs", source: "laser", note, confident, error };
+  return { key, value, current, kind: "differs", note, confident, error };
 }
 
 interface ElementCells {

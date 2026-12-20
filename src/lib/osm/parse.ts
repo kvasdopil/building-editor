@@ -391,13 +391,6 @@ function leafOf(tags: OsmTags): TreeLeaf {
 
 const isWood = (tags: OsmTags) => tags.natural === "wood" || tags.landuse === "forest";
 
-/**
- * What the map already says about trees, from the same `/map.json` response the
- * buildings come from: every `natural=tree` node as a point with `role: "tree"`,
- * and every wood or forest as a polygon with `role: "wood"`. A wood mapped as a
- * relation is kept only when the members inside this response close its rings;
- * a forest reaching far past the tile is therefore missing here.
- */
 /** Tile features that are not buildings: what the map says about trees. */
 export const isTreeContext = (feature: Feature): boolean =>
   feature.properties?.role === "tree" || feature.properties?.role === "wood";
@@ -412,6 +405,13 @@ export function osmToTile(response: OsmMapResponse): FeatureCollection {
   return { ...buildings, features: [...buildings.features, ...osmToTreeContext(response)] };
 }
 
+/**
+ * What the map already says about trees, from the same `/map.json` response the
+ * buildings come from: every `natural=tree` node as a point with `role: "tree"`,
+ * and every wood or forest as a polygon with `role: "wood"`. A wood mapped as a
+ * relation is kept only when the members inside this response close its rings;
+ * a forest reaching far past the tile is therefore missing here.
+ */
 export function osmToTreeContext(response: OsmMapResponse): Feature<Point | Polygon>[] {
   const nodes = new Map<number, OsmNode>();
   const ways = new Map<number, OsmWay>();

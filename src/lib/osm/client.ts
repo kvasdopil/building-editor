@@ -18,7 +18,7 @@ import { OSM_TILE_SCHEMA, type TileId, tileKey, tilesInBounds } from "./tiles";
 const TILE_TTL_MS = 6 * 60 * 60 * 1000;
 
 /** Tiles fetched per viewport, nearest the center first. */
-const MAX_TILES_PER_VIEW = 12;
+export const MAX_TILES_PER_VIEW = 12;
 
 const MAX_CONCURRENT_FETCHES = 2;
 

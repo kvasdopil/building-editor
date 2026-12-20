@@ -189,7 +189,7 @@ async function featuresAround(bounds) {
 /** One z16 laser tile, from an imported dense scan or from Skog. */
 async function loadTile(tile) {
   const loaded = [];
-  const file = localTilePath("lidar", tile, ".bin");
+  const file = localTilePath(tile, ".bin");
   try {
     const bytes = await readFile(file);
     const raw = decodeTile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
@@ -334,12 +334,12 @@ const parseMetres = (value) => {
 };
 
 /** One measured value against the OSM tag, as it reads in a row. */
-function reading(name, key, value, osm) {
-  if (value === undefined) return `${name} —`;
-  if (osm === undefined) return `${name} ${value}`;
-  if (key === "roof:shape") return `${name} ${value} ${value === osm ? "ok" : "MISMATCH"}`;
+function reading(key, value, osm) {
+  if (value === undefined) return "laser —";
+  if (osm === undefined) return `laser ${value}`;
+  if (key === "roof:shape") return `laser ${value} ${value === osm ? "ok" : "MISMATCH"}`;
   const delta = parseMetres(value) - parseMetres(osm);
-  return `${name} ${value} (${delta >= 0 ? "+" : ""}${delta.toFixed(1)})`;
+  return `laser ${value} (${delta >= 0 ? "+" : ""}${delta.toFixed(1)})`;
 }
 
 function printMeasurement(result, indent, requested) {
@@ -382,7 +382,7 @@ function printMeasurement(result, indent, requested) {
     const row = [
       `${key.padEnd(12)}`,
       `osm ${String(osm ?? "—")}`.padEnd(14),
-      reading("laser", key, laser, osm),
+      reading(key, laser, osm),
     ];
     console.log(`${pad}  ${row.join("").trimEnd()}`);
   }
@@ -412,8 +412,7 @@ function summarise(results) {
       if (osm === undefined) continue;
       const value = parseMetres(result.laser[key]);
       if (value === undefined) continue;
-      const label = `${key} laser`;
-      errors.set(label, [...(errors.get(label) ?? []), value - osm]);
+      errors.set(key, [...(errors.get(key) ?? []), value - osm]);
     }
     const osmShape = result.osm["roof:shape"];
     if (!osmShape) continue;
@@ -427,7 +426,7 @@ function summarise(results) {
 
   console.log("\nagainst the OSM tags:");
   for (const key of ["height", "roof:height"]) {
-    const deltas = errors.get(`${key} laser`);
+    const deltas = errors.get(key);
     if (deltas?.length) console.log(errorLine(`${key} laser`, deltas));
   }
   if (shapeTotal > 0) {

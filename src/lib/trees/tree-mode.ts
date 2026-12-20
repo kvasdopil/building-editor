@@ -1,8 +1,11 @@
 import type { Feature, FeatureCollection, Point } from "geojson";
 import type { GeoJSONSource, LayerSpecification, Map as MaplibreMap, PointLike } from "maplibre-gl";
-import type { Footprint, LngLat } from "../buildings";
-import type { Bounds } from "../geometry";
+import type { Footprint } from "../buildings";
+import { type Bounds, boundsOverlap, pointsBounds, toFootprints } from "../geometry";
 import { decodeTile } from "../lidar-format";
+import { MAX_TILES_PER_VIEW } from "../osm/client";
+import type { TreeLeaf } from "../osm/parse";
+import { metersBetween } from "../osm/precision";
 import { type TileId, tileBounds, tileKey, tilesInBounds } from "../osm/tiles";
 import { type DetectedTree, detectTrees, type MappedTree, type TreeConfidence } from "./detect";
 
@@ -17,14 +20,11 @@ const SOURCE = "trees";
 export const TREE_LAYER = "trees";
 const ACCEPTED_STORAGE_KEY = "building-explorer:accepted-trees";
 
-/** Tiles searched per viewport, nearest the centre first: the OSM loader's own cap. */
-const MAX_TILES_PER_VIEW = 12;
 const MAX_CONCURRENT_TILES = 2;
 /** Two crowns closer than this across a tile edge are one tree seen twice. */
 const SEAM_MERGE_M = 2.5;
 const CLICK_RADIUS_PX = 7;
 
-type TreeLeaf = "broad" | "needle" | "palm";
 type TreeKind = "mapped" | "proposed" | "accepted" | "woodland";
 
 export type ConfidenceFilter = Record<TreeConfidence, boolean>;
@@ -61,10 +61,10 @@ export interface TreeModeState {
   accepted: number;
 }
 
-const CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
+export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
 
 function isConfidence(value: unknown): value is TreeConfidence {
-  return value === "high" || value === "medium" || value === "low";
+  return TREE_CONFIDENCES.some((confidence) => confidence === value);
 }
 
 function isAcceptedTree(value: unknown): value is AcceptedTree {
@@ -177,72 +177,48 @@ function treeLayer(minzoom: number): LayerSpecification {
 
 // ---------------------------------------------------------------- geometry
 
-const METERS_PER_DEG = 111_320;
-
-function metresBetween(a: { lon: number; lat: number }, b: { lon: number; lat: number }): number {
-  const cos = Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot((a.lon - b.lon) * cos, a.lat - b.lat) * METERS_PER_DEG;
+interface Placed {
+  lon: number;
+  lat: number;
 }
 
 /** Buckets of about 5 m of latitude, for finding trees within the seam distance. */
 const seamCell = (value: number) => Math.round(value * 20_000);
 
+function addToBuckets<T extends Placed>(buckets: Map<string, T[]>, tree: T): void {
+  const key = `${seamCell(tree.lon)},${seamCell(tree.lat)}`;
+  const bucket = buckets.get(key);
+  if (bucket) bucket.push(tree);
+  else buckets.set(key, [tree]);
+}
+
 /** Whether a tree bucketed by `seamCell` stands within the seam distance of `tree`. */
-function isNear<T extends { lon: number; lat: number }>(
-  buckets: Map<string, T[]>,
-  tree: { lon: number; lat: number },
-): boolean {
+function isNear(buckets: Map<string, Placed[]>, tree: Placed): boolean {
   const cx = seamCell(tree.lon);
   const cy = seamCell(tree.lat);
   for (let dx = -1; dx <= 1; dx++) {
     for (let dy = -1; dy <= 1; dy++) {
       const near = buckets.get(`${cx + dx},${cy + dy}`) ?? [];
-      if (near.some((other) => metresBetween(tree, other) < SEAM_MERGE_M)) return true;
+      if (
+        near.some(
+          (other) => metersBetween([tree.lon, tree.lat], [other.lon, other.lat]) < SEAM_MERGE_M,
+        )
+      )
+        return true;
     }
   }
   return false;
 }
 
-function isRing(value: unknown): value is LngLat[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (point) =>
-        Array.isArray(point) && typeof point[0] === "number" && typeof point[1] === "number",
-    )
-  );
-}
-
 /** Polygons of a feature as footprints; anything else yields none. */
-function footprintsOf(feature: Feature): Footprint[] {
-  const { geometry } = feature;
-  const polygons =
-    geometry.type === "Polygon"
-      ? [geometry.coordinates]
-      : geometry.type === "MultiPolygon"
-        ? geometry.coordinates
-        : [];
-  const footprints: Footprint[] = [];
-  for (const rings of polygons) {
-    const [outer, ...holes] = rings;
-    if (isRing(outer) && outer.length >= 4) footprints.push({ outer, holes: holes.filter(isRing) });
-  }
-  return footprints;
+function footprintsOf({ geometry }: Feature): Footprint[] {
+  return geometry.type === "Polygon" || geometry.type === "MultiPolygon"
+    ? toFootprints(geometry)
+    : [];
 }
 
-function overlaps(footprint: Footprint, [west, south, east, north]: Bounds): boolean {
-  let minLon = Infinity;
-  let maxLon = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  for (const [lon, lat] of footprint.outer) {
-    minLon = Math.min(minLon, lon);
-    maxLon = Math.max(maxLon, lon);
-    minLat = Math.min(minLat, lat);
-    maxLat = Math.max(maxLat, lat);
-  }
-  return minLon <= east && maxLon >= west && minLat <= north && maxLat >= south;
-}
+const overlaps = (footprint: Footprint, bounds: Bounds) =>
+  boundsOverlap(pointsBounds(footprint.outer), bounds);
 
 interface MappedTreeFeature extends MappedTree {
   leaf: TreeLeaf;
@@ -274,6 +250,8 @@ export class TreeMode {
   private readonly accepted = readAccepted();
   /** Proposals as last drawn, for a click to find the one it landed on. */
   private drawn = new Map<string, DetectedTree>();
+  /** The seam-merged trees of every searched tile, until another tile arrives. */
+  private merged: DetectedTree[] | null = null;
   private stopped = false;
 
   private readonly map: MaplibreMap;
@@ -314,7 +292,7 @@ export class TreeMode {
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (enabled) this.viewChanged();
-    this.publish();
+    else this.publish();
   }
 
   setFilter(filter: TreeFilter): void {
@@ -335,21 +313,20 @@ export class TreeMode {
       }
     }
     if (this.enabled) this.viewChanged();
-    this.publish();
+    else this.publish();
   }
 
   /** Queue the tiles now in view. Call when the map settles. */
   viewChanged(): void {
-    if (!this.enabled || this.stopped || this.map.getZoom() < this.minzoom) return;
-    const bounds = this.map.getBounds();
-    const view: Bounds = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
+    if (!this.enabled || this.stopped) return;
     this.waiting.length = 0;
-    for (const tile of tilesInBounds(view, MAX_TILES_PER_VIEW)) {
+    for (const tile of this.tilesInView()) {
       const key = tileKey(tile);
       if (this.results.has(key) || this.running.has(key) || !this.hasOsmTile(tile)) continue;
       this.waiting.push(tile);
     }
     this.pump();
+    this.publish();
   }
 
   /** Accept the proposal under the pointer, or take an accepted one back. */
@@ -378,25 +355,30 @@ export class TreeMode {
   }
 
   /**
-   * Accept every shown proposal within `radius` pixels of `point`, or with
-   * `erase` take back every accepted tree there. Returns how many changed.
+   * Accept every shown proposal within `radius` pixels of any of `points`, or
+   * with `erase` take back every accepted tree there. Returns how many changed.
+   * The map is redrawn once; `saveAccepted` stores the result when the stroke
+   * ends, since a stroke calls this on every pointer move.
    */
-  brush(point: { x: number; y: number }, radius: number, erase: boolean): number {
+  brush(points: { x: number; y: number }[], radius: number, erase: boolean): number {
     if (!this.enabled) return 0;
-    const under = <T extends { lon: number; lat: number }>(trees: Iterable<T>): T[] =>
-      [...trees].filter((tree) => {
-        const at = this.map.project([tree.lon, tree.lat]);
-        return Math.hypot(at.x - point.x, at.y - point.y) <= radius;
-      });
-    const hit = erase ? under(this.accepted.values()) : under(this.drawn.values());
+    const candidates: Iterable<AcceptedTree> = erase ? this.accepted.values() : this.drawn.values();
+    const hit = [...candidates].filter((tree) => {
+      const at = this.map.project([tree.lon, tree.lat]);
+      return points.some((point) => Math.hypot(at.x - point.x, at.y - point.y) <= radius);
+    });
     if (hit.length === 0) return 0;
     for (const tree of hit) {
       if (erase) this.accepted.delete(tree.key);
       else this.accept(tree);
     }
-    writeAccepted(this.accepted);
     this.publish();
     return hit.length;
+  }
+
+  /** Store the accepted trees. Call when a brush stroke ends. */
+  saveAccepted(): void {
+    writeAccepted(this.accepted);
   }
 
   private accept({ key, lon, lat, height, crown, confidence }: AcceptedTree): void {
@@ -423,7 +405,9 @@ export class TreeMode {
       void this.search(tile)
         .then((result) => {
           // A failed read is left unrecorded, so the next settle asks again.
-          if (result) this.results.set(key, result);
+          if (!result) return;
+          this.results.set(key, result);
+          this.merged = null;
         })
         .finally(() => {
           this.running.delete(key);
@@ -431,7 +415,6 @@ export class TreeMode {
           this.pump();
         });
     }
-    this.publish();
   }
 
   private async search(tile: TileId): Promise<TileResult | null> {
@@ -463,16 +446,19 @@ export class TreeMode {
     return { trees, covered: true };
   }
 
-  /** Keys of the tiles the current view would search. */
-  private tilesInView(): string[] {
+  /** The tiles the current view would search: none below the live zoom. */
+  private tilesInView(): TileId[] {
     if (this.map.getZoom() < this.minzoom) return [];
     const bounds = this.map.getBounds();
-    const view: Bounds = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
-    return tilesInBounds(view, MAX_TILES_PER_VIEW).map(tileKey);
+    return tilesInBounds(
+      [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()],
+      MAX_TILES_PER_VIEW,
+    );
   }
 
   /** Detected trees of every searched tile, with crowns split by a tile edge merged. */
   private detected(): DetectedTree[] {
+    if (this.merged) return this.merged;
     const grid = new Map<string, DetectedTree[]>();
     const kept: DetectedTree[] = [];
     const all = [...this.results.values()].flatMap((result) => result.trees);
@@ -480,11 +466,9 @@ export class TreeMode {
     for (const tree of all) {
       if (isNear(grid, tree)) continue;
       kept.push(tree);
-      const key = `${seamCell(tree.lon)},${seamCell(tree.lat)}`;
-      const bucket = grid.get(key);
-      if (bucket) bucket.push(tree);
-      else grid.set(key, [tree]);
+      addToBuckets(grid, tree);
     }
+    this.merged = kept;
     return kept;
   }
 
@@ -513,8 +497,9 @@ export class TreeMode {
 
     const state: TreeModeState = {
       detecting: this.running.size + this.waiting.length,
-      uncovered: this.tilesInView().filter((key) => this.results.get(key)?.covered === false)
-        .length,
+      uncovered: this.tilesInView().filter(
+        (tile) => this.results.get(tileKey(tile))?.covered === false,
+      ).length,
       mapped: this.mapped.length,
       proposed: { high: 0, medium: 0, low: 0 },
       woodland: 0,
@@ -527,10 +512,7 @@ export class TreeMode {
     // neighbouring tile is searched, so an accepted tree also hides whatever
     // is proposed on top of it.
     const taken = new Map<string, AcceptedTree[]>();
-    for (const tree of this.accepted.values()) {
-      const key = `${seamCell(tree.lon)},${seamCell(tree.lat)}`;
-      taken.set(key, [...(taken.get(key) ?? []), tree]);
-    }
+    for (const tree of this.accepted.values()) addToBuckets(taken, tree);
     const drawn = new Map<string, DetectedTree>();
     for (const tree of this.enabled ? this.detected() : []) {
       if (tree.status === "osm" || this.accepted.has(tree.key)) continue;
@@ -562,5 +544,3 @@ export class TreeMode {
     this.onChange(state);
   }
 }
-
-export const TREE_CONFIDENCES = CONFIDENCES;
