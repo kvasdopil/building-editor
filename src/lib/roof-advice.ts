@@ -1,6 +1,5 @@
 import { sampleRoofSurfaces } from "./roof-sampling";
 import type { Footprint } from "./buildings";
-import type { Suggestion } from "./lod1";
 import {
   type RoofFootprint,
   type RoofOrientation,
@@ -30,10 +29,30 @@ import { type GridFrame, type SurfaceGrid, lonLatToGrid } from "./surface-grid";
  * genuine hip/gable ambiguity, since a block with hipped ends is routinely
  * tagged `gabled` by whoever looked at it.
  *
- * LOD1 advice exists only where the municipal blocks do and knows nothing
- * about roof shapes or parts; this covers the rest from the laser alone.
  * Free of map and DOM dependencies, like the grid it reads.
  */
+
+/** A single piece of advice for one OSM tag. */
+export interface Suggestion {
+  key: string;
+  /** Value to write into OSM, already formatted. */
+  value: string;
+  /** Existing OSM value, when there is one. */
+  current?: string;
+  kind: "missing" | "differs";
+  /** Which measurement produced it, for the tooltip. */
+  source: "laser";
+  /** Where the number comes from, for the tooltip. */
+  note: string;
+  /**
+   * Mean distance from the roof this advice implies to the laser points,
+   * metres, when it was read by fitting one. Absent for advice that no surface
+   * was measured against.
+   */
+  error?: number;
+  /** False when too little of the roof was measured to trust the reading. */
+  confident: boolean;
+}
 
 /**
  * Advice needs at least this many fitted cells (~10 m²) under the element.

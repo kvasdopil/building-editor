@@ -1,0 +1,117 @@
+import { useEffect, useRef, type RefObject } from "react";
+import type { Map as MaplibreMap } from "maplibre-gl";
+import type { TreeMode } from "./tree-mode";
+
+/** What one stroke of the brush did, for the caller to report. */
+export interface BrushStroke {
+  accepted: number;
+  returned: number;
+}
+
+/**
+ * The approve brush: while `active`, dragging over the map accepts every shown
+ * proposal the circle passes over, and holding Alt takes accepted ones back.
+ * Dragging no longer pans while it is on; the wheel still zooms.
+ *
+ * Returns a ref for the element that shows the circle. It is moved here, on
+ * every pointer event, rather than through React state.
+ */
+export function useTreeBrush(
+  mapRef: RefObject<MaplibreMap | null>,
+  treeModeRef: RefObject<TreeMode | null>,
+  active: boolean,
+  radius: number,
+  onStroke: (stroke: BrushStroke) => void,
+): RefObject<HTMLDivElement | null> {
+  const circleRef = useRef<HTMLDivElement | null>(null);
+  const radiusRef = useRef(radius);
+  const onStrokeRef = useRef(onStroke);
+  useEffect(() => {
+    radiusRef.current = radius;
+    onStrokeRef.current = onStroke;
+  }, [radius, onStroke]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !active) return;
+    const canvas = map.getCanvas();
+    let stroke: (BrushStroke & { pointerId: number; x: number; y: number }) | undefined;
+
+    const place = (event: PointerEvent) => {
+      const circle = circleRef.current;
+      if (!circle) return;
+      const size = radiusRef.current * 2;
+      circle.style.display = "block";
+      circle.style.width = `${size}px`;
+      circle.style.height = `${size}px`;
+      circle.style.transform = `translate(${event.offsetX - size / 2}px, ${event.offsetY - size / 2}px)`;
+    };
+
+    const paint = (x: number, y: number, erase: boolean) => {
+      if (!stroke) return;
+      const changed = treeModeRef.current?.brush({ x, y }, radiusRef.current, erase) ?? 0;
+      if (erase) stroke.returned += changed;
+      else stroke.accepted += changed;
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      stroke = {
+        pointerId: event.pointerId,
+        x: event.offsetX,
+        y: event.offsetY,
+        accepted: 0,
+        returned: 0,
+      };
+      canvas.setPointerCapture(event.pointerId);
+      paint(event.offsetX, event.offsetY, event.altKey);
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      place(event);
+      if (!stroke || event.pointerId !== stroke.pointerId) return;
+      // A fast drag skips pixels, so fill the gap since the last event.
+      const dx = event.offsetX - stroke.x;
+      const dy = event.offsetY - stroke.y;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / Math.max(4, radiusRef.current / 2)));
+      for (let step = 1; step <= steps; step++) {
+        paint(stroke.x + (dx * step) / steps, stroke.y + (dy * step) / steps, event.altKey);
+      }
+      stroke.x = event.offsetX;
+      stroke.y = event.offsetY;
+    };
+
+    const finish = (event: PointerEvent) => {
+      if (!stroke || event.pointerId !== stroke.pointerId) return;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      const { accepted, returned } = stroke;
+      stroke = undefined;
+      if (accepted > 0 || returned > 0) onStrokeRef.current({ accepted, returned });
+    };
+
+    const hide = () => {
+      if (circleRef.current) circleRef.current.style.display = "none";
+    };
+
+    map.dragPan.disable();
+    canvas.style.cursor = "crosshair";
+    canvas.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("pointermove", onPointerMove);
+    canvas.addEventListener("pointerup", finish);
+    canvas.addEventListener("pointercancel", finish);
+    canvas.addEventListener("pointerleave", hide);
+    return () => {
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerup", finish);
+      canvas.removeEventListener("pointercancel", finish);
+      canvas.removeEventListener("pointerleave", hide);
+      map.dragPan.enable();
+      canvas.style.cursor = "";
+      hide();
+    };
+  }, [active, mapRef, treeModeRef]);
+
+  return circleRef;
+}

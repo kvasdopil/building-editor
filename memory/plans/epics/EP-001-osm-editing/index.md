@@ -262,7 +262,7 @@ A user pans to their area, sees current OSM buildings, edits heights, levels and
   perpendicular candidates from all incident ring-edge pairs. A candidate within ten screen pixels
   snaps the node to an exact 90° corner and displays a white-cased purple square centered over the
   dragged node and aligned to those edges. Existing-node snaps remain strongest; edge and
-  perpendicular candidates compete by pointer distance, with LOD1 used only when neither applies.
+  perpendicular candidates compete by pointer distance.
   The gizmo is transient and is cleared on any competing snap, drag completion, or cancellation.
 
 - **FT-07 Production switch.** Only after FT-06 is proven on the dev API. Note that **sign-in** was
@@ -272,7 +272,7 @@ A user pans to their area, sees current OSM buildings, edits heights, levels and
   writes are enabled by their own explicit setting, so pointing `OSM_OAUTH_BASE` at the real map can
   never by itself send edits to it.
 
-- **FT-09 LOD1 advice — done.** Import Stockholm LOD1 and suggest `height`, `roof:height` and
+- **FT-09 LOD1 advice — done, then removed on 2026-12-19 ([ADR 0021](../../../adr/0021-lod1-is-removed.md)).** Import Stockholm LOD1 and suggest `height`, `roof:height` and
   `building:levels` per building, with match confidence. Verified against way/204715520 (74%
   coverage, three values offered) and the merged Luma Park block (advice correctly marked
   unreliable).

@@ -85,8 +85,14 @@ export interface TileLoader {
   refresh(bounds: Bounds): void;
   /** Load missing multipolygon members before an outline-changing gesture. */
   ensureCompleteRelation(id: string): Promise<void>;
+  /** Whether this tile's data has arrived, so work that needs all of it can start. */
+  has(tile: TileId): boolean;
   stop(): void;
 }
+
+/** Tile features that are not buildings: what the map says about trees. */
+const isTreeContext = (feature: Feature) =>
+  feature.properties?.role === "tree" || feature.properties?.role === "wood";
 
 function completeRelation(feature: Feature | undefined): boolean {
   const properties = feature?.properties;
@@ -117,10 +123,16 @@ export interface LoaderStatus {
  * union of what each of them saw of it.
  */
 export function createTileLoader(
-  onChange: (features: FeatureCollection, status: LoaderStatus) => void,
+  onChange: (
+    features: FeatureCollection,
+    status: LoaderStatus,
+    /** Mapped trees and woods, kept apart so nothing mistakes them for buildings. */
+    treeContext: FeatureCollection,
+  ) => void,
   storage: TileStorage = browserStorage,
 ): TileLoader {
   const features = new Map<string, Feature>();
+  const treeContext = new Map<string, Feature>();
   /** Tiles we have data for. */
   const loaded = new Set<string>();
   /** Tiles already claimed, so a viewport change does not queue them twice. */
@@ -143,6 +155,7 @@ export function createTileLoader(
     onChange(
       { type: "FeatureCollection", features: [...features.values()] },
       { tiles: loaded.size, pending: queue.length + active, failed },
+      { type: "FeatureCollection", features: [...treeContext.values()] },
     );
   };
 
@@ -150,6 +163,10 @@ export function createTileLoader(
     for (const feature of collection.features) {
       const id = feature.properties?.id;
       if (typeof id !== "string") continue;
+      if (isTreeContext(feature)) {
+        treeContext.set(id, feature);
+        continue;
+      }
       const known = features.get(id);
       // A relation is read once per tile it touches, and each of those reads
       // only sees the members inside that tile, so overwriting loses the parts
@@ -282,6 +299,9 @@ export function createTileLoader(
       pump();
     },
 
+    has(tile) {
+      return loaded.has(storedTileKey(tile));
+    },
     stop() {
       stopped = true;
       queue.length = 0;

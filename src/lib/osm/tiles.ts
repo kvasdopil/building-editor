@@ -12,11 +12,11 @@ export const OSM_TILE_ZOOM = 16;
  * cache key. A cached tile is a parsed FeatureCollection, so a tile stored by an
  * older parser is missing whatever the new one adds and has to be re-read rather
  * than served — v2 added the node versions and tags a node move needs, while v3
- * retains multipolygon member-way identity for relation boundary edits. Bumping this misses every
- * cache at once: the browser's HTTP cache, the server memory LRU and its disk
- * store.
+ * retains multipolygon member-way identity for relation boundary edits, and v4 adds the mapped
+ * trees and woods the trees mode reads (`role: "tree"` and `role: "wood"`). Bumping this misses
+ * every cache at once: the browser's HTTP cache, the server memory LRU and its disk store.
  */
-export const OSM_TILE_SCHEMA = "v3";
+export const OSM_TILE_SCHEMA = "v4";
 
 import type { Bounds } from "../geometry";
 

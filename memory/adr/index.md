@@ -14,7 +14,7 @@ Related documents:
 
 - [0001 - Live OSM data for editing, Overture for overview](0001-live-osm-data-for-editing.md): Why editable geometry comes from the live OSM API while Overture stays a zoomed-out overview, with the staleness and node-identity evidence. Read this before changing a data source.
 - [0002 - All upstream OSM traffic goes through a cached, rate-limited proxy](0002-cached-rate-limited-osm-proxy.md): The mandatory caching and throttling policy that keeps the project from being banned. Read this before adding any upstream request.
-- [0003 - LOD1 is advice, never an import](0003-lod1-as-advice-not-import.md): Why Stockholm's laser-measured heights are offered as per-building suggestions a mapper accepts individually. Read this before adding another reference dataset.
+- [0003 - LOD1 is advice, never an import](0003-lod1-as-advice-not-import.md): Superseded by 0021. Why Stockholm's laser-measured heights are offered as per-building suggestions a mapper accepts individually. Read this before adding another reference dataset.
 - [0004 - The laser point cloud is raw evidence, shown not summarized](0004-laser-point-cloud-as-raw-evidence.md): Why the 2023 laser survey is imported as points and drawn as dots in 3D rather than reduced to heights. Read this before deriving numbers from the cloud.
 - [0005 - National laser data is read on demand, never imported](0005-national-laser-data-read-on-demand.md): Why Lantmäteriet's country-wide point cloud is range-read from COPC behind a server cache instead of imported. Read this before adding another upstream data source.
 - [0006 - Mapterhorn defines the 3D ground datum](0006-mapterhorn-defines-3d-ground.md): Why z13 terrain supplies every building and scene elevation while LiDAR stays a vertically aligned overlay. Read this before changing 3D ground or point-cloud alignment.
@@ -60,3 +60,9 @@ Related documents:
 - [0019 - A ring may drop a corner another footprint keeps](0019-a-ring-may-drop-a-corner-another-footprint-keeps.md):
   Why the review can remove a spike's tip and a member way may drop a node another footprint of the
   building still uses. Read before changing the retained-node rule or the ring repairs.
+- [0020 - Trees are found in the browser, tile by tile](0020-trees-are-found-in-the-browser.md):
+  Why tree detection runs client-side on the Skog tiles and mapped trees ride in the building tile.
+  Read before moving detection to the server or adding a tree route.
+- [0021 - LOD1 is removed](0021-lod1-is-removed.md): Why Stockholm's LOD1 model, its import, route,
+  outline, snapping and advice were deleted, and what the laser advice no longer has beside it. Read
+  before bringing back a municipal building model.

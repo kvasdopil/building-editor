@@ -42,9 +42,8 @@ import type { FeatureCollection } from "geojson";
  */
 
 /**
- * The licensed national laser dataset this editor derives heights from. LOD1
- * is never claimed by default, including in development. The field stays
- * editable, and typing over it sticks.
+ * The licensed national laser dataset this editor derives heights from. The
+ * field stays editable, and typing over it sticks.
  */
 const DEFAULT_SOURCE = "Lantmateriet Laserdata, skog";
 

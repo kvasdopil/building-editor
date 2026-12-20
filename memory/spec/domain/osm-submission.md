@@ -419,8 +419,7 @@ loaded.
 The submit dialog is the whole contract with the user before anything leaves the browser:
 
 - a changeset comment, defaulted from the plan itself, and an optional editable `source` that starts
-  as `Lantmateriet Laserdata, skog` in every build. LOD1 is never claimed by default while its
-  OSM-compatible reuse terms remain unstated. An empty field leaves the tag out entirely;
+  as `Lantmateriet Laserdata, skog` in every build. An empty field leaves the tag out entirely;
 - every error and warning, each linking to the elements it is about; small outside-outline percentages retain one decimal place so a nonzero defect is not shown as 0%;
 - per-element rows: action, target, version, tag diffs, how many nodes were reused versus created, which elements a node is now shared with, and every structural consequence in words (the multipolygon conversion, the nodes inserted into a wall, a member list rewritten, a relation dissolved into the way that takes its tags, member ways deleted); the element summary line counts deletions too;
 - the exact `osmChange` document, copyable and downloadable as `.osc` so the same edit can be opened and validated in JOSM.

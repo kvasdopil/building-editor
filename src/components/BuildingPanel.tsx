@@ -19,13 +19,11 @@ import { ValueEditDialog } from "./ValueEditDialog";
 import { EDITABLE_DIMENSION_KEYS, OPTIONAL_ROOF_KEYS, type TagRow, TagRows } from "./TagRows";
 import type { BuildingProperties, BuildingSelection } from "@/lib/buildings";
 import { applyEditsToSelection, type EditsApi } from "@/lib/edits";
-import { LOD1_ENABLED } from "@/lib/features";
 import { DEFAULT_HEIGHT_STEP } from "@/lib/gateway-edits";
 import { boundsCenter, boundsRadiusMeters, elementBounds } from "@/lib/geometry";
-import { type Lod1Match, type Suggestion, suggestionsFor } from "@/lib/lod1";
 import type { LidarCloud } from "@/lib/lidar";
 import { trackProductEvent } from "@/lib/product-analytics";
-import { roofAdviceFor } from "@/lib/roof-advice";
+import { roofAdviceFor, type Suggestion } from "@/lib/roof-advice";
 import { roofDirectionFromLook } from "@/lib/roofs";
 import { buildSurfaceGrid } from "@/lib/surface-grid";
 
@@ -82,14 +80,13 @@ function sourceTags(properties: BuildingProperties): Record<string, string> {
   );
 }
 
-/** Side panel: 3D view, LOD1 advice, and the element's tags. */
+/** Side panel: 3D view, laser advice, and the element's tags. */
 export function BuildingPanel({
   selection,
   widthPercent,
   minWidthPercent,
   maxWidthPercent,
   onWidthPercentChange,
-  lod1Match,
   initialHeading,
   edits,
   onEditTag,
@@ -106,7 +103,6 @@ export function BuildingPanel({
   minWidthPercent: number;
   maxWidthPercent: number;
   onWidthPercentChange: (percent: number) => void;
-  lod1Match: Lod1Match | null;
   initialHeading: number;
   edits: EditsApi;
   onRoundHeights: (step: number) => string | null;
@@ -118,7 +114,6 @@ export function BuildingPanel({
   onBeginEditGesture?: (label: string) => void;
   onEndEditGesture?: () => void;
 }) {
-  const match = lod1Match;
   const [rounding, setRounding] = useState<{
     selected: string;
     step: string;
@@ -314,27 +309,8 @@ export function BuildingPanel({
     const tags = effectiveTags;
     const roofShape =
       edited.selected.properties.roof_shape ?? edited.building.properties.roof_shape;
-    const suggestions = match ? suggestionsFor(edited.selected, match, tags) : [];
-    const byKey = new Map(suggestions.map((s) => [s.key, s]));
-
-    // LOD1 is a per-building municipal measurement, so where it has a
-    // confident opinion it keeps the row. The laser fills in the rest: roof
-    // shapes, which LOD1 does not model at all, every building:part, which it
-    // does not cover, and anywhere its block spans more than this building.
-    // Asked against empty tags it reports every key it has a value for, not
-    // just the ones OSM already disagrees with — which is what precedence
-    // needs, or the laser would argue with a tag LOD1 quietly agrees with.
-    const lod1Keys = new Set(
-      match
-        ? suggestionsFor(edited.selected, match, {})
-            .filter((suggestion) => suggestion.confident)
-            .map((suggestion) => suggestion.key)
-        : [],
-    );
-    for (const advice of laserAdvice) {
-      if (!lod1Keys.has(advice.key)) byKey.set(advice.key, advice);
-    }
-    const advised: Suggestion[] = [...byKey.values()];
+    const advised: Suggestion[] = laserAdvice;
+    const byKey = new Map(advised.map((advice) => [advice.key, advice]));
 
     const known = Object.entries(tags)
       .filter(([, value]) => value !== "")
@@ -382,7 +358,7 @@ export function BuildingPanel({
       return index === -1 ? pinned.length : index;
     };
     return [...extra, ...known].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
-  }, [edited, effectiveTags, match, edit, osmTags, laserAdvice]);
+  }, [edited, effectiveTags, edit, osmTags, laserAdvice]);
 
   if (!selection || !edited) return null;
 
@@ -477,35 +453,12 @@ export function BuildingPanel({
               </dd>
             </div>
           </dl>
-          {(LOD1_ENABLED || laserStatus || selectedTerrainStatus) && (
+          {(laserStatus || selectedTerrainStatus) && (
             <p className="border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500">
-              {LOD1_ENABLED &&
-                (selectedIsPart ? (
-                  "LOD1 covers building outlines only — this part is measured from the laser"
-                ) : match ? (
-                  <>
-                    LOD1 covers {Math.round(match.coverage * 100)}% of this footprint
-                    {match.properties.category ? ` · ${match.properties.category}` : ""}
-                    {!match.confident && (
-                      <span className="text-amber-700">
-                        {" "}
-                        · block is {(1 / Math.max(match.blockShare, 0.01)).toFixed(1)}× larger, so
-                        its heights cover several buildings — advice is unreliable
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  "No LOD1 building matches this footprint"
-                ))}
-              {laserStatus && (
-                <span className="text-slate-400">
-                  {LOD1_ENABLED ? " · " : ""}
-                  {laserStatus}
-                </span>
-              )}
+              {laserStatus && <span className="text-slate-400">{laserStatus}</span>}
               {selectedTerrainStatus && (
                 <span className="text-slate-400">
-                  {LOD1_ENABLED || laserStatus ? " · terrain: " : "terrain: "}
+                  {laserStatus ? " · terrain: " : "terrain: "}
                   {selectedTerrainStatus.state === "loading"
                     ? "reading…"
                     : !selectedTerrainStatus.terrain

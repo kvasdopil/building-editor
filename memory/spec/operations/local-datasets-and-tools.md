@@ -15,7 +15,7 @@ Related documents:
 
 ## Where the imported data lives
 
-- `scripts/import-lod1.mjs` and `scripts/import-lidar.mjs` write z16 tiles under `data/lod1` and `data/lidar`. Both are gitignored and regenerated rather than committed. The LiDAR importer defaults to Stockholm; `--dataset icgc --bbox west,south,east,north` resolves and imports the public ICGC kilometre sheets intersecting a bounded Catalonia area.
+- `scripts/import-lidar.mjs` writes z16 tiles under `data/lidar`. They are gitignored and regenerated rather than committed. The LiDAR importer defaults to Stockholm; `--dataset icgc --bbox west,south,east,north` resolves and imports the public ICGC kilometre sheets intersecting a bounded Catalonia area.
 - ICGC publishes ordinary LAZ rather than COPC. Its source sheets are therefore downloaded under `data/lidar/source/icgc` and decoded offline, never fetched from a route handler. The bbox receives 100 m of context by default and a 16-sheet guard prevents an accidental multi-gigabyte import; both values have explicit CLI overrides.
 - The LDR1 header's uint32 at byte 12 identifies the imported survey: zero remains the original Stockholm id for backward compatibility, one identifies Laserdata Skog tiles, and two identifies ICGC LiDAR Territorial. `/api/lidar` serves either imported source without a separate dataset route.
 - IGN LiDAR HD is not a local dataset. `/api/ign` resolves metropolitan EPSG:2154 COPC files through
@@ -33,7 +33,7 @@ Related documents:
 ## Measuring without the app
 
 `yarn advice` (`scripts/roof-advice.mjs`) prints what the laser reads for one element's `height`,
-`roof:height` and `roof:shape` beside the OSM tags and the LOD1 block, and does the same for each
+`roof:height` and `roof:shape` beside the OSM tags, and does the same for each
 `building:part`. It runs the app's own modules — Node strips the types and `scripts/lib/ts-hooks.mjs`
 resolves the extensionless and `@/` imports, and package subpaths such as `next/server` — through the same limiter and cache as the server, so it
 needs no dev server and warms the cache for one.
@@ -53,5 +53,5 @@ yarn advice --bbox 18.0842,59.2978,18.1119,59.3083 --no-parts
 
 260 buildings with a tagged height, 112 with a tagged shape. Any change to `src/lib/surface-grid.ts`
 or `src/lib/roof-advice.ts` is judged against it. A flat neighbourhood will not catch a ground-datum
-regression, so check a steep one too — Kastellholmen and the old town, where LOD1 still reads height
-better than the laser does.
+regression, so check a steep one too — Kastellholmen and the old town, where the laser read height worse
+than the since-removed LOD1 model did.

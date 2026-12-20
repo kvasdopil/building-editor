@@ -57,7 +57,6 @@ import {
   usePendingGeometry,
 } from "@/lib/edits";
 import type { BuildingElement, BuildingSelection, LngLat } from "@/lib/buildings";
-import { LOD1_ENABLED } from "@/lib/features";
 import {
   boundsCenter,
   pointInRing,
@@ -65,6 +64,7 @@ import {
   openRing,
   padBounds,
   toFootprints,
+  type Bounds,
 } from "@/lib/geometry";
 import {
   buildHash,
@@ -84,7 +84,6 @@ import {
   type EditableGeometry,
   geometryHasVertex,
   type GeometryEditMap,
-  geometryVertices,
   insertGeometryVertex,
   edgeRunNodes,
   mergeSharedGeometryVertices,
@@ -121,10 +120,18 @@ import {
   type Point2,
 } from "@/lib/roofs";
 import { sliceBuilding } from "@/lib/slice";
-import type { LidarCloud } from "@/lib/lidar";
+import { fetchLidarBounds, type LidarCloud } from "@/lib/lidar";
+import { tilesForBounds } from "@/lib/osm/tiles";
 import { type LidarColourMode, LidarMapLayer } from "@/lib/lidar-map-layer";
 import RangeSlider from "./RangeSlider";
-import { type Lod1Match, lod1TilesFor, matchLod1 } from "@/lib/lod1";
+import { type BrushStroke, useTreeBrush } from "@/lib/trees/use-tree-brush";
+import { TreesPanel } from "./TreesPanel";
+import {
+  DEFAULT_TREE_FILTER,
+  type TreeFilter,
+  TreeMode,
+  type TreeModeState,
+} from "@/lib/trees/tree-mode";
 
 const BASEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
@@ -162,6 +169,30 @@ const BUILDING_COLORS = {
 type ColorMode = "map" | "photo";
 
 /**
+ * What the map is editing. Trees is a mode of its own rather than another tool:
+ * a click there accepts a proposed tree, and selects no building.
+ */
+type EditorMode = "buildings" | "trees";
+
+const EDITOR_MODES: { mode: EditorMode; label: string; title: string }[] = [
+  { mode: "buildings", label: "Buildings", title: "Select and edit buildings and their parts" },
+  {
+    mode: "trees",
+    label: "Trees",
+    title: "See mapped trees and the ones the laser scan finds that the map does not have",
+  },
+];
+
+const EMPTY_TREE_STATE: TreeModeState = {
+  detecting: 0,
+  uncovered: 0,
+  mapped: 0,
+  proposed: { high: 0, medium: 0, low: 0 },
+  woodland: 0,
+  accepted: 0,
+};
+
+/**
  * What sits under the editor overlays. Only one can be shown at a time — the
  * imagery and the point cloud are both "evidence" layers that replace the
  * basemap — so they are one switch rather than two toggles that cancel.
@@ -172,15 +203,13 @@ const MAP_UNDERLAYS: {
   underlay: MapUnderlay;
   label: string;
   title: string;
-  needsSelection?: boolean;
 }[] = [
   { underlay: "map", label: "Map", title: "The ordinary basemap" },
   { underlay: "photos", label: "Photos", title: "Satellite imagery under the boundaries" },
   {
     underlay: "lidar",
     label: "LiDAR",
-    title: "The selected building's laser point cloud, seen from straight above",
-    needsSelection: true,
+    title: "The laser point cloud, seen from straight above",
   },
 ];
 
@@ -225,6 +254,21 @@ const LIDAR_HEIGHT_RAMP_CSS =
 /** The finest band edge worth setting; heights are metres. */
 const LIDAR_HEIGHT_STEP_M = 0.1;
 
+/**
+ * How many z16 laser tiles the view-wide scan may read at once. A dense city
+ * tile holds over a million points, so a whole district is asked to zoom in.
+ */
+const LIDAR_VIEW_TILES = 9;
+
+type LidarViewStatus = "shown" | "loading" | "zoom" | "empty";
+
+const LIDAR_VIEW_NOTES: Record<LidarViewStatus, string | null> = {
+  shown: null,
+  loading: "Reading the laser scan…",
+  zoom: "Zoom in to see the laser scan.",
+  empty: "No laser scan covers this view.",
+};
+
 const formatMetres = (value: number) => `${value.toFixed(1)} m`;
 
 function buildingColor(mode: ColorMode): ExpressionSpecification {
@@ -248,41 +292,6 @@ const LEGEND: [keyof typeof BUILDING_COLORS, string][] = [
 ];
 
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
-const LOD1_SNAP_TARGET = "lod1-reference";
-
-/** Fetch the LOD1 blocks under the selected building and pick the best match. */
-function useLod1(selection: BuildingSelection | null): Lod1Match | null {
-  const selectedId =
-    selection && selection.selected.properties.role !== "part" ? selection.selected.id : null;
-  const [result, setResult] = useState<{ selectedId: string; match: Lod1Match | null } | null>(
-    null,
-  );
-
-  useEffect(() => {
-    if (!LOD1_ENABLED || !selection || !selectedId) return;
-    let cancelled = false;
-    void Promise.all(
-      lod1TilesFor(selection.selected).map((tile) =>
-        fetch(`/api/lod1/tile/${tile.z}/${tile.x}/${tile.y}`)
-          .then((response) =>
-            response.ok ? (response.json() as Promise<FeatureCollection>) : null,
-          )
-          .catch(() => null),
-      ),
-    ).then((collections) => {
-      if (cancelled) return;
-      const usable = collections.filter((collection): collection is FeatureCollection =>
-        Boolean(collection),
-      );
-      setResult({ selectedId, match: matchLod1(selection.selected, usable) });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedId, selection]);
-
-  return result?.selectedId === selectedId ? result.match : null;
-}
 
 interface HoleDraft {
   targetId: string | null;
@@ -618,40 +627,6 @@ function nearestSelectionNode(
     // handle back to the exact source vertex used for shared-node identity.
     coordinates,
   };
-}
-
-/** Every corner in the matched generalized LOD1 footprint. */
-function lod1Nodes(match: Lod1Match | null): LngLat[] {
-  if (!match) return [];
-  return match.outline.features.flatMap((feature) =>
-    feature.geometry.type === "Polygon" || feature.geometry.type === "MultiPolygon"
-      ? geometryVertices(feature.geometry)
-      : [],
-  );
-}
-
-/** Nearest LOD1 reference node within a screen-space snap tolerance. */
-function nearestLod1Node(
-  map: MaplibreMap,
-  nodes: LngLat[],
-  point: { x: number; y: number },
-  tolerance = 9,
-): BoundarySnap | null {
-  let nearest: { coordinates: LngLat; distance: number } | null = null;
-  for (const coordinates of nodes) {
-    const projected = map.project(coordinates);
-    const distance = Math.hypot(point.x - projected.x, point.y - projected.y);
-    if (distance > tolerance || (nearest && distance >= nearest.distance)) continue;
-    nearest = { coordinates, distance };
-  }
-  return nearest
-    ? {
-        targetId: LOD1_SNAP_TARGET,
-        coordinates: roundToOsmGrid(nearest.coordinates),
-        distance: nearest.distance,
-        kind: "node",
-      }
-    : null;
 }
 
 function geometryOf(element: BuildingElement): EditableGeometry {
@@ -1190,25 +1165,10 @@ function footprintLayers({
 
 /** Sources and layers owned by the editor, installed above the remote vector basemap. */
 function editorStyle(): StyleSpecification {
-  const lod1Sources: StyleSpecification["sources"] = LOD1_ENABLED
-    ? { lod1: { type: "geojson", data: EMPTY } }
-    : {};
-  const lod1Layers: LayerSpecification[] = LOD1_ENABLED
-    ? [
-        {
-          id: "lod1-outline",
-          type: "line",
-          source: "lod1",
-          paint: { "line-color": "#d3d3d3", "line-width": 3, "line-opacity": 0.95 },
-        },
-      ]
-    : [];
-
   return {
     version: 8,
     sources: {
       live: { type: "geojson", data: EMPTY, attribution: "© OpenStreetMap contributors" },
-      ...lod1Sources,
       selection: { type: "geojson", data: EMPTY },
       "selection-nodes": { type: "geojson", data: EMPTY },
       "selection-node-hover": { type: "geojson", data: EMPTY },
@@ -1226,7 +1186,6 @@ function editorStyle(): StyleSpecification {
       },
       ...footprintLayers({ id: "live-building", source: "live" }),
       ...footprintLayers({ id: "live-part", source: "live", part: true }),
-      ...lod1Layers,
       {
         id: "selection-casing",
         type: "line",
@@ -1434,8 +1393,6 @@ export function MapView() {
   const [lidarHeightWindow, setLidarHeightWindow] = useState<[number, number] | null>(null);
   /** Where the band's handles sit: its own ends, or the view's while it has none. */
   const lidarHeightBand = lidarHeightWindow ?? lidarHeightRange;
-  /** Its row is a third one, which everything hung under the toolbar clears. */
-  const lidarHeightBandShown = lidar && lidarColourMode === "height";
 
   const mapUnderlay: MapUnderlay = photos ? "photos" : lidar ? "lidar" : "map";
   const setMapUnderlay = useCallback((underlay: MapUnderlay) => {
@@ -1443,7 +1400,6 @@ export function MapView() {
     setLidar(underlay === "lidar");
     if (underlay !== "photos") setPhotoAdjustActive(false);
   }, []);
-  const [lod1Visible, setLod1Visible] = useState(true);
   const [photoAdjustActive, setPhotoAdjustActive] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -1455,8 +1411,15 @@ export function MapView() {
   const [createdParts, setCreatedParts] = useState<CreatedPartMap>({});
   const [selection, setSelection] = useState<BuildingSelection | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(storedSidebarWidth);
-  const lod1Match = useLod1(selection);
   const selectionBuildingId = selection?.building.id ?? null;
+  /** What the view-wide scan is doing, for the line under the LiDAR controls. */
+  const [lidarViewStatus, setLidarViewStatus] = useState<LidarViewStatus>("shown");
+  // Normal and Diff are measured against one building's roof, so the view-wide
+  // scan falls back to the survey's own colours.
+  const shownLidarColourMode: LidarColourMode =
+    selection || lidarColourMode === "height" ? lidarColourMode : "colour";
+  /** Its row is a third one, which everything hung under the toolbar clears. */
+  const lidarHeightBandShown = lidar && shownLidarColourMode === "height";
   const selectionRef = useRef<BuildingSelection | null>(selection);
   const [selectionBearing, setSelectionBearing] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1480,6 +1443,33 @@ export function MapView() {
   const addNodeTargetRef = useRef<string | null>(null);
   const photoAdjustActiveRef = useRef(photoAdjustActive);
   const suppressSelectionClickRef = useRef(false);
+  const [editorMode, setEditorMode] = useState<EditorMode>("buildings");
+  const editorModeRef = useRef<EditorMode>("buildings");
+  const treeModeRef = useRef<TreeMode | null>(null);
+  /** The loader's latest tree context, for a tree mode installed after it arrived. */
+  const treeContextRef = useRef<FeatureCollection>(EMPTY);
+  const [treeState, setTreeState] = useState<TreeModeState>(EMPTY_TREE_STATE);
+  const [treeFilter, setTreeFilter] = useState<TreeFilter>(DEFAULT_TREE_FILTER);
+  const [treeBrush, setTreeBrush] = useState(false);
+  const [treeBrushRadius, setTreeBrushRadius] = useState(40);
+  const treeBrushRef = useRef(false);
+  const treeBrushActive = treeBrush && editorMode === "trees" && mapReady;
+  useEffect(() => {
+    treeBrushRef.current = treeBrushActive;
+  }, [treeBrushActive]);
+  const onTreeBrushStroke = useCallback(({ accepted, returned }: BrushStroke) => {
+    const count = accepted || returned;
+    setNotice(
+      `${count} ${count === 1 ? "tree" : "trees"} ${accepted ? "accepted" : "returned to the proposals"}. Nothing is uploaded.`,
+    );
+  }, []);
+  const treeBrushCircleRef = useTreeBrush(
+    mapRef,
+    treeModeRef,
+    treeBrushActive,
+    treeBrushRadius,
+    onTreeBrushStroke,
+  );
   /** A node or wall drag is in flight, so Escape belongs to it rather than to a mode. */
   const dragActiveRef = useRef(false);
   const holeDraftRef = useRef<HoleDraft>(EMPTY_HOLE_DRAFT);
@@ -1602,8 +1592,10 @@ export function MapView() {
 
     // Live tiles are requested only once the map settles, and only at edit
     // zoom, so panning never turns into a burst of upstream reads (ADR 0002).
-    const loader = createTileLoader((features, status) => {
+    const loader = createTileLoader((features, status, treeContext) => {
       liveFeaturesRef.current = features;
+      treeContextRef.current = treeContext;
+      treeModeRef.current?.setContext(features, treeContext);
       setLiveFeatures(features);
       const displayed = applyLocalEdits(
         features,
@@ -1636,6 +1628,7 @@ export function MapView() {
       if (instance.getZoom() < LIVE_ZOOM) return;
       const bounds = instance.getBounds();
       loader.load([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]);
+      treeModeRef.current?.viewChanged();
     });
 
     const setCursor = (cursor: string) => () => {
@@ -1650,6 +1643,14 @@ export function MapView() {
     instance.on("click", (event: MapMouseEvent) => {
       if (suppressSelectionClickRef.current) {
         suppressSelectionClickRef.current = false;
+        return;
+      }
+      if (editorModeRef.current === "trees") {
+        // The brush has already dealt with this press on pointer-down.
+        if (treeBrushRef.current) return;
+        const outcome = treeModeRef.current?.click(event.point);
+        if (outcome === "accepted") setNotice("Tree accepted. It is kept locally, not uploaded.");
+        else if (outcome === "returned") setNotice("Tree returned to the proposals");
         return;
       }
       if (
@@ -1769,9 +1770,15 @@ export function MapView() {
           "icon-allow-overlap": true,
         },
       });
+      const treeMode = new TreeMode(instance, LIVE_ZOOM, (tile) => loader.has(tile), setTreeState);
+      treeMode.install();
+      treeMode.setContext(liveFeaturesRef.current, treeContextRef.current);
+      treeModeRef.current = treeMode;
       setMapReady(true);
     });
     return () => {
+      treeModeRef.current?.stop();
+      treeModeRef.current = null;
       loader.stop();
       loaderRef.current = null;
       mapRef.current = null;
@@ -1900,6 +1907,12 @@ export function MapView() {
   const searchById = useCallback(async (ref: { type: "way" | "relation"; id: string }) => {
     const map = mapRef.current;
     if (!map) return;
+    // Going to a named building is a building task, whatever the map was showing.
+    if (editorModeRef.current === "trees") {
+      editorModeRef.current = "buildings";
+      setEditorMode("buildings");
+      treeModeRef.current?.setEnabled(false);
+    }
     const target = `${ref.type}/${ref.id}`;
     try {
       const response = await fetch(`/api/osm/element/${ref.type}/${ref.id}`);
@@ -1998,14 +2011,13 @@ export function MapView() {
   if (initialView.current === null) {
     const requested =
       typeof window === "undefined" ? DEFAULT_VIEW : effectiveView(window.location.hash);
-    initialView.current = LOD1_ENABLED ? requested : { ...requested, lod1: DEFAULT_VIEW.lod1 };
+    initialView.current = requested;
   }
 
   // Applied after mount rather than as initial state, because the server never
   // sees the hash and rendering it directly would not match what it sent.
   useEffect(() => {
     const view = initialView.current ?? DEFAULT_VIEW;
-    setLod1Visible(view.lod1);
     setLidarLines(view.lines);
     const wanted = viewState(view.mode);
     setPhotos(wanted.photos);
@@ -2018,24 +2030,17 @@ export function MapView() {
     const current: ViewHash = {
       mode: viewMode(photos, lidar, lidarColourMode),
       lines: lidarLines,
-      lod1: lod1Visible,
     };
     if (!viewArmed.current) {
       // Hold off until the restored view has actually reached the state. Until
       // then the state is still the defaults, and writing it would erase the
       // view the URL arrived with.
       const target = initialView.current ?? DEFAULT_VIEW;
-      if (
-        current.mode !== target.mode ||
-        current.lines !== target.lines ||
-        current.lod1 !== target.lod1
-      ) {
-        return;
-      }
+      if (current.mode !== target.mode || current.lines !== target.lines) return;
       viewArmed.current = true;
     }
     writeHash(buildHash(hashRef(window.location.hash), current));
-  }, [lidar, lidarColourMode, lidarLines, lod1Visible, photos]);
+  }, [lidar, lidarColourMode, lidarLines, photos]);
 
   /** Switch between an already loaded part and its parent without another request. */
   const selectLoadedEntity = useCallback((entityId: string) => {
@@ -3005,6 +3010,30 @@ export function MapView() {
     setAddNodeActive(false);
   }, []);
 
+  /** Entering trees mode puts every building tool and the selection away first. */
+  const chooseEditorMode = useCallback(
+    (mode: EditorMode) => {
+      if (mode === editorModeRef.current) return;
+      if (mode === "trees") {
+        cancelAddNode();
+        cancelAddPartDrawing();
+        cancelHoleDrawing();
+        cancelSliceDrawing();
+        setPhotoAdjustActive(false);
+        setSelection(null);
+      }
+      editorModeRef.current = mode;
+      setEditorMode(mode);
+      treeModeRef.current?.setEnabled(mode === "trees");
+    },
+    [cancelAddNode, cancelAddPartDrawing, cancelHoleDrawing, cancelSliceDrawing],
+  );
+
+  const chooseTreeFilter = useCallback((filter: TreeFilter) => {
+    setTreeFilter(filter);
+    treeModeRef.current?.setFilter(filter);
+  }, []);
+
   const toggleCutHole = useCallback(() => {
     if (cutHoleActiveRef.current) {
       cancelHoleDrawing();
@@ -3164,7 +3193,6 @@ export function MapView() {
             )?.building
           : selectionRef.current?.building,
         null,
-        null,
         disabled,
         boundaryGroups(map, displayedFeaturesRef.current, point),
       );
@@ -3302,7 +3330,6 @@ export function MapView() {
         point,
         draft.nodes,
         sliceBoundaryCacheRef.current?.selection.building,
-        null,
         null,
         disabled,
         boundaryGroups(map, displayedFeaturesRef.current, point, 12, sliceBoundaryCacheRef.current),
@@ -3515,7 +3542,6 @@ export function MapView() {
     if (!map || !boundaryCache) return;
     const canvas = map.getCanvas();
     canvas.style.cursor = "crosshair";
-    const referenceNodes = lod1Visible ? lod1Nodes(lod1Match) : [];
     let pendingPoint: { x: number; y: number } | null = null;
     let mouseMoveFrame = 0;
 
@@ -3527,7 +3553,6 @@ export function MapView() {
         draft.nodes,
         boundaryCache.selection.building,
         null,
-        draft.nodes.length ? nearestLod1Node(map, referenceNodes, point) : null,
         disabled,
         boundaryGroups(map, displayedFeaturesRef.current, point, 12, boundaryCache),
       );
@@ -3641,15 +3666,7 @@ export function MapView() {
       cancelPendingMouseMove();
       canvas.style.cursor = "";
     };
-  }, [
-    addPartActive,
-    cancelAddPartDrawing,
-    finishAddPartDrawing,
-    lod1Match,
-    lod1Visible,
-    mapReady,
-    updateAddPartDraft,
-  ]);
+  }, [addPartActive, cancelAddPartDrawing, finishAddPartDrawing, mapReady, updateAddPartDraft]);
 
   useEffect(() => {
     if (!addPartActive) return;
@@ -3686,7 +3703,6 @@ export function MapView() {
     const map = mapRef.current;
     if (!map || !mapReady || !selection) return;
     const canvas = map.getCanvas();
-    const referenceNodes = lod1Visible ? lod1Nodes(lod1Match) : [];
     let drag: NodeDrag | null = null;
     let edgeDrag: EdgeDrag | null = null;
     const suppressNextSelectionClick = () => {
@@ -3842,8 +3858,7 @@ export function MapView() {
         (!boundaryCandidate || perpendicularCandidate.distance < boundaryCandidate.distance)
           ? perpendicularCandidate
           : boundaryCandidate;
-      const referenceNode = geometrySnap ? null : nearestLod1Node(map, referenceNodes, event.point);
-      const snap = snappingDisabled ? null : (geometrySnap ?? referenceNode);
+      const snap = snappingDisabled ? null : geometrySnap;
       const boundarySnap = snap?.kind === "node" || snap?.kind === "edge" ? snap : null;
       const perpendicularSnap = snap?.kind === "right-angle" ? snap : null;
       const coordinates = roundToOsmGrid(snap?.coordinates ?? [event.lngLat.lng, event.lngLat.lat]);
@@ -4065,7 +4080,7 @@ export function MapView() {
       const affected = Object.keys(finished.geometries).length;
       const action = finished.created
         ? "added"
-        : finished.snap?.kind === "node" && finished.snap.targetId !== LOD1_SNAP_TARGET
+        : finished.snap?.kind === "node"
           ? "merged"
           : "moved";
       commitGeometries(
@@ -4422,8 +4437,6 @@ export function MapView() {
     editHistory.grouping,
     labelNextEdit,
     live,
-    lod1Match,
-    lod1Visible,
     mapReady,
     photoAdjustActive,
     refreshDisplayedFeatures,
@@ -4462,7 +4475,6 @@ export function MapView() {
   // A cloud belongs to the building that requested it. Clear it immediately
   // on selection changes so an asynchronous 3D lookup cannot leave the
   // previous building's points under the new footprint.
-  const hadSelection = useRef(false);
   useEffect(() => {
     // Keep a cloud that the newly selected building's 3D viewer has already
     // published from cache. React runs the child's effect before this parent
@@ -4474,12 +4486,42 @@ export function MapView() {
     }
     // A band chosen over one building's roof means nothing over the next one's.
     setLidarHeightWindow(null);
-    // Only a selection that goes away closes LiDAR. On the first run there is
-    // no previous selection to have gone, and the hash may have just asked for
-    // a cloud whose building is still being fetched.
-    if (!selectionBuildingId && hadSelection.current) setLidar(false);
-    hadSelection.current = Boolean(selectionBuildingId);
   }, [selectionBuildingId]);
+
+  // With no building selected the LiDAR view shows the scan for whatever is on
+  // screen, read again each time a movement settles.
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = lidarLayerRef.current;
+    if (!map || !layer || !mapReady || !lidar || selectionBuildingId) return;
+    let controller: AbortController | null = null;
+    const load = () => {
+      controller?.abort();
+      const view = map.getBounds();
+      const bounds: Bounds = [view.getWest(), view.getSouth(), view.getEast(), view.getNorth()];
+      if (tilesForBounds(bounds).length > LIDAR_VIEW_TILES) {
+        controller = null;
+        layer.setCloud(null);
+        setLidarViewStatus("zoom");
+        return;
+      }
+      const request = new AbortController();
+      controller = request;
+      setLidarViewStatus("loading");
+      void fetchLidarBounds(bounds, request.signal).then((cloud) => {
+        if (request.signal.aborted) return;
+        layer.setCloud(cloud);
+        setLidarViewStatus(cloud ? "shown" : "empty");
+      });
+    };
+    load();
+    map.on("moveend", load);
+    return () => {
+      controller?.abort();
+      map.off("moveend", load);
+      layer.setCloud(null);
+    };
+  }, [lidar, mapReady, selectionBuildingId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -4490,8 +4532,8 @@ export function MapView() {
   }, [lidar, mapReady]);
 
   useEffect(() => {
-    lidarLayerRef.current?.setColourMode(lidarColourMode);
-  }, [lidarColourMode, mapReady]);
+    lidarLayerRef.current?.setColourMode(shownLidarColourMode);
+  }, [shownLidarColourMode, mapReady]);
 
   /**
    * The band control offers exactly the heights on screen, so its ends move
@@ -4564,15 +4606,6 @@ export function MapView() {
     void source?.setData(skillionDirectionFeatures(effectiveSelection));
   }, [effectiveSelection, mapReady]);
 
-  // The map and advice panel share the same best-overlap LOD1 match.
-  useEffect(() => {
-    if (!LOD1_ENABLED) return;
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    const source = map.getSource<GeoJSONSource>("lod1");
-    void source?.setData(lod1Visible && lod1Match ? lod1Match.outline : EMPTY);
-  }, [lod1Match, lod1Visible, mapReady]);
-
   // A review finding can point to a millimetre-scale fold that is otherwise
   // invisible at ordinary map zoom. Keep a high-contrast marker after review closes.
   useEffect(() => {
@@ -4622,26 +4655,40 @@ export function MapView() {
         className={`absolute top-3 z-30 flex flex-col items-stretch gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-md max-md:hidden ${selection ? "" : "right-3"}`}
         style={selection ? { right: `calc(${sidebarWidth}% + 1rem)` } : undefined}
       >
+        <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
+          {EDITOR_MODES.map(({ mode, label, title }) => (
+            <button
+              key={mode}
+              type="button"
+              title={title}
+              aria-pressed={editorMode === mode}
+              onClick={() => chooseEditorMode(mode)}
+              className={`flex-1 rounded px-2.5 py-0.5 text-sm font-medium transition-colors ${
+                editorMode === mode
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-900"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="flex items-center gap-1">
           {/* One underlay at a time, so the three read as positions of a single
               switch rather than as toggles that silently cancel each other. */}
           <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-            {MAP_UNDERLAYS.map(({ underlay, label, title, needsSelection }) => {
-              const disabled = needsSelection && !selection;
+            {MAP_UNDERLAYS.map(({ underlay, label, title }) => {
               return (
                 <button
                   key={underlay}
                   type="button"
-                  disabled={disabled}
-                  title={disabled ? "Select a building first" : title}
+                  title={title}
                   aria-pressed={mapUnderlay === underlay}
                   onClick={() => setMapUnderlay(underlay)}
                   className={`rounded px-2.5 py-0.5 text-sm font-medium transition-colors ${
-                    disabled
-                      ? "cursor-not-allowed text-slate-300"
-                      : mapUnderlay === underlay
-                        ? "bg-white text-slate-900 shadow-sm"
-                        : "text-slate-500 hover:text-slate-900"
+                    mapUnderlay === underlay
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-500 hover:text-slate-900"
                   }`}
                 >
                   {label}
@@ -4649,25 +4696,6 @@ export function MapView() {
               );
             })}
           </div>
-          {LOD1_ENABLED && (
-            <button
-              type="button"
-              onClick={() => setLod1Visible((visible) => !visible)}
-              disabled={!lod1Match}
-              aria-label={lod1Visible ? "Hide LOD1 outline" : "Show LOD1 outline"}
-              aria-pressed={lod1Visible && Boolean(lod1Match)}
-              title={lod1Match ? "Toggle the matched LOD1 outline" : "No matching LOD1 outline"}
-              className={`rounded-md px-2 py-1 text-sm font-medium transition-colors ${
-                !lod1Match
-                  ? "cursor-not-allowed text-slate-400"
-                  : lod1Visible
-                    ? "bg-slate-200 text-slate-900"
-                    : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              LOD1
-            </button>
-          )}
         </div>
         {/* Whatever the chosen underlay itself needs, kept off the first row so
             the switch stays in one place as its options come and go. */}
@@ -4698,15 +4726,17 @@ export function MapView() {
             {lidar && (
               <>
                 <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-                  {LIDAR_COLOUR_MODES.map(({ mode, label, title }) => (
+                  {LIDAR_COLOUR_MODES.filter(
+                    ({ mode }) => selection || mode === "colour" || mode === "height",
+                  ).map(({ mode, label, title }) => (
                     <button
                       key={mode}
                       type="button"
                       title={title}
-                      aria-pressed={lidarColourMode === mode}
+                      aria-pressed={shownLidarColourMode === mode}
                       onClick={() => setLidarColourMode(mode)}
                       className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
-                        lidarColourMode === mode
+                        shownLidarColourMode === mode
                           ? "bg-white text-slate-900 shadow-sm"
                           : "text-slate-500 hover:text-slate-900"
                       }`}
@@ -4766,12 +4796,35 @@ export function MapView() {
             </span>
           </div>
         )}
+        {lidar && !selection && LIDAR_VIEW_NOTES[lidarViewStatus] && (
+          <output className="block border-t border-slate-200 px-2 py-1 text-[11px] text-slate-500">
+            {LIDAR_VIEW_NOTES[lidarViewStatus]}
+          </output>
+        )}
+        {editorMode === "trees" && (
+          <TreesPanel
+            state={treeState}
+            filter={treeFilter}
+            live={live}
+            onFilter={chooseTreeFilter}
+            onClearAccepted={() => treeModeRef.current?.clearAccepted()}
+            brush={treeBrush}
+            brushRadius={treeBrushRadius}
+            onBrush={setTreeBrush}
+            onBrushRadius={setTreeBrushRadius}
+          />
+        )}
       </div>
+      <div
+        ref={treeBrushCircleRef}
+        aria-hidden
+        className="pointer-events-none absolute top-0 left-0 z-20 hidden rounded-full border-2 border-purple-700 bg-purple-500/15"
+      />
 
-      {live && (
+      {live && editorMode === "buildings" && (
         <div
           className={`absolute z-30 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 shadow-md max-md:hidden ${
-            lidarHeightBandShown ? "top-[7.5rem]" : photos || lidar ? "top-[5.75rem]" : "top-16"
+            lidarHeightBandShown ? "top-[9.5rem]" : photos || lidar ? "top-[7.75rem]" : "top-24"
           } ${selection ? "" : "right-3"}`}
           style={selection ? { right: `calc(${sidebarWidth}% + 1rem)` } : undefined}
         >
@@ -4858,110 +4911,115 @@ export function MapView() {
           >
             {changeCount} {changeCount === 1 ? "change" : "changes"}
           </button>
-          <span className="group relative flex">
-            <button
-              type="button"
-              onClick={toggleCutHole}
-              disabled={!live && !cutHoleActive}
-              aria-label="Cut hole"
-              aria-describedby="cut-hole-tooltip"
-              aria-pressed={cutHoleActive}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
-                cutHoleActive
-                  ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
-                  : live
-                    ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-                    : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              }`}
-            >
-              <PiExcludeBold className="h-5 w-5" aria-hidden />
-            </button>
-            <span
-              id="cut-hole-tooltip"
-              role="tooltip"
-              className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-            >
-              Cut hole
-            </span>
-          </span>
-          <span className="group relative flex">
-            <button
-              type="button"
-              onClick={toggleSlice}
-              disabled={!live && !sliceActive}
-              aria-label="Slice"
-              aria-describedby="slice-tooltip"
-              aria-pressed={sliceActive}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
-                sliceActive
-                  ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
-                  : live
-                    ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-                    : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              }`}
-            >
-              <PiKnifeBold className="h-5 w-5" aria-hidden />
-            </button>
-            <span
-              id="slice-tooltip"
-              role="tooltip"
-              className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-            >
-              Slice
-            </span>
-          </span>
-          <span className="group relative flex">
-            <button
-              type="button"
-              onClick={toggleAddPart}
-              disabled={!addPartActive && (!live || !selection)}
-              aria-label="Add part"
-              aria-describedby="add-part-tooltip"
-              aria-pressed={addPartActive}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
-                addPartActive
-                  ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
-                  : live && selection
-                    ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-                    : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              }`}
-            >
-              <PiSelectionPlusBold className="h-5 w-5" aria-hidden />
-            </button>
-            <span
-              id="add-part-tooltip"
-              role="tooltip"
-              className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-            >
-              Add part
-            </span>
-          </span>
-          <span className="group relative flex">
-            <button
-              type="button"
-              onClick={toggleAddNode}
-              disabled={!addNodeActive && (!live || !selection)}
-              aria-label="Add node"
-              aria-describedby="add-node-tooltip"
-              aria-pressed={addNodeActive}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
-                addNodeActive
-                  ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
-                  : live && selection
-                    ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
-                    : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              }`}
-            >
-              <PiPlusCircleBold className="h-5 w-5" aria-hidden />
-            </button>
-            <span
-              id="add-node-tooltip"
-              role="tooltip"
-              className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-            >
-              Add node
-            </span>
-          </span>
+          {/* The building tools have nothing to act on while the map is about trees. */}
+          {editorMode === "buildings" && (
+            <>
+              <span className="group relative flex">
+                <button
+                  type="button"
+                  onClick={toggleCutHole}
+                  disabled={!live && !cutHoleActive}
+                  aria-label="Cut hole"
+                  aria-describedby="cut-hole-tooltip"
+                  aria-pressed={cutHoleActive}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
+                    cutHoleActive
+                      ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
+                      : live
+                        ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  <PiExcludeBold className="h-5 w-5" aria-hidden />
+                </button>
+                <span
+                  id="cut-hole-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  Cut hole
+                </span>
+              </span>
+              <span className="group relative flex">
+                <button
+                  type="button"
+                  onClick={toggleSlice}
+                  disabled={!live && !sliceActive}
+                  aria-label="Slice"
+                  aria-describedby="slice-tooltip"
+                  aria-pressed={sliceActive}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
+                    sliceActive
+                      ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
+                      : live
+                        ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  <PiKnifeBold className="h-5 w-5" aria-hidden />
+                </button>
+                <span
+                  id="slice-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  Slice
+                </span>
+              </span>
+              <span className="group relative flex">
+                <button
+                  type="button"
+                  onClick={toggleAddPart}
+                  disabled={!addPartActive && (!live || !selection)}
+                  aria-label="Add part"
+                  aria-describedby="add-part-tooltip"
+                  aria-pressed={addPartActive}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
+                    addPartActive
+                      ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
+                      : live && selection
+                        ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  <PiSelectionPlusBold className="h-5 w-5" aria-hidden />
+                </button>
+                <span
+                  id="add-part-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  Add part
+                </span>
+              </span>
+              <span className="group relative flex">
+                <button
+                  type="button"
+                  onClick={toggleAddNode}
+                  disabled={!addNodeActive && (!live || !selection)}
+                  aria-label="Add node"
+                  aria-describedby="add-node-tooltip"
+                  aria-pressed={addNodeActive}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
+                    addNodeActive
+                      ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
+                      : live && selection
+                        ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  <PiPlusCircleBold className="h-5 w-5" aria-hidden />
+                </button>
+                <span
+                  id="add-node-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  Add node
+                </span>
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -5036,7 +5094,6 @@ export function MapView() {
         minWidthPercent={MIN_SIDEBAR_WIDTH_PERCENT}
         maxWidthPercent={MAX_SIDEBAR_WIDTH_PERCENT}
         onWidthPercentChange={setAndStoreSidebarWidth}
-        lod1Match={lod1Match}
         initialHeading={selectionBearing}
         edits={edits}
         onEditTag={editEntityTag}

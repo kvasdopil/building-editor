@@ -9,12 +9,12 @@ import {
   writeCachedTile,
 } from "@/lib/osm/cache";
 import { fetchUpstream, UpstreamUnavailableError } from "@/lib/osm/limiter";
-import { type OsmMapResponse, osmToBuildings } from "@/lib/osm/parse";
+import { type OsmMapResponse, osmToBuildings, osmToTreeContext } from "@/lib/osm/parse";
 import { OSM_TILE_SCHEMA, type TileId, tileBounds } from "@/lib/osm/tiles";
 import { tileRoute } from "@/lib/tile-route";
 
 /**
- * Serves buildings for one z16 tile, read from OpenStreetMap through the
+ * Serves buildings, and the mapped trees and woods beside them, for one z16 tile, read from OpenStreetMap through the
  * cache and limiter. This is the only path to an upstream OSM host: the browser
  * never calls one directly (ADR 0002).
  */
@@ -30,7 +30,13 @@ function upstreamUrl(tile: TileId): string {
 async function loadTile(tile: TileId, key: string[]): Promise<CachedTile<FeatureCollection>> {
   const body = await fetchUpstream(upstreamUrl(tile));
   const parsed = JSON.parse(body) as OsmMapResponse;
-  return writeCachedTile(key, osmToBuildings(parsed));
+  // Mapped trees and woods ride in the same tile as the buildings: they come
+  // out of the one upstream read, and a second route would double it.
+  const buildings = osmToBuildings(parsed);
+  return writeCachedTile(key, {
+    ...buildings,
+    features: [...buildings.features, ...osmToTreeContext(parsed)],
+  });
 }
 
 function tileResponse(

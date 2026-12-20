@@ -1,8 +1,8 @@
 import path from "node:path";
 
 /**
- * Where the imported local datasets live — `lod1/` and `lidar/`, both produced
- * by the scripts in `scripts/` and both gitignored.
+ * Where the imported local datasets live — `lidar/`, produced by
+ * `scripts/import-lidar.mjs` and gitignored.
  *
  * `data/` under the working directory by default. `BUILDING_DATA_DIR` points
  * somewhere else, which is what a git worktree needs: the import is tens of
@@ -20,7 +20,7 @@ function localDataDir(): string {
 
 /** The file holding one imported tile of `dataset`, with its own extension. */
 export function localTilePath(
-  dataset: "lod1" | "lidar",
+  dataset: "lidar",
   tile: { z: number; x: number; y: number },
   extension: string,
 ): string {
