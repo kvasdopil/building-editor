@@ -27,11 +27,11 @@ map pan, zoom and bearing changes and survives toggling Photos for the current s
 raster layers have no per-layer translation, so imagery renders in a separate non-interactive map
 beneath the editing map; its camera follows the editing camera plus the stored Mercator offset.
 A mutually exclusive "LiDAR" toggle replaces the basemap with the laser point cloud while retaining
-the building and part boundaries: the same merged cloud the 3D view uses when a building is
-selected, and the scan for the whole view when none is. The map
+the building and part boundaries: the scan for the whole view for Height and Ground, and for Diff and Surface the same merged
+cloud the 3D view uses for the selected building. The map
 layer is strictly top-down: it projects longitude and latitude into Web Mercator XY, discards survey
 height for positioning, and remains under the editor overlays. Closing the selection keeps LiDAR
-on and falls back to the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
+on, on the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
 
 On mobile, the map has no building-colors legend, editing toolbar, pending-change count, or
 Map/Photos/LiDAR selector. Selecting a building splits the viewport horizontally: the map occupies
@@ -718,15 +718,18 @@ reference in the URL.
 the lowest point, through blue, green and yellow, to red at the highest. The ramp is fitted to the
 heights of the points inside the current viewport, refitted when a movement settles rather than per
 frame, so zooming into a courtyard spreads the full sweep over its few metres instead of over the
-tallest roof in the padded cloud.
+tallest roof in the scan.
 
 `Ground` runs the same ramp over each point's height above the terrain under it instead of above
 sea level, which takes the slope of the land out of the picture: on a hillside a ten-metre tree
-reads as ten metres wherever it stands. The terrain is Mapterhorn at the finest zoom the region
-has, found by asking from z17 down until a tile answers and remembered per region (z16 in
-Stockholm, about 0.6 m a sample); a view too wide for sixteen tiles of it is read a zoom or two
-coarser. It is read when the colouring is first looked at, once per cloud, and until it arrives,
-or where none can be read, the points keep their survey heights. Survey heights are used as they
+reads as ten metres wherever it stands. The terrain is Mapterhorn at the finest zoom published
+there, found by asking from z17 down until a tile exists (z16 in Stockholm, about 0.6 m a sample);
+a view too wide for sixteen tiles of a zoom is read coarser, so a full nine-tile view is usually
+read at z15. Only a tile that does not exist sends the search coarser: a read that fails leaves the
+points on their survey heights and is asked again the next time the colouring is looked at, so a
+passing fault is never taken for the region's resolution ([ADR 0023](../../adr/0023-ground-colouring-reads-finest-terrain.md)).
+It is read when the colouring is first looked at, once per cloud, and until it arrives the points
+keep their survey heights. Survey heights are used as they
 are, so a survey whose datum sits off Mapterhorn's shows that offset on every point; over Laserdata
 Skog in Stockholm the ground returns sit within centimetres of zero. The band works the same way,
 in metres above the ground, and is cleared when the colouring changes because a band in one
@@ -738,8 +741,8 @@ ground falls away beneath it. Its ends are the fitted range itself, so it always
 heights that are there to look at, and the ramp is painted between the handles rather than described
 beside them. A pan or zoom refits the ends and clamps a chosen band into them; a band that ends up
 covering the new ends stops being a band, so the view leads again instead of freezing at numbers
-that were chosen somewhere else. Selecting another building clears it, because a band measured
-against one roof means nothing over the next.
+that were chosen somewhere else. Selecting a building leaves it alone, since the band is over the
+view rather than over one roof.
 
 Both the band and the ramp are uniforms on the existing point program: a handle moves the two
 numbers the shader already divides by, and the excluded points are discarded in the fragment stage

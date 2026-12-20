@@ -17,7 +17,7 @@ Related documents:
 - [0003 - LOD1 is advice, never an import](0003-lod1-as-advice-not-import.md): Superseded by 0021. Why Stockholm's laser-measured heights are offered as per-building suggestions a mapper accepts individually. Read this before adding another reference dataset.
 - [0004 - The laser point cloud is raw evidence, shown not summarized](0004-laser-point-cloud-as-raw-evidence.md): Why the 2023 laser survey is imported as points and drawn as dots in 3D rather than reduced to heights. Read this before deriving numbers from the cloud.
 - [0005 - National laser data is read on demand, never imported](0005-national-laser-data-read-on-demand.md): Why Lantmäteriet's country-wide point cloud is range-read from COPC behind a server cache instead of imported. Read this before adding another upstream data source.
-- [0006 - Mapterhorn defines the 3D ground datum](0006-mapterhorn-defines-3d-ground.md): Why z13 terrain supplies every building and scene elevation while LiDAR stays a vertically aligned overlay. Read this before changing 3D ground or point-cloud alignment.
+- [0006 - Mapterhorn defines the 3D ground datum](0006-mapterhorn-defines-3d-ground.md): Why z13 terrain supplies every building and scene elevation in the 3D view while LiDAR stays a vertically aligned overlay. Read this before changing 3D ground or point-cloud alignment.
 - [0007 - The laser measures roof tags, and shows how far off it is](0007-laser-roof-advice.md): Why the point cloud now advises `height`, `roof:height` and `roof:shape` per element, and which of those the fit error is allowed to choose. Read this before changing how a tag is derived from the cloud.
 - [0008 - ICGC LiDAR is imported through the dense-survey path](0008-icgc-lidar-is-imported.md): Why Catalonia's ordinary LAZ sheets are imported into the existing `/api/lidar` format instead of range-read on demand. Read this before changing ICGC coverage or source identification.
 - [0009 - IGN LiDAR HD is read on demand](0009-ign-lidar-hd-read-on-demand.md): Why France's public
@@ -67,5 +67,9 @@ Related documents:
   outline, snapping and advice were deleted, and what the laser advice no longer has beside it. Read
   before bringing back a municipal building model.
 - [0022 - The LiDAR underlay reads the scan for the view](0022-lidar-underlay-reads-the-view.md):
-  Why laser tiles are read for the whole view when nothing is selected, and the 9-tile limit. Read
-  before changing the limit or what the underlay loads.
+  Why laser tiles are read for the whole view, with or without a selection, for Height and Ground,
+  while Diff and Surface keep the building's cloud; and the 9-tile limit. Read before changing the
+  limit or what the underlay loads.
+- [0023 - The Ground colouring reads the finest terrain, unaligned](0023-ground-colouring-reads-finest-terrain.md):
+  Why the map's height-above-ground colouring reads Mapterhorn finer than the 3D view's z13 and
+  skips the per-survey alignment. Read before changing terrain zooms or comparing Ground with 3D.

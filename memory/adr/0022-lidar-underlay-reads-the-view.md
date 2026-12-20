@@ -44,4 +44,6 @@ for whatever is on screen.
 
 - Panning with LiDAR on can read up to nine tiles per settle from each survey route, where a
   selection read the tiles of one building. Each is cached after its first read.
+- A selected building looked at in Height or Ground holds two clouds: its own, read by the 3D
+  view, and the view's. Only one is on the GPU at a time.
 - A hash of `#lidar`, or the older `#height`, with no element now opens the point cloud.

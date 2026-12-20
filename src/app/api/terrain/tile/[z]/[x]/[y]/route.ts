@@ -45,6 +45,14 @@ export async function GET(
     const upstream = await fetch(`${MAPTERHORN_TILES}/${tile.z}/${tile.x}/${tile.y}.webp`, {
       next: { revalidate: 604800 },
     });
+    if (upstream.status === 404) {
+      // The ordinary answer to a reader looking for a region's finest zoom, so
+      // it is kept like a tile rather than asked for again on every look.
+      return new Response(null, {
+        status: 404,
+        headers: { "cache-control": "public, max-age=86400" },
+      });
+    }
     if (!upstream.ok) {
       return new Response(null, { status: upstream.status });
     }

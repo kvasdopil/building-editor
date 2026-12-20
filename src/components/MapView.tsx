@@ -4534,8 +4534,6 @@ export function MapView() {
       lidarDifferencesRef.current = null;
       publishLidarCloud();
     }
-    // A band chosen over one building's roof means nothing over the next one's.
-    setLidarHeightWindow(null);
   }, [publishLidarCloud, selectionBuildingId]);
 
   useEffect(() => {

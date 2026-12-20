@@ -184,9 +184,22 @@ export function decodeTerrarium(data: Uint8ClampedArray | Uint8Array): Float32Ar
   return elevations;
 }
 
+/** A tile Mapterhorn does not publish, as opposed to one that failed to arrive. */
+const ABSENT = "absent";
+
 async function loadTile(id: TileId, signal?: AbortSignal): Promise<TerrainTile | null> {
+  const tile = await probeTile(id, signal);
+  return tile === ABSENT ? null : tile;
+}
+
+/** Read one tile, telling a tile that does not exist from a read that failed. */
+async function probeTile(
+  id: TileId,
+  signal?: AbortSignal,
+): Promise<TerrainTile | typeof ABSENT | null> {
   try {
     const response = await fetch(`/api/terrain/tile/${id.z}/${id.x}/${id.y}`, { signal });
+    if (response.status === 404) return ABSENT;
     if (!response.ok) return null;
     const bitmap = await createImageBitmap(await response.blob());
     const canvas = document.createElement("canvas");
@@ -256,41 +269,42 @@ export async function fetchBuildingTerrain(
 /** A view of laser tiles at the finest zoom stays under this many terrain tiles. */
 const FINEST_TILE_LIMIT = 16;
 
-/** The finest zoom found per z9 tile of the world, so a region is probed once. */
-const finestZoomFound = new Map<string, number>();
+const finestDecoded = new Map<string, TerrainTile>();
 
 /**
- * Mapterhorn terrain over `bounds` at the finest zoom the region has, for
+ * Mapterhorn terrain over `bounds` at the finest zoom published there, for
  * reading a height against the ground rather than drawing it. The zoom is found
- * by asking from the finest down until a tile answers, and remembered for the
- * region; a view too wide for the finest zoom is read one or two coarser.
+ * by asking from the finest down until a tile exists; a view too wide for the
+ * finest zoom is read coarser.
+ *
+ * Only a tile that does not exist sends the search coarser. A read that failed
+ * returns null instead, so a passing fault is asked again on the next look
+ * rather than being taken for the region's resolution, and no point is measured
+ * against a model with a hole where a tile should have been.
  */
 export async function fetchFinestTerrain(
   bounds: Bounds,
   signal?: AbortSignal,
+  load = probeTile,
 ): Promise<TerrainModel | null> {
-  if (typeof document === "undefined") return null;
-  const centre: LngLat = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-  const [regionX, regionY] = worldPixel(centre, 9);
-  const region = `${Math.floor(regionX / TILE_SIZE)}/${Math.floor(regionY / TILE_SIZE)}`;
-  // Only a zoom reached by tiles being absent says something about the
-  // region; one reached because the view was wide does not.
-  let tooWide = false;
-  for (
-    let zoom = finestZoomFound.get(region) ?? MAPTERHORN_MAX_ZOOM;
-    zoom >= MAPTERHORN_ZOOM;
-    zoom--
-  ) {
+  if (load === probeTile && typeof document === "undefined") return null;
+  const cache = load === probeTile ? finestDecoded : new Map<string, TerrainTile>();
+  for (let zoom = MAPTERHORN_MAX_ZOOM; zoom >= MAPTERHORN_ZOOM; zoom--) {
     const ids = tilesForBounds(bounds, zoom);
-    if (ids.length > FINEST_TILE_LIMIT && zoom > MAPTERHORN_ZOOM) {
-      tooWide = true;
-      continue;
+    if (ids.length > FINEST_TILE_LIMIT && zoom > MAPTERHORN_ZOOM) continue;
+    const read = await Promise.all(
+      ids.map(async (id) => cache.get(tileKey(id)) ?? (await load(id, signal))),
+    );
+    if (signal?.aborted || read.includes(null)) return null;
+    const tiles = new Map<string, TerrainTile>();
+    for (const tile of read) {
+      if (tile === null || tile === ABSENT) continue;
+      const key = tileKey(tile.id);
+      if (cache.size >= 32 && !cache.has(key)) cache.delete([...cache.keys()][0]);
+      cache.set(key, tile);
+      tiles.set(key, tile);
     }
-    const tiles = await loadTiles(ids, loadTile, signal);
-    if (signal?.aborted) return null;
-    if (tiles.size === 0) continue;
-    if (!tooWide) finestZoomFound.set(region, zoom);
-    return { bounds, tiles, referenceZ: Number.NaN, zoom };
+    if (tiles.size > 0) return { bounds, tiles, referenceZ: Number.NaN, zoom };
   }
   return null;
 }
@@ -306,6 +320,7 @@ export async function fetchFinestTerrain(
 export async function heightsAboveTerrain(
   cloud: { count: number; lon: Float64Array; lat: Float64Array; z: Float32Array },
   signal?: AbortSignal,
+  load?: Parameters<typeof fetchFinestTerrain>[2],
 ): Promise<Float32Array | null> {
   if (cloud.count === 0) return null;
   const bounds: Bounds = [180, 90, -180, -90];
@@ -315,7 +330,7 @@ export async function heightsAboveTerrain(
     bounds[2] = Math.max(bounds[2], cloud.lon[i]);
     bounds[3] = Math.max(bounds[3], cloud.lat[i]);
   }
-  const terrain = await fetchFinestTerrain(bounds, signal);
+  const terrain = await fetchFinestTerrain(bounds, signal, load);
   if (!terrain) return null;
   const above = new Float32Array(cloud.count);
   for (let i = 0; i < cloud.count; i++) {
