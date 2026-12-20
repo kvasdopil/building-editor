@@ -47,9 +47,9 @@ export function useTreeBrush(
       circle.style.transform = `translate(${event.offsetX - size / 2}px, ${event.offsetY - size / 2}px)`;
     };
 
-    const paint = (x: number, y: number, erase: boolean) => {
+    const paint = (points: { x: number; y: number }[], erase: boolean) => {
       if (!stroke) return;
-      const changed = treeModeRef.current?.brush({ x, y }, radiusRef.current, erase) ?? 0;
+      const changed = treeModeRef.current?.brush(points, radiusRef.current, erase) ?? 0;
       if (erase) stroke.returned += changed;
       else stroke.accepted += changed;
     };
@@ -65,7 +65,7 @@ export function useTreeBrush(
         returned: 0,
       };
       canvas.setPointerCapture(event.pointerId);
-      paint(event.offsetX, event.offsetY, event.altKey);
+      paint([{ x: event.offsetX, y: event.offsetY }], event.altKey);
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -75,9 +75,14 @@ export function useTreeBrush(
       const dx = event.offsetX - stroke.x;
       const dy = event.offsetY - stroke.y;
       const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / Math.max(4, radiusRef.current / 2)));
-      for (let step = 1; step <= steps; step++) {
-        paint(stroke.x + (dx * step) / steps, stroke.y + (dy * step) / steps, event.altKey);
-      }
+      const { x, y } = stroke;
+      paint(
+        Array.from({ length: steps }, (_, index) => ({
+          x: x + (dx * (index + 1)) / steps,
+          y: y + (dy * (index + 1)) / steps,
+        })),
+        event.altKey,
+      );
       stroke.x = event.offsetX;
       stroke.y = event.offsetY;
     };
@@ -87,7 +92,9 @@ export function useTreeBrush(
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       const { accepted, returned } = stroke;
       stroke = undefined;
-      if (accepted > 0 || returned > 0) onStrokeRef.current({ accepted, returned });
+      if (accepted === 0 && returned === 0) return;
+      treeModeRef.current?.saveAccepted();
+      onStrokeRef.current({ accepted, returned });
     };
 
     const hide = () => {

@@ -309,8 +309,7 @@ export function BuildingPanel({
     const tags = effectiveTags;
     const roofShape =
       edited.selected.properties.roof_shape ?? edited.building.properties.roof_shape;
-    const advised: Suggestion[] = laserAdvice;
-    const byKey = new Map(advised.map((advice) => [advice.key, advice]));
+    const byKey = new Map(laserAdvice.map((advice) => [advice.key, advice]));
 
     const known = Object.entries(tags)
       .filter(([, value]) => value !== "")
@@ -325,7 +324,7 @@ export function BuildingPanel({
     // Advice and manually editable dimensions need rows even when OSM does not
     // have those tags yet.
     const extraKeys = new Set([
-      ...advised.filter((s) => !(s.key in tags)).map((s) => s.key),
+      ...laserAdvice.filter((s) => !(s.key in tags)).map((s) => s.key),
       ...EDITABLE_DIMENSION_KEYS.filter((key) => !(key in tags)),
       ...OPTIONAL_ROOF_KEYS.filter(
         (key) =>

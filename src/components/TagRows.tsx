@@ -3,8 +3,7 @@
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 import { FiAlertCircle, FiCrosshair, FiEdit2, FiPlusCircle, FiXCircle } from "react-icons/fi";
 import { TbArrowsHorizontal, TbCompass } from "react-icons/tb";
-import type { Suggestion } from "@/lib/roof-advice";
-import type { RoofReading } from "@/lib/roof-advice";
+import type { RoofReading, Suggestion } from "@/lib/roof-advice";
 import { parseMeters } from "@/lib/osm/parse";
 import { ROOF_SHAPES } from "@/lib/part-tags";
 import { ValueEditDialog } from "./ValueEditDialog";
@@ -154,7 +153,7 @@ function SuggestionButton({
     <button
       type="button"
       onClick={onApply}
-      title={`${missing ? "Missing in OSM" : `OSM has ${suggestion.current}`} — apply ${suggestion.source} value ${suggestion.value} (${suggestion.note})`}
+      title={`${missing ? "Missing in OSM" : `OSM has ${suggestion.current}`} — apply laser value ${suggestion.value} (${suggestion.note})`}
       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium transition-colors ${tone}`}
     >
       <Icon className="h-3.5 w-3.5" aria-hidden />

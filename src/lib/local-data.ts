@@ -18,15 +18,14 @@ function localDataDir(): string {
   return process.env.BUILDING_DATA_DIR ?? path.join(process.cwd(), "data");
 }
 
-/** The file holding one imported tile of `dataset`, with its own extension. */
+/** The file holding one imported laser tile, with its own extension. */
 export function localTilePath(
-  dataset: "lidar",
   tile: { z: number; x: number; y: number },
   extension: string,
 ): string {
   return path.join(
     localDataDir(),
-    dataset,
+    "lidar",
     String(tile.z),
     String(tile.x),
     `${tile.y}${extension}`,

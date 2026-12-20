@@ -214,7 +214,13 @@ const MAP_UNDERLAYS: {
 ];
 
 /** What the LiDAR view can colour, in toolbar order. */
-const LIDAR_COLOUR_MODES: { mode: LidarColourMode; label: string; title: string }[] = [
+const LIDAR_COLOUR_MODES: {
+  mode: LidarColourMode;
+  label: string;
+  title: string;
+  /** Measured against one building's roof, so there is nothing to show without one. */
+  needsSelection?: true;
+}[] = [
   {
     mode: "colour",
     label: "Color",
@@ -228,6 +234,7 @@ const LIDAR_COLOUR_MODES: { mode: LidarColourMode; label: string; title: string 
   {
     mode: "diff",
     label: "Diff",
+    needsSelection: true,
     title:
       "Colour each point by its height against the roof modelled from OSM: " +
       "green agrees, red is above the model, violet below",
@@ -235,6 +242,7 @@ const LIDAR_COLOUR_MODES: { mode: LidarColourMode; label: string; title: string 
   {
     mode: "surface",
     label: "Surface",
+    needsSelection: true,
     title:
       "Split the outline into half-metre cells along its own axes and fill each with " +
       "the surface it holds: hue faces, saturation slopes, brightness rises",
@@ -259,15 +267,6 @@ const LIDAR_HEIGHT_STEP_M = 0.1;
  * tile holds over a million points, so a whole district is asked to zoom in.
  */
 const LIDAR_VIEW_TILES = 9;
-
-type LidarViewStatus = "shown" | "loading" | "zoom" | "empty";
-
-const LIDAR_VIEW_NOTES: Record<LidarViewStatus, string | null> = {
-  shown: null,
-  loading: "Reading the laser scan…",
-  zoom: "Zoom in to see the laser scan.",
-  empty: "No laser scan covers this view.",
-};
 
 const formatMetres = (value: number) => `${value.toFixed(1)} m`;
 
@@ -1413,11 +1412,16 @@ export function MapView() {
   const [sidebarWidth, setSidebarWidth] = useState(storedSidebarWidth);
   const selectionBuildingId = selection?.building.id ?? null;
   /** What the view-wide scan is doing, for the line under the LiDAR controls. */
-  const [lidarViewStatus, setLidarViewStatus] = useState<LidarViewStatus>("shown");
-  // Normal and Diff are measured against one building's roof, so the view-wide
-  // scan falls back to the survey's own colours.
-  const shownLidarColourMode: LidarColourMode =
-    selection || lidarColourMode === "height" ? lidarColourMode : "colour";
+  const [lidarViewNote, setLidarViewNote] = useState<string | null>(null);
+  const lidarColourModes = LIDAR_COLOUR_MODES.filter(
+    ({ needsSelection }) => selection || !needsSelection,
+  );
+  // Without a building the view-wide scan falls back to the survey's own colours.
+  const shownLidarColourMode: LidarColourMode = lidarColourModes.some(
+    ({ mode }) => mode === lidarColourMode,
+  )
+    ? lidarColourMode
+    : "colour";
   /** Its row is a third one, which everything hung under the toolbar clears. */
   const lidarHeightBandShown = lidar && shownLidarColourMode === "height";
   const selectionRef = useRef<BuildingSelection | null>(selection);
@@ -1454,9 +1458,6 @@ export function MapView() {
   const [treeBrushRadius, setTreeBrushRadius] = useState(40);
   const treeBrushRef = useRef(false);
   const treeBrushActive = treeBrush && editorMode === "trees" && mapReady;
-  useEffect(() => {
-    treeBrushRef.current = treeBrushActive;
-  }, [treeBrushActive]);
   const onTreeBrushStroke = useCallback(({ accepted, returned }: BrushStroke) => {
     const count = accepted || returned;
     setNotice(
@@ -1489,6 +1490,7 @@ export function MapView() {
   addPartActiveRef.current = addPartActive;
   addNodeActiveRef.current = addNodeActive;
   photoAdjustActiveRef.current = photoAdjustActive;
+  treeBrushRef.current = treeBrushActive;
   selectionRef.current = selection;
   geometryEditsRef.current = geometryEdits;
   createdPartsRef.current = createdParts;
@@ -1904,63 +1906,70 @@ export function MapView() {
    * Look up an element by id, centre the map on it at edit zoom, and mark it for
    * selection once the tile loader has its data.
    */
-  const searchById = useCallback(async (ref: { type: "way" | "relation"; id: string }) => {
-    const map = mapRef.current;
-    if (!map) return;
-    // Going to a named building is a building task, whatever the map was showing.
-    if (editorModeRef.current === "trees") {
-      editorModeRef.current = "buildings";
-      setEditorMode("buildings");
-      treeModeRef.current?.setEnabled(false);
-    }
-    const target = `${ref.type}/${ref.id}`;
-    try {
-      const response = await fetch(`/api/osm/element/${ref.type}/${ref.id}`);
-      if (!response.ok) {
-        setNotice(`Could not load ${target}`);
-        return;
-      }
-      const collection = (await response.json()) as FeatureCollection;
-      const feature = collection.features.find((f) => f.properties?.id === target);
-      if (
-        !feature ||
-        (feature.geometry.type !== "Polygon" && feature.geometry.type !== "MultiPolygon")
-      ) {
-        setNotice(`${target} is not a building or building part`);
-        return;
-      }
-      const [west, south, east, north] = elementBounds({
-        id: target,
-        properties: {},
-        polygons: toFootprints(feature.geometry),
-      });
-      const alreadyLoaded = selectFromLocalGeometry(
-        liveFeaturesRef.current,
-        target,
-        geometryEditsRef.current,
-        createdPartsRef.current,
-      );
-      pendingSelectRef.current = alreadyLoaded ? null : target;
-      if (alreadyLoaded) {
-        setSelectionBearing(map.getBearing());
-        setSelection(alreadyLoaded);
-      }
-      map.fitBounds(
-        [
-          [west, south],
-          [east, north],
-        ],
-        { padding: 120, maxZoom: 18, duration: 800 },
-      );
-      // fitBounds can land below edit zoom for a large building; the live layer
-      // only exists from LIVE_ZOOM up, so nothing would be selectable.
-      map.once("moveend", () => {
-        if (map.getZoom() < LIVE_ZOOM) map.easeTo({ zoom: LIVE_ZOOM, duration: 300 });
-      });
-    } catch {
-      setNotice(`Could not load ${target}`);
-    }
+  /** The one place the mode changes, so its state, its ref and the tree layer agree. */
+  const applyEditorMode = useCallback((mode: EditorMode) => {
+    if (mode === editorModeRef.current) return;
+    editorModeRef.current = mode;
+    setEditorMode(mode);
+    treeModeRef.current?.setEnabled(mode === "trees");
   }, []);
+
+  const searchById = useCallback(
+    async (ref: { type: "way" | "relation"; id: string }) => {
+      const map = mapRef.current;
+      if (!map) return;
+      // Going to a named building is a building task, whatever the map was showing.
+      applyEditorMode("buildings");
+      const target = `${ref.type}/${ref.id}`;
+      try {
+        const response = await fetch(`/api/osm/element/${ref.type}/${ref.id}`);
+        if (!response.ok) {
+          setNotice(`Could not load ${target}`);
+          return;
+        }
+        const collection = (await response.json()) as FeatureCollection;
+        const feature = collection.features.find((f) => f.properties?.id === target);
+        if (
+          !feature ||
+          (feature.geometry.type !== "Polygon" && feature.geometry.type !== "MultiPolygon")
+        ) {
+          setNotice(`${target} is not a building or building part`);
+          return;
+        }
+        const [west, south, east, north] = elementBounds({
+          id: target,
+          properties: {},
+          polygons: toFootprints(feature.geometry),
+        });
+        const alreadyLoaded = selectFromLocalGeometry(
+          liveFeaturesRef.current,
+          target,
+          geometryEditsRef.current,
+          createdPartsRef.current,
+        );
+        pendingSelectRef.current = alreadyLoaded ? null : target;
+        if (alreadyLoaded) {
+          setSelectionBearing(map.getBearing());
+          setSelection(alreadyLoaded);
+        }
+        map.fitBounds(
+          [
+            [west, south],
+            [east, north],
+          ],
+          { padding: 120, maxZoom: 18, duration: 800 },
+        );
+        // fitBounds can land below edit zoom for a large building; the live layer
+        // only exists from LIVE_ZOOM up, so nothing would be selectable.
+        map.once("moveend", () => {
+          if (map.getZoom() < LIVE_ZOOM) map.easeTo({ zoom: LIVE_ZOOM, duration: 300 });
+        });
+      } catch {
+        setNotice(`Could not load ${target}`);
+      }
+    },
+    [applyEditorMode],
+  );
 
   /** Close the changes drawer, then use the normal lookup flow to select its entity. */
   const navigateToEditedEntity = useCallback(
@@ -2009,9 +2018,8 @@ export function MapView() {
    */
   const initialView = useRef<ViewHash | null>(null);
   if (initialView.current === null) {
-    const requested =
+    initialView.current =
       typeof window === "undefined" ? DEFAULT_VIEW : effectiveView(window.location.hash);
-    initialView.current = requested;
   }
 
   // Applied after mount rather than as initial state, because the server never
@@ -3025,11 +3033,9 @@ export function MapView() {
         pendingSelectRef.current = null;
         setSelection(null);
       }
-      editorModeRef.current = mode;
-      setEditorMode(mode);
-      treeModeRef.current?.setEnabled(mode === "trees");
+      applyEditorMode(mode);
     },
-    [cancelAddNode, cancelAddPartDrawing, cancelHoleDrawing, cancelSliceDrawing],
+    [applyEditorMode, cancelAddNode, cancelAddPartDrawing, cancelHoleDrawing, cancelSliceDrawing],
   );
 
   const chooseTreeFilter = useCallback((filter: TreeFilter) => {
@@ -4505,16 +4511,16 @@ export function MapView() {
       if (tileCountForBounds(bounds) > LIDAR_VIEW_TILES) {
         controller = null;
         layer.setCloud(null);
-        setLidarViewStatus("zoom");
+        setLidarViewNote("Zoom in to see the laser scan.");
         return;
       }
       const request = new AbortController();
       controller = request;
-      setLidarViewStatus("loading");
+      setLidarViewNote("Reading the laser scan…");
       void fetchLidarBounds(bounds, request.signal).then((cloud) => {
         if (request.signal.aborted) return;
         layer.setCloud(cloud);
-        setLidarViewStatus(cloud ? "shown" : "empty");
+        setLidarViewNote(cloud ? null : "No laser scan covers this view.");
       });
     };
     load();
@@ -4680,24 +4686,22 @@ export function MapView() {
           {/* One underlay at a time, so the three read as positions of a single
               switch rather than as toggles that silently cancel each other. */}
           <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-            {MAP_UNDERLAYS.map(({ underlay, label, title }) => {
-              return (
-                <button
-                  key={underlay}
-                  type="button"
-                  title={title}
-                  aria-pressed={mapUnderlay === underlay}
-                  onClick={() => setMapUnderlay(underlay)}
-                  className={`rounded px-2.5 py-0.5 text-sm font-medium transition-colors ${
-                    mapUnderlay === underlay
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-500 hover:text-slate-900"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
+            {MAP_UNDERLAYS.map(({ underlay, label, title }) => (
+              <button
+                key={underlay}
+                type="button"
+                title={title}
+                aria-pressed={mapUnderlay === underlay}
+                onClick={() => setMapUnderlay(underlay)}
+                className={`rounded px-2.5 py-0.5 text-sm font-medium transition-colors ${
+                  mapUnderlay === underlay
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
         {/* Whatever the chosen underlay itself needs, kept off the first row so
@@ -4729,9 +4733,7 @@ export function MapView() {
             {lidar && (
               <>
                 <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-                  {LIDAR_COLOUR_MODES.filter(
-                    ({ mode }) => selection || mode === "colour" || mode === "height",
-                  ).map(({ mode, label, title }) => (
+                  {lidarColourModes.map(({ mode, label, title }) => (
                     <button
                       key={mode}
                       type="button"
@@ -4799,9 +4801,9 @@ export function MapView() {
             </span>
           </div>
         )}
-        {lidar && !selection && LIDAR_VIEW_NOTES[lidarViewStatus] && (
+        {lidar && !selection && lidarViewNote && (
           <output className="block border-t border-slate-200 px-2 py-1 text-[11px] text-slate-500">
-            {LIDAR_VIEW_NOTES[lidarViewStatus]}
+            {lidarViewNote}
           </output>
         )}
         {editorMode === "trees" && (

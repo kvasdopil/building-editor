@@ -1,5 +1,5 @@
 import type { Footprint } from "../buildings";
-import type { Bounds } from "../geometry";
+import { type Bounds, pointInElement } from "../geometry";
 import { classOf, isSingleReturn, type RawTile } from "../lidar-format";
 
 /**
@@ -327,10 +327,6 @@ function rejection(crown: Crown, buildingSteps: number, groundGap: number): stri
   return null;
 }
 
-function inPolygon(x: number, y: number, rings: [number, number][][]): boolean {
-  return crossingsAt(rings, y).filter((crossing) => crossing > x).length % 2 === 1;
-}
-
 /** Every tree in the tile, with what the map already says about each. */
 export function detectTrees({
   tile,
@@ -580,10 +576,6 @@ export function detectTrees({
     taken.add(pair.tree);
   }
 
-  const woodRings = woods.map((wood) =>
-    [wood.outer, ...wood.holes].map((ring) => ring.map(([lon, lat]) => toLocal(lon, lat))),
-  );
-
   return kept.map((crown, c): DetectedTree => {
     let neighbours = 0;
     const radius = Math.max(4, crown.crown);
@@ -601,7 +593,7 @@ export function detectTrees({
     const lon = west + crown.x / metersPerLon;
     const lat = south + crown.y / METERS_PER_DEG_LAT;
     const osmId = matchOf.get(c);
-    const inWood = woodRings.some((rings) => inPolygon(crown.x, crown.y, rings));
+    const inWood = pointInElement([lon, lat], { polygons: woods });
     return {
       key: `${lon.toFixed(6)},${lat.toFixed(6)}`,
       lon,
