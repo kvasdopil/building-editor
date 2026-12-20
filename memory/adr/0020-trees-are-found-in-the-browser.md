@@ -23,8 +23,11 @@ thing as a mode of the map, anywhere the national scan reaches, without a precom
 ## Decision
 
 - The detector is ported to TypeScript as a pure function of one laser tile plus the footprints,
-  woods and mapped trees around it (`src/lib/trees/detect.ts`), and runs in the browser on the main
-  thread, one z16 tile at a time.
+  woods and mapped trees around it (`src/lib/trees/detect.ts`), and runs in the browser, one z16
+  tile at a time, in a web worker that also reads and decodes the tile
+  (`src/lib/trees/detect.worker.ts`, reached through `detector.ts`; the work itself is
+  `search-tile.ts`). Where a worker cannot start, fails or garbles a message it is given up and the
+  same search runs on the main thread.
 - It reads the Skog point tile the 3D view already uses. Only that survey is searched.
 - Mapped trees and woods are extracted from the `/map.json` response the building tile is built
   from and stored in that tile (schema v4), not fetched through a route of their own. Every writer
@@ -54,7 +57,8 @@ thing as a mode of the map, anywhere the national scan reaches, without a precom
   in the live search; shape tests catch part of what they did.
 - A wood mapped as a relation larger than the tile is not known, so trees inside it are proposed.
 - A tile is searched with the buildings loaded at that moment and not again in the session.
-- The search runs in a web worker (`src/lib/trees/detect.worker.ts`), which also reads and decodes
-  the tile, so the map stays responsive; one worker serves the mode, so tiles are searched one
-  after another while up to two are being read. A worker that cannot start or fails is given up
-  and the search falls back to the main thread.
+- One worker serves the mode, so tiles are searched one after another while up to two are being
+  read. On the main-thread fallback each search holds up the map for its 0.1–0.2 s.
+- A tile that cannot be read is asked for again when the map next settles. A tile the detector
+  fails on counts as searched and proposes nothing, with a console warning as its only trace: the
+  same points would fail the same way, so asking again would only download them again.

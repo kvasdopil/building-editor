@@ -93,3 +93,65 @@ test("stopping ends the worker and resolves what was out to null", async () => {
   assert.equal(worker.terminated, true);
   assert.equal(await detector.search(REQUEST), null);
 });
+
+const { searchTile } = await import("../../src/lib/trees/search-tile.ts");
+const { emptyTile, encodeTile } = await import("../../src/lib/lidar-format.ts");
+
+/** Run `body` with `fetch` answering every request the given way. */
+async function withFetch(answer, body) {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => answer();
+  try {
+    return await body();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test("a tile that cannot be read is null, to be asked for again", async () => {
+  assert.equal(
+    await withFetch(
+      () => new Response("", { status: 502 }),
+      () => searchTile(REQUEST),
+    ),
+    null,
+  );
+  assert.equal(
+    await withFetch(
+      () => {
+        throw new Error("offline");
+      },
+      () => searchTile(REQUEST),
+    ),
+    null,
+  );
+});
+
+test("a tile without points is searched and uncovered", async () => {
+  const result = await withFetch(
+    () => new Response(emptyTile()),
+    () => searchTile(REQUEST),
+  );
+  assert.deepEqual(result, { trees: [], covered: false });
+});
+
+test("a tile the detector throws on counts as searched, with no trees", async () => {
+  const warn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    const bytes = encodeTile(
+      { lon: [0.5], lat: [0.5], z: [10], colour: [0], classification: [1] },
+      [0, 0, 1, 1],
+      1,
+    );
+    const result = await withFetch(
+      () => new Response(bytes),
+      () => searchTile({ ...REQUEST, bounds: null }),
+    );
+    assert.deepEqual(result, { trees: [], covered: true });
+    assert.equal(warned.length, 1);
+  } finally {
+    console.warn = warn;
+  }
+});

@@ -67,10 +67,12 @@ trees inside it are proposed like any other.
 ## Finding unmapped trees
 
 Trees are searched one z16 tile at a time, for the tiles in view (at most 12, nearest the centre
-first, two at once), once that tile's OSM data has arrived. A tile is searched once per session.
-The read, the decoding and the search happen in a web worker, so the map does not stall while a
-tile is searched; where a worker cannot be started or fails, the search runs on the main thread
-instead.
+first), once that tile's OSM data has arrived. A tile is searched once per session.
+The read, the decoding and the search happen in one web worker, so the map does not stall: up to
+two tiles are being read at a time and they are searched one after another. Where a worker cannot
+be started or fails, the search runs on the main thread instead. A tile that could not be read is
+asked for again when the map next settles; a tile the detector fails on counts as searched and
+proposes nothing.
 The points are the Laserdata Skog tile the 3D view reads (`/api/skog/tile`); where that survey has
 no points nothing is proposed and the panel says so. Other surveys are not searched.
 
@@ -108,6 +110,10 @@ probability. The panel filters proposals by level; high and medium are shown by 
   flat roof is not a tree whether or not OSM has its outline; a crown at a mapped tree reads as
   `osm` and one in a mapped wood as `woodland`; a rerun yields the same keys; leaf kinds and woods
   are read from an OSM response.
+- `scripts/lib/tree-detector.test.mjs`: a worker's reply settles the search it answers; after a
+  worker error or a garbled message its searches and later ones run on the main thread and no
+  worker is started again; a stopped detector answers null; an unreadable tile is null, an empty
+  one is uncovered, and one the detector throws on is searched with no trees.
 - By hand on four Hammarby Sjöstad tiles against the offline Python pipeline the rules came from
   (`tree-detection/scripts/`): 81–86% of trees agree within 2 m. The offline run had the full
   2.6 points/m² and rules for tram wires, lamps and piers that need OSM data this mode does not load.
