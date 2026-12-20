@@ -1420,7 +1420,10 @@ export function MapView() {
     ? lidarColourMode
     : "height";
   /** Its row is a third one, which everything hung under the toolbar clears. */
-  const lidarHeightBandShown = lidar && shownLidarColourMode === "height";
+  // The band is over the heights in view, so it waits for the view-wide scan to
+  // have points: zoomed out or outside every survey there is nothing to band.
+  const lidarHeightBandShown =
+    lidar && shownLidarColourMode === "height" && (selection !== null || lidarViewNote === null);
   /** A selector of one colouring is no choice, so it is shown only with a building. */
   const lidarColourChoice = lidar && lidarColourModes.length > 1;
   const underlayRowShown = photos || lidarColourChoice;
