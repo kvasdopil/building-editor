@@ -67,7 +67,7 @@ export interface LidarCloud {
   lat: Float64Array;
   /** Published orthometric height, meters. */
   z: Float32Array;
-  /** Orthophoto colour per point, as 0-1 RGB triples. */
+  /** Orthophoto colour per point, as 0-1 RGB triples; empty where the reader asked for none. */
   colours: Float32Array;
   /** LAS classification per point. */
   classes: Uint8Array;
@@ -127,9 +127,14 @@ export function lidarMedian(values: number[]): number {
 /**
  * Merge the tiles into one cloud, keeping only the points inside `bounds`. A
  * z16 tile is ~300 m across and holds far more of the city than one building's
- * 3D view ever shows.
+ * 3D view ever shows. `withColours: false` leaves the colours out, for a reader
+ * that draws heights only: they are twelve bytes a point.
  */
-export function mergeTiles(tiles: LoadedTile[], bounds: Bounds): LidarCloud | null {
+export function mergeTiles(
+  tiles: LoadedTile[],
+  bounds: Bounds,
+  withColours = true,
+): LidarCloud | null {
   const [west, south, east, north] = bounds;
   const cosLat = Math.cos((((south + north) / 2) * Math.PI) / 180);
   const area = (east - west) * METERS_PER_DEG_LAT * cosLat * ((north - south) * METERS_PER_DEG_LAT);
@@ -178,7 +183,7 @@ export function mergeTiles(tiles: LoadedTile[], bounds: Bounds): LidarCloud | nu
       lon.push(pointLon);
       lat.push(pointLat);
       height.push(pointZ);
-      packed.push(raw.colour[i]);
+      if (withColours) packed.push(raw.colour[i]);
       classes.push(raw.classes[i]);
       surveys.push(SURVEY_ID[source]);
       sources.add(source);
@@ -190,8 +195,8 @@ export function mergeTiles(tiles: LoadedTile[], bounds: Bounds): LidarCloud | nu
   const count = lon.length;
   if (count === 0) return null;
 
-  const colours = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) unpackColour(packed[i], colours, i * 3);
+  const colours = new Float32Array(packed.length * 3);
+  for (let i = 0; i < packed.length; i++) unpackColour(packed[i], colours, i * 3);
 
   return {
     count,
@@ -341,9 +346,10 @@ export async function fetchLidarCloud(
 export async function fetchLidarBounds(
   bounds: Bounds,
   signal?: AbortSignal,
+  withColours = true,
 ): Promise<LidarCloud | null> {
   const results = await Promise.all(tilesForBounds(bounds).map((tile) => loadTile(tile, signal)));
   const loaded = results.flat();
   if (loaded.length === 0) return null;
-  return mergeTiles(loaded, bounds);
+  return mergeTiles(loaded, bounds, withColours);
 }

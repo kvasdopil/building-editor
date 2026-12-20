@@ -213,6 +213,9 @@ const MAP_UNDERLAYS: {
   },
 ];
 
+/** Where what hangs under the toolbar starts, by how many extra rows the toolbar has. */
+const TOOLBAR_CLEARANCE = ["top-24", "top-[7.75rem]", "top-[9.5rem]"];
+
 /** What the LiDAR view can colour, in toolbar order. */
 const LIDAR_COLOUR_MODES: {
   mode: LidarColourMode;
@@ -221,11 +224,6 @@ const LIDAR_COLOUR_MODES: {
   /** Measured against one building's roof, so there is nothing to show without one. */
   needsSelection?: true;
 }[] = [
-  {
-    mode: "colour",
-    label: "Color",
-    title: "Colour each point from the survey's orthophoto sample",
-  },
   {
     mode: "height",
     label: "Height",
@@ -1384,8 +1382,7 @@ export function MapView() {
   });
   const [photos, setPhotos] = useState(false);
   const [lidar, setLidar] = useState(false);
-  const [lidarColourMode, setLidarColourMode] = useState<LidarColourMode>("colour");
-  const [lidarLines, setLidarLines] = useState(false);
+  const [lidarColourMode, setLidarColourMode] = useState<LidarColourMode>("height");
   /** The heights on screen, as the layer fits them; the band control's ends. */
   const [lidarHeightRange, setLidarHeightRange] = useState<[number, number]>([0, 1]);
   /** The band of heights shown, or `null` while everything on screen is. */
@@ -1416,14 +1413,22 @@ export function MapView() {
   const lidarColourModes = LIDAR_COLOUR_MODES.filter(
     ({ needsSelection }) => selection || !needsSelection,
   );
-  // Without a building the view-wide scan falls back to the survey's own colours.
+  // Without a building the view-wide scan falls back to heights.
   const shownLidarColourMode: LidarColourMode = lidarColourModes.some(
     ({ mode }) => mode === lidarColourMode,
   )
     ? lidarColourMode
-    : "colour";
+    : "height";
   /** Its row is a third one, which everything hung under the toolbar clears. */
-  const lidarHeightBandShown = lidar && shownLidarColourMode === "height";
+  // The band is over the heights in view, so it waits for the view-wide scan to
+  // have points: zoomed out or outside every survey there is nothing to band.
+  const lidarHeightBandShown =
+    lidar && shownLidarColourMode === "height" && (selection !== null || lidarViewNote === null);
+  /** A selector of one colouring is no choice, so it is shown only with a building. */
+  const lidarColourChoice = lidar && lidarColourModes.length > 1;
+  const underlayRowShown = photos || lidarColourChoice;
+  const toolbarClearance =
+    TOOLBAR_CLEARANCE[Number(underlayRowShown) + Number(lidarHeightBandShown)];
   const selectionRef = useRef<BuildingSelection | null>(selection);
   const [selectionBearing, setSelectionBearing] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -2026,29 +2031,25 @@ export function MapView() {
   // sees the hash and rendering it directly would not match what it sent.
   useEffect(() => {
     const view = initialView.current ?? DEFAULT_VIEW;
-    setLidarLines(view.lines);
     const wanted = viewState(view.mode);
     setPhotos(wanted.photos);
     setLidar(wanted.lidar);
-    if (wanted.colour) setLidarColourMode(wanted.colour);
+    setLidarColourMode(wanted.colour);
   }, []);
 
   const viewArmed = useRef(false);
   useEffect(() => {
-    const current: ViewHash = {
-      mode: viewMode(photos, lidar, lidarColourMode),
-      lines: lidarLines,
-    };
+    const current: ViewHash = { mode: viewMode(photos, lidar, lidarColourMode) };
     if (!viewArmed.current) {
       // Hold off until the restored view has actually reached the state. Until
       // then the state is still the defaults, and writing it would erase the
       // view the URL arrived with.
       const target = initialView.current ?? DEFAULT_VIEW;
-      if (current.mode !== target.mode || current.lines !== target.lines) return;
+      if (current.mode !== target.mode) return;
       viewArmed.current = true;
     }
     writeHash(buildHash(hashRef(window.location.hash), current));
-  }, [lidar, lidarColourMode, lidarLines, photos]);
+  }, [lidar, lidarColourMode, photos]);
 
   /** Switch between an already loaded part and its parent without another request. */
   const selectLoadedEntity = useCallback((entityId: string) => {
@@ -4517,7 +4518,7 @@ export function MapView() {
       const request = new AbortController();
       controller = request;
       setLidarViewNote("Reading the laser scan…");
-      void fetchLidarBounds(bounds, request.signal).then((cloud) => {
+      void fetchLidarBounds(bounds, request.signal, false).then((cloud) => {
         if (request.signal.aborted) return;
         layer.setCloud(cloud);
         setLidarViewNote(cloud ? null : "No laser scan covers this view.");
@@ -4571,10 +4572,6 @@ export function MapView() {
   useEffect(() => {
     lidarLayerRef.current?.setHeightWindow(lidarHeightWindow);
   }, [lidarHeightWindow, mapReady]);
-
-  useEffect(() => {
-    lidarLayerRef.current?.setLinksVisible(lidarLines);
-  }, [lidarLines, mapReady]);
 
   // Photo and LiDAR modes hide every vector-basemap layer and keep only editor
   // boundaries over their visual evidence. The provider style has many layers
@@ -4706,7 +4703,7 @@ export function MapView() {
         </div>
         {/* Whatever the chosen underlay itself needs, kept off the first row so
             the switch stays in one place as its options come and go. */}
-        {(photos || lidar) && (
+        {underlayRowShown && (
           <div className="flex items-center gap-1 border-t border-slate-100 pt-1">
             {photos && (
               <button
@@ -4730,39 +4727,25 @@ export function MapView() {
                 <FiMove className="h-4 w-4" aria-hidden />
               </button>
             )}
-            {lidar && (
-              <>
-                <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
-                  {lidarColourModes.map(({ mode, label, title }) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      title={title}
-                      aria-pressed={shownLidarColourMode === mode}
-                      onClick={() => setLidarColourMode(mode)}
-                      className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
-                        shownLidarColourMode === mode
-                          ? "bg-white text-slate-900 shadow-sm"
-                          : "text-slate-500 hover:text-slate-900"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label
-                  title="Draw the links between points recorded one after the other"
-                  className="flex cursor-pointer items-center gap-1.5 px-1 text-xs font-medium text-slate-800 select-none"
-                >
-                  <input
-                    type="checkbox"
-                    checked={lidarLines}
-                    onChange={(event) => setLidarLines(event.target.checked)}
-                    className="h-3.5 w-3.5 accent-sky-600"
-                  />
-                  Lines
-                </label>
-              </>
+            {lidarColourChoice && (
+              <div className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
+                {lidarColourModes.map(({ mode, label, title }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    title={title}
+                    aria-pressed={shownLidarColourMode === mode}
+                    onClick={() => setLidarColourMode(mode)}
+                    className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
+                      shownLidarColourMode === mode
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -4829,7 +4812,7 @@ export function MapView() {
       {live && editorMode === "buildings" && (
         <div
           className={`absolute z-30 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 shadow-md max-md:hidden ${
-            lidarHeightBandShown ? "top-[9.5rem]" : photos || lidar ? "top-[7.75rem]" : "top-24"
+            toolbarClearance
           } ${selection ? "" : "right-3"}`}
           style={selection ? { right: `calc(${sidebarWidth}% + 1rem)` } : undefined}
         >
@@ -5105,7 +5088,7 @@ export function MapView() {
         onRoundHeights={roundSelectedHeights}
         onLidarCloudChange={onLidarCloudChange}
         onLidarDifferences={onLidarDifferences}
-        wantLidarDifferences={lidar && lidarColourMode === "diff"}
+        wantLidarDifferences={lidar && shownLidarColourMode === "diff"}
         onSelectEntity={selectLoadedEntity}
         onBeginEditGesture={editHistory.beginGroup}
         onEndEditGesture={editHistory.endGroup}

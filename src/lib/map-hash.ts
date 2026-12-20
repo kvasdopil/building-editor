@@ -3,7 +3,7 @@ import { parseOsmRef } from "./osm/ref";
 
 /**
  * The URL hash carries both what is selected and how the map is being looked
- * at, as `&`-separated segments: `#way/42764754&surface&lines=1`.
+ * at, as `&`-separated segments: `#way/42764754&surface`.
  *
  * The selection is the segment that parses as an OSM reference; everything else
  * describes the view. Only settings that differ from the defaults are written,
@@ -20,21 +20,24 @@ import { parseOsmRef } from "./osm/ref";
  * point cloud under its three colourings: the underlay and the colour it is
  * drawn in are one choice to a reader, so they are one word in the URL too.
  */
-type ViewMode = "map" | "photos" | "lidar" | "height" | "surface" | "diff";
+type ViewMode = "map" | "photos" | "lidar" | "surface" | "diff";
 
-const VIEW_MODES: ViewMode[] = ["map", "photos", "lidar", "height", "surface", "diff"];
+const VIEW_MODES: ViewMode[] = ["map", "photos", "lidar", "surface", "diff"];
 
 /** Hash words from before renames, still honoured in links already shared. */
-const LEGACY_VIEW_MODES: Record<string, ViewMode> = { normals: "surface", grid: "surface" };
+const LEGACY_VIEW_MODES: Record<string, ViewMode> = {
+  normals: "surface",
+  grid: "surface",
+  // Height became the plain LiDAR view.
+  height: "lidar",
+};
 
 /** Everything about the view that the hash carries. */
 export interface ViewHash {
   mode: ViewMode;
-  /** Draw the links between consecutively recorded points. */
-  lines: boolean;
 }
 
-export const DEFAULT_VIEW: ViewHash = { mode: "map", lines: false };
+export const DEFAULT_VIEW: ViewHash = { mode: "map" };
 
 function segmentsOf(hash: string): string[] {
   return hash.replace(/^#/, "").split("&").filter(Boolean);
@@ -53,14 +56,13 @@ export function parseView(hash: string): ViewHash {
       VIEW_MODES.find((mode) => segments.includes(mode)) ??
       segments.map((segment) => LEGACY_VIEW_MODES[segment]).find(Boolean) ??
       DEFAULT_VIEW.mode,
-    lines: segments.includes("lines=1") ? true : DEFAULT_VIEW.lines,
   };
 }
 
 /**
  * The view a hash asks for, reduced to what can actually be shown. Normal and
  * Diff are measured against one building, so a hash that names no element
- * opens the plain point cloud instead.
+ * opens the point cloud by height instead.
  */
 export function effectiveView(hash: string): ViewHash {
   const view = parseView(hash);
@@ -74,7 +76,6 @@ export function effectiveView(hash: string): ViewHash {
 export function buildHash(ref: string, view: ViewHash): string {
   const segments = [ref];
   if (view.mode !== DEFAULT_VIEW.mode) segments.push(view.mode);
-  if (view.lines !== DEFAULT_VIEW.lines) segments.push(view.lines ? "lines=1" : "lines=0");
   return segments.filter(Boolean).join("&");
 }
 
@@ -91,21 +92,19 @@ export function writeHash(hash: string): void {
 export function viewState(mode: ViewMode): {
   photos: boolean;
   lidar: boolean;
-  colour: LidarColourMode | null;
+  colour: LidarColourMode;
 } {
   switch (mode) {
     case "photos":
-      return { photos: true, lidar: false, colour: null };
+      return { photos: true, lidar: false, colour: "height" };
     case "lidar":
-      return { photos: false, lidar: true, colour: "colour" };
-    case "height":
       return { photos: false, lidar: true, colour: "height" };
     case "surface":
       return { photos: false, lidar: true, colour: "surface" };
     case "diff":
       return { photos: false, lidar: true, colour: "diff" };
     default:
-      return { photos: false, lidar: false, colour: null };
+      return { photos: false, lidar: false, colour: "height" };
   }
 }
 
@@ -113,7 +112,6 @@ export function viewState(mode: ViewMode): {
 export function viewMode(photos: boolean, lidar: boolean, colour: LidarColourMode): ViewMode {
   if (photos) return "photos";
   if (!lidar) return "map";
-  if (colour === "height") return "height";
   if (colour === "surface") return "surface";
   if (colour === "diff") return "diff";
   return "lidar";

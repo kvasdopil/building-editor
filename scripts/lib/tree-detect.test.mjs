@@ -9,7 +9,7 @@ const { decodeTile, encodeTile, withSingleReturn } = await import("../../src/lib
 const { isTreeContext, osmToTile, osmToTreeContext } = await import("../../src/lib/osm/parse.ts");
 const { tileBounds, tileCountForBounds, tilesForBounds } =
   await import("../../src/lib/osm/tiles.ts");
-const { effectiveView } = await import("../../src/lib/map-hash.ts");
+const { effectiveView, hashRef } = await import("../../src/lib/map-hash.ts");
 
 const BOUNDS = tileBounds({ z: 16, x: 36062, y: 19281 });
 const [WEST, SOUTH, , NORTH] = BOUNDS;
@@ -207,9 +207,13 @@ test("a view is sized in tiles without listing them", () => {
 
 test("a LiDAR link opens without a building, but Normal and Diff need one", () => {
   assert.equal(effectiveView("#lidar").mode, "lidar");
-  assert.equal(effectiveView("#height").mode, "height");
+  // Height is the plain LiDAR view now; its old word still opens it.
+  assert.equal(effectiveView("#height").mode, "lidar");
   assert.equal(effectiveView("#diff").mode, "lidar");
   assert.equal(effectiveView("#way/1&diff").mode, "diff");
+  // A link from when LiDAR could draw lines still opens, the segment ignored.
+  assert.equal(effectiveView("#way/1&surface&lines=1").mode, "surface");
+  assert.equal(hashRef("#way/1&surface&lines=1"), "way/1");
   // A link from before LOD1 was removed still opens.
   assert.equal(effectiveView("#way/1&lod1=0").mode, "map");
 });

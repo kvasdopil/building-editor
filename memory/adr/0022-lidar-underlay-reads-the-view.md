@@ -25,7 +25,8 @@ for whatever is on screen.
   settles, and aborts the read it replaces.
 - A view touching more than 9 z16 tiles is not read; the toolbar asks to zoom in. The view is
   sized arithmetically (`tileCountForBounds`), never by listing its tiles.
-- Only Color and Height are offered there. Normal and Diff stay tied to a selected building.
+- Only Height is shown there, without a selector (Color was offered too, until that colouring was
+  removed from the map). Normal and Diff stay tied to a selected building.
 - With a selection the underlay is unchanged.
 
 ## Why
@@ -39,4 +40,4 @@ for whatever is on screen.
 
 - Panning with LiDAR on can read up to nine tiles per settle from each survey route, where a
   selection read the tiles of one building. Each is cached after its first read.
-- A hash of `#lidar` or `#height` with no element now opens the point cloud.
+- A hash of `#lidar`, or the older `#height`, with no element now opens the point cloud.
