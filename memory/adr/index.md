@@ -66,3 +66,6 @@ Related documents:
 - [0021 - LOD1 is removed](0021-lod1-is-removed.md): Why Stockholm's LOD1 model, its import, route,
   outline, snapping and advice were deleted, and what the laser advice no longer has beside it. Read
   before bringing back a municipal building model.
+- [0022 - The LiDAR underlay reads the scan for the view](0022-lidar-underlay-reads-the-view.md):
+  Why laser tiles are read for the whole view when nothing is selected, and the 9-tile limit. Read
+  before changing the limit or what the underlay loads.

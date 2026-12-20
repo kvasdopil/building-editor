@@ -18,7 +18,8 @@ Related documents:
 
 ## The switch
 
-A **Buildings / Trees** switch is the first row of the top-right toolbar. Buildings is the default
+A **Buildings / Trees** switch is the first row of the top-right toolbar. That toolbar is hidden
+below the `md` width, so a phone has no Trees mode. Buildings is the default
 and is the editor as it was. Choosing Trees cancels any drawing tool, clears the selection, hides the building tools and the building colour legend, and shows the tree
 layer and its panel. Buildings stay drawn but a click no longer selects one. The Map, Photos and
 LiDAR underlays work in both modes, so proposals can be compared with the aerial photos and with

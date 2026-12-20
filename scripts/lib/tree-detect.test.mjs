@@ -6,8 +6,10 @@ register("./ts-hooks.mjs", import.meta.url);
 
 const { detectTrees } = await import("../../src/lib/trees/detect.ts");
 const { decodeTile, encodeTile, withSingleReturn } = await import("../../src/lib/lidar-format.ts");
-const { osmToTreeContext } = await import("../../src/lib/osm/parse.ts");
-const { tileBounds } = await import("../../src/lib/osm/tiles.ts");
+const { isTreeContext, osmToTile, osmToTreeContext } = await import("../../src/lib/osm/parse.ts");
+const { tileBounds, tileCountForBounds, tilesForBounds } =
+  await import("../../src/lib/osm/tiles.ts");
+const { effectiveView } = await import("../../src/lib/map-hash.ts");
 
 const BOUNDS = tileBounds({ z: 16, x: 36062, y: 19281 });
 const [WEST, SOUTH, , NORTH] = BOUNDS;
@@ -168,4 +170,46 @@ test("mapped trees and woods are read from the OSM response, leaf kind included"
     context.filter((f) => f.properties.role === "wood").map((f) => f.properties.id),
     ["way/20"],
   );
+});
+
+test("a cached tile carries its buildings and its tree context together", () => {
+  const node = (id, lon, lat, tags) => ({ type: "node", id, version: 1, lon, lat, tags });
+  const tile = osmToTile({
+    elements: [
+      node(1, 18.1, 59.3, { natural: "tree" }),
+      node(10, 18.0, 59.0),
+      node(11, 18.001, 59.0),
+      node(12, 18.001, 59.001),
+      {
+        type: "way",
+        id: 20,
+        version: 1,
+        nodes: [10, 11, 12, 10],
+        tags: { building: "yes" },
+      },
+    ],
+  });
+  assert.deepEqual(
+    tile.features.map((feature) => [feature.properties.id, isTreeContext(feature)]),
+    [
+      ["way/20", false],
+      ["node/1", true],
+    ],
+  );
+});
+
+test("a view is sized in tiles without listing them", () => {
+  const block = [18.09, 59.3, 18.11, 59.31];
+  assert.equal(tileCountForBounds(block), tilesForBounds(block).length);
+  // A continent is millions of z16 tiles: counted, never built.
+  assert.ok(tileCountForBounds([-10, 35, 30, 70]) > 1_000_000);
+});
+
+test("a LiDAR link opens without a building, but Normal and Diff need one", () => {
+  assert.equal(effectiveView("#lidar").mode, "lidar");
+  assert.equal(effectiveView("#height").mode, "height");
+  assert.equal(effectiveView("#diff").mode, "lidar");
+  assert.equal(effectiveView("#way/1&diff").mode, "diff");
+  // A link from before LOD1 was removed still opens.
+  assert.equal(effectiveView("#way/1&lod1=0").mode, "map");
 });

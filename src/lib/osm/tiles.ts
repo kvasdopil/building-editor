@@ -75,6 +75,16 @@ export function tilesForBounds([west, south, east, north]: Bounds): TileId[] {
 }
 
 /**
+ * How many tiles `bounds` touches, without listing them: a zoomed-out view
+ * spans millions, and a caller that only wants to refuse it must not build them.
+ */
+export function tileCountForBounds([west, south, east, north]: Bounds): number {
+  const min = tileForLngLat(west, north);
+  const max = tileForLngLat(east, south);
+  return Math.max(0, max.x - min.x + 1) * Math.max(0, max.y - min.y + 1);
+}
+
+/**
  * Tiles covering `bounds`, nearest the center first and capped, so a zoomed-out
  * or fast-panning viewport can never queue an unbounded amount of work.
  */

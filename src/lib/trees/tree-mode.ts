@@ -184,6 +184,25 @@ function metresBetween(a: { lon: number; lat: number }, b: { lon: number; lat: n
   return Math.hypot((a.lon - b.lon) * cos, a.lat - b.lat) * METERS_PER_DEG;
 }
 
+/** Buckets of about 5 m of latitude, for finding trees within the seam distance. */
+const seamCell = (value: number) => Math.round(value * 20_000);
+
+/** Whether a tree bucketed by `seamCell` stands within the seam distance of `tree`. */
+function isNear<T extends { lon: number; lat: number }>(
+  buckets: Map<string, T[]>,
+  tree: { lon: number; lat: number },
+): boolean {
+  const cx = seamCell(tree.lon);
+  const cy = seamCell(tree.lat);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const near = buckets.get(`${cx + dx},${cy + dy}`) ?? [];
+      if (near.some((other) => metresBetween(tree, other) < SEAM_MERGE_M)) return true;
+    }
+  }
+  return false;
+}
+
 function isRing(value: unknown): value is LngLat[] {
   return (
     Array.isArray(value) &&
@@ -444,28 +463,27 @@ export class TreeMode {
     return { trees, covered: true };
   }
 
+  /** Keys of the tiles the current view would search. */
+  private tilesInView(): string[] {
+    if (this.map.getZoom() < this.minzoom) return [];
+    const bounds = this.map.getBounds();
+    const view: Bounds = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
+    return tilesInBounds(view, MAX_TILES_PER_VIEW).map(tileKey);
+  }
+
   /** Detected trees of every searched tile, with crowns split by a tile edge merged. */
   private detected(): DetectedTree[] {
-    const cell = (value: number) => Math.round(value * 20_000); // about 5 m of latitude
     const grid = new Map<string, DetectedTree[]>();
     const kept: DetectedTree[] = [];
     const all = [...this.results.values()].flatMap((result) => result.trees);
     all.sort((a, b) => b.points - a.points);
     for (const tree of all) {
-      const cx = cell(tree.lon);
-      const cy = cell(tree.lat);
-      let duplicate = false;
-      for (let dx = -1; dx <= 1 && !duplicate; dx++) {
-        for (let dy = -1; dy <= 1 && !duplicate; dy++) {
-          const near = grid.get(`${cx + dx},${cy + dy}`) ?? [];
-          duplicate = near.some((other) => metresBetween(tree, other) < SEAM_MERGE_M);
-        }
-      }
-      if (duplicate) continue;
+      if (isNear(grid, tree)) continue;
       kept.push(tree);
-      const bucket = grid.get(`${cx},${cy}`);
+      const key = `${seamCell(tree.lon)},${seamCell(tree.lat)}`;
+      const bucket = grid.get(key);
       if (bucket) bucket.push(tree);
-      else grid.set(`${cx},${cy}`, [tree]);
+      else grid.set(key, [tree]);
     }
     return kept;
   }
@@ -495,7 +513,8 @@ export class TreeMode {
 
     const state: TreeModeState = {
       detecting: this.running.size + this.waiting.length,
-      uncovered: [...this.results.values()].filter((result) => !result.covered).length,
+      uncovered: this.tilesInView().filter((key) => this.results.get(key)?.covered === false)
+        .length,
       mapped: this.mapped.length,
       proposed: { high: 0, medium: 0, low: 0 },
       woodland: 0,
@@ -504,9 +523,18 @@ export class TreeMode {
 
     for (const tree of this.mapped) point(tree.lon, tree.lat, tree.leaf, "mapped", { id: tree.id });
 
+    // A crown on a tile edge can come back under another key once the
+    // neighbouring tile is searched, so an accepted tree also hides whatever
+    // is proposed on top of it.
+    const taken = new Map<string, AcceptedTree[]>();
+    for (const tree of this.accepted.values()) {
+      const key = `${seamCell(tree.lon)},${seamCell(tree.lat)}`;
+      taken.set(key, [...(taken.get(key) ?? []), tree]);
+    }
     const drawn = new Map<string, DetectedTree>();
     for (const tree of this.enabled ? this.detected() : []) {
       if (tree.status === "osm" || this.accepted.has(tree.key)) continue;
+      if (tree.status === "proposed" && isNear(taken, tree)) continue;
       if (tree.status === "woodland") {
         state.woodland++;
         if (this.filter.woodland) {

@@ -9,7 +9,7 @@ import {
   writeCachedTile,
 } from "@/lib/osm/cache";
 import { fetchUpstream, UpstreamUnavailableError } from "@/lib/osm/limiter";
-import { type OsmMapResponse, osmToBuildings, osmToTreeContext } from "@/lib/osm/parse";
+import { type OsmMapResponse, osmToTile } from "@/lib/osm/parse";
 import { OSM_TILE_SCHEMA, type TileId, tileBounds } from "@/lib/osm/tiles";
 import { tileRoute } from "@/lib/tile-route";
 
@@ -32,11 +32,7 @@ async function loadTile(tile: TileId, key: string[]): Promise<CachedTile<Feature
   const parsed = JSON.parse(body) as OsmMapResponse;
   // Mapped trees and woods ride in the same tile as the buildings: they come
   // out of the one upstream read, and a second route would double it.
-  const buildings = osmToBuildings(parsed);
-  return writeCachedTile(key, {
-    ...buildings,
-    features: [...buildings.features, ...osmToTreeContext(parsed)],
-  });
+  return writeCachedTile(key, osmToTile(parsed));
 }
 
 function tileResponse(

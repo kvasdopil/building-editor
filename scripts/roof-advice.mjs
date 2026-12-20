@@ -47,7 +47,7 @@ try {
 
 const [
   { default: area },
-  { osmToBuildings },
+  { isTreeContext, osmToBuildings, osmToTile },
   { OsmBuildingLookup },
   { fetchUpstream },
   { isFresh, readCachedTile, writeCachedTile },
@@ -134,11 +134,11 @@ function parseCommandLine(argv) {
  * A cached OSM read, sharing the dev server's cache keys so the two warm each
  * other. Freshness is the cache's own rule; a stale entry is simply re-read.
  */
-async function cachedFeatures(key, url) {
+async function cachedFeatures(key, url, build = osmToBuildings) {
   const cached = await readCachedTile(key);
   if (cached && isFresh(cached)) return cached.data;
   const parsed = JSON.parse(await fetchUpstream(url));
-  return (await writeCachedTile(key, osmToBuildings(parsed))).data;
+  return (await writeCachedTile(key, build(parsed))).data;
 }
 
 function osmTile(tile) {
@@ -148,6 +148,9 @@ function osmTile(tile) {
   return cachedFeatures(
     [OSM_TILE_SCHEMA, String(tile.z), String(tile.x), String(tile.y)],
     `${OSM_API}/api/0.6/map.json?bbox=${bbox}`,
+    // The app's tile carries mapped trees and woods beside the buildings, so
+    // a tile written here must too, or trees mode would read it as having none.
+    osmToTile,
   );
 }
 
@@ -162,7 +165,9 @@ function osmElement(id) {
 function mergeCollections(collections) {
   const features = new Map();
   for (const collection of collections) {
-    for (const feature of collection.features) features.set(feature.properties.id, feature);
+    for (const feature of collection.features) {
+      if (!isTreeContext(feature)) features.set(feature.properties.id, feature);
+    }
   }
   return { type: "FeatureCollection", features: [...features.values()] };
 }

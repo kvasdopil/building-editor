@@ -4,7 +4,7 @@ import type { Feature, FeatureCollection } from "geojson";
 import type { Bounds } from "../geometry";
 import { idbGet, idbPut, TILE_STORE } from "../idb";
 import { relationMemberWays } from "./member-way";
-import { mergeTileReads } from "./parse";
+import { isTreeContext, mergeTileReads } from "./parse";
 import { OSM_TILE_SCHEMA, type TileId, tileKey, tilesInBounds } from "./tiles";
 
 /**
@@ -89,10 +89,6 @@ export interface TileLoader {
   has(tile: TileId): boolean;
   stop(): void;
 }
-
-/** Tile features that are not buildings: what the map says about trees. */
-const isTreeContext = (feature: Feature) =>
-  feature.properties?.role === "tree" || feature.properties?.role === "wood";
 
 function completeRelation(feature: Feature | undefined): boolean {
   const properties = feature?.properties;

@@ -26,11 +26,12 @@ dragging changes only the imagery's geographic offset. The chosen offset remains
 map pan, zoom and bearing changes and survives toggling Photos for the current session. MapLibre
 raster layers have no per-layer translation, so imagery renders in a separate non-interactive map
 beneath the editing map; its camera follows the editing camera plus the stored Mercator offset.
-With a building selected, a mutually exclusive "LiDAR" toggle replaces the basemap with the same
-merged point cloud used by the 3D view while retaining the building and part boundaries. The map
+A mutually exclusive "LiDAR" toggle replaces the basemap with the laser point cloud while retaining
+the building and part boundaries: the same merged cloud the 3D view uses when a building is
+selected, and the scan for the whole view when none is. The map
 layer is strictly top-down: it projects longitude and latitude into Web Mercator XY, discards survey
-height for positioning, and remains under the editor overlays. Closing the selection exits LiDAR
-mode because its point set is defined by the selected parent building.
+height for positioning, and remains under the editor overlays. Closing the selection keeps LiDAR
+on and falls back to the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
 
 On mobile, the map has no building-colors legend, editing toolbar, pending-change count, or
 Map/Photos/LiDAR selector. Selecting a building splits the viewport horizontally: the map occupies

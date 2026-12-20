@@ -398,6 +398,20 @@ const isWood = (tags: OsmTags) => tags.natural === "wood" || tags.landuse === "f
  * relation is kept only when the members inside this response close its rings;
  * a forest reaching far past the tile is therefore missing here.
  */
+/** Tile features that are not buildings: what the map says about trees. */
+export const isTreeContext = (feature: Feature): boolean =>
+  feature.properties?.role === "tree" || feature.properties?.role === "wood";
+
+/**
+ * What one cached OSM tile holds: its buildings, then its tree context. Every
+ * writer of the tile cache builds the body here, so no reader finds a tile
+ * that silently lacks the trees.
+ */
+export function osmToTile(response: OsmMapResponse): FeatureCollection {
+  const buildings = osmToBuildings(response);
+  return { ...buildings, features: [...buildings.features, ...osmToTreeContext(response)] };
+}
+
 export function osmToTreeContext(response: OsmMapResponse): Feature<Point | Polygon>[] {
   const nodes = new Map<number, OsmNode>();
   const ways = new Map<number, OsmWay>();
@@ -420,7 +434,7 @@ export function osmToTreeContext(response: OsmMapResponse): Feature<Point | Poly
       features.push({
         type: "Feature",
         geometry: { type: "Point", coordinates: [element.lon, element.lat] },
-        properties: { id: `node/${element.id}`, role: "tree", leaf: leafOf(tags), tags },
+        properties: { id: `node/${element.id}`, role: "tree", leaf: leafOf(tags) },
       });
     } else if (element.type === "way") {
       const ring = isWood(tags) ? ringOf(element, nodes) : null;

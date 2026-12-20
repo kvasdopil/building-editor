@@ -27,7 +27,8 @@ thing as a mode of the map, anywhere the national scan reaches, without a precom
   thread, one z16 tile at a time.
 - It reads the Skog point tile the 3D view already uses. Only that survey is searched.
 - Mapped trees and woods are extracted from the `/map.json` response the building tile is built
-  from and stored in that tile (schema v4), not fetched through a route of their own.
+  from and stored in that tile (schema v4), not fetched through a route of their own. Every writer
+  of that cache, the route and `yarn advice` alike, builds the body with `osmToTile`.
 - The map side is one class, `TreeMode` (`src/lib/trees/tree-mode.ts`), that owns its source, layer,
   icons, search queue and accepted trees. `MapView` only creates it, feeds it the loader's data and
   forwards clicks while the mode is on.

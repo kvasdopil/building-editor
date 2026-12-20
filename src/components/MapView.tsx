@@ -121,7 +121,7 @@ import {
 } from "@/lib/roofs";
 import { sliceBuilding } from "@/lib/slice";
 import { fetchLidarBounds, type LidarCloud } from "@/lib/lidar";
-import { tilesForBounds } from "@/lib/osm/tiles";
+import { tileCountForBounds } from "@/lib/osm/tiles";
 import { type LidarColourMode, LidarMapLayer } from "@/lib/lidar-map-layer";
 import RangeSlider from "./RangeSlider";
 import { type BrushStroke, useTreeBrush } from "@/lib/trees/use-tree-brush";
@@ -3020,6 +3020,9 @@ export function MapView() {
         cancelHoleDrawing();
         cancelSliceDrawing();
         setPhotoAdjustActive(false);
+        // A linked building still on its way must not arrive selected into
+        // a mode that has no selection.
+        pendingSelectRef.current = null;
         setSelection(null);
       }
       editorModeRef.current = mode;
@@ -4499,7 +4502,7 @@ export function MapView() {
       controller?.abort();
       const view = map.getBounds();
       const bounds: Bounds = [view.getWest(), view.getSouth(), view.getEast(), view.getNorth()];
-      if (tilesForBounds(bounds).length > LIDAR_VIEW_TILES) {
+      if (tileCountForBounds(bounds) > LIDAR_VIEW_TILES) {
         controller = null;
         layer.setCloud(null);
         setLidarViewStatus("zoom");
