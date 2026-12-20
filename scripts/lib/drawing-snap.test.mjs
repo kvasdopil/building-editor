@@ -19,7 +19,7 @@ const building = {
   ],
 };
 const snap = (x, y, disabled = false, boundary = null) =>
-  resolveDrawingSnap(map, { x, y }, [[20, 20]], building, boundary, null, disabled);
+  resolveDrawingSnap(map, { x, y }, [[20, 20]], building, boundary, disabled);
 test("parallel and perpendicular endpoints use the edge pixel threshold", () => {
   assert.deepEqual(snap(70, 31).coordinates, [70, 20]);
   assert.deepEqual(snap(31, 70).coordinates, [20, 70]);
@@ -47,7 +47,7 @@ test("rotated building axes and gizmo follow the segment", () => {
       },
     ],
   };
-  const result = resolveDrawingSnap(map, { x: 50, y: 54 }, [[0, 0]], rotated, null, null, false);
+  const result = resolveDrawingSnap(map, { x: 50, y: 54 }, [[0, 0]], rotated, null, false);
   assert.ok(Math.abs(result.coordinates[0] - result.coordinates[1]) < 1e-9);
   assert.equal(result.guides.length, 2);
   for (const guide of result.guides) {
@@ -56,9 +56,9 @@ test("rotated building axes and gizmo follow the segment", () => {
   }
 });
 test("no direction snap without a previous node or a nondegenerate footprint", () => {
-  assert.equal(resolveDrawingSnap(map, { x: 50, y: 2 }, [], building, null, null, false), null);
+  assert.equal(resolveDrawingSnap(map, { x: 50, y: 2 }, [], building, null, false), null);
   assert.equal(
-    resolveDrawingSnap(map, { x: 50, y: 2 }, [[0, 0]], { polygons: [] }, null, null, false),
+    resolveDrawingSnap(map, { x: 50, y: 2 }, [[0, 0]], { polygons: [] }, null, false),
     null,
   );
 });
@@ -72,7 +72,7 @@ const wall = groups([
   ],
 ]);
 const resolve = (point, boundaries = wall, disabled = false) =>
-  resolveDrawingSnap(map, point, [[20, 20]], building, null, null, disabled, boundaries);
+  resolveDrawingSnap(map, point, [[20, 20]], building, null, disabled, boundaries);
 test("axis/edge intersection wins over an ordinary edge projection and preserves identity", () => {
   const result = resolve({ x: 98, y: 26 });
   assert.equal(result.kind, "edge");

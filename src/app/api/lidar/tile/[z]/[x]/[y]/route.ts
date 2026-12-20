@@ -7,9 +7,9 @@ import { tileRoute } from "@/lib/tile-route";
 /**
  * Serves imported laser point cloud tiles from disk, produced by
  * scripts/import-lidar.mjs. Tiles may be Stockholm's municipal scan or ICGC
- * LiDAR Territorial; their LDR1 header tells the client which. Same shape as
- * the LOD1 route — local static data, so no limiter or cache layer — except the
- * body is binary because a tile holds hundreds of thousands of points.
+ * LiDAR Territorial; their LDR1 header tells the client which. It is local
+ * static data, so it needs no limiter or cache layer. The body is binary
+ * because a tile holds hundreds of thousands of points.
  */
 
 export const GET = tileRoute(async (tile) => {
@@ -29,7 +29,7 @@ export const GET = tileRoute(async (tile) => {
   } catch {
     // Outside the imported area, which is nearly everywhere: the city publishes
     // one test area for direct download. Answer an empty tile rather than 404,
-    // like the LOD1 route, so a normal selection logs no failed request.
+    // so a normal selection logs no failed request.
     return new NextResponse(emptyTile(), {
       headers: { "content-type": "application/octet-stream", "x-lidar": "empty" },
     });

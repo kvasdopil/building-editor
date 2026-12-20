@@ -1,0 +1,127 @@
+# Trees mode — domain spec
+
+Status: Draft (2026-12-19)
+
+What the map shows and does when it is switched from buildings to trees: the trees OpenStreetMap
+already has, the ones the national laser scan finds that it does not, and how a proposal is
+accepted. Nothing in this mode is uploaded yet.
+
+Related documents:
+
+- [ADR 0020 - Trees are found in the browser, tile by tile](../../adr/0020-trees-are-found-in-the-browser.md):
+  Why detection runs on the client against the tiles the editor already reads, and why mapped trees
+  ride in the building tile. Read before moving either.
+- [Building Explorer spec](building-explorer.md): The map, its live-OSM zoom and the laser point
+  cloud this mode reuses. Read for everything the two modes share.
+- [ADR 0002 - Cached, rate-limited OSM proxy](../../adr/0002-cached-rate-limited-osm-proxy.md): The
+  tile grid and caches the mapped trees arrive through.
+
+## The switch
+
+A **Buildings / Trees** switch is the first row of the top-right toolbar. That toolbar is hidden
+below the `md` width, so a phone has no Trees mode. Buildings is the default
+and is the editor as it was. Choosing Trees cancels any drawing tool, clears the selection, hides the building tools and the building colour legend, and shows the tree
+layer and its panel. Buildings stay drawn but a click no longer selects one. The Map, Photos and
+LiDAR underlays work in both modes, so proposals can be compared with the aerial photos and with
+the points they were found in; switching mode keeps the underlay.
+
+In Buildings mode the trees OSM already has stay on the map as the same green marks, as a
+backdrop that cannot be clicked. Proposals, accepted trees and the search belong to Trees mode.
+
+Opening a building by link or from the Changes sidebar switches back to Buildings, since that is
+a building task.
+
+Trees are read and drawn from the same zoom as live buildings (z15.5).
+
+## Marks
+
+Every tree is a small triangle, about 7 px at z15.5 growing to 14 px at z19. Each has an edge in a darker shade of its fill, so every kind reads the
+same size on the pale basemap.
+
+| Mark                   | Meaning                                                               |
+| ---------------------- | --------------------------------------------------------------------- |
+| Triangle pointing down | Any tree that is not known to be a conifer or a palm                  |
+| Triangle pointing up   | A conifer                                                             |
+| Diamond                | A palm                                                                |
+| Green                  | In OSM (`natural=tree`)                                               |
+| White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence    |
+| Purple                 | A proposal the user accepted: new, pending, not uploaded              |
+| Grey                   | Found inside a mapped wood; shown only when asked for, never proposed |
+
+The leaf kind comes only from OSM tags: `leaf_type=needleleaved` is a conifer, `leaf_type=palm` a
+palm, any other `leaf_type` neither. Without `leaf_type`, the first word of `genus` or `species`
+decides for a short list of conifer and palm genera (`src/lib/osm/parse.ts`). A proposed tree
+always points down: the scan carries no species and the mode does not guess one.
+
+## Mapped trees and woods
+
+The OSM tile route extracts, from the same `/map.json` response as the buildings, every
+`natural=tree` node (`role: "tree"`) and every `natural=wood` or `landuse=forest` area
+(`role: "wood"`), and stores them in the tile beside the buildings (tile schema v4). The browser
+loader keeps them out of the building collection and hands them over separately.
+
+A wood mapped as a multipolygon relation is kept only when the member ways inside the tile's
+response close its rings. A forest reaching far past the tile is therefore unknown to this mode, and
+trees inside it are proposed like any other.
+
+## Finding unmapped trees
+
+Trees are searched one z16 tile at a time, for the tiles in view (at most 12, nearest the centre
+first, two at once), once that tile's OSM data has arrived. A tile is searched once per session.
+The points are the Laserdata Skog tile the 3D view reads (`/api/skog/tile`); where that survey has
+no points nothing is proposed and the panel says so. Other surveys are not searched.
+
+The search (`src/lib/trees/detect.ts`) is deterministic:
+
+1. Ground is the survey's ground class, averaged per 1 m cell and filled outward under buildings and
+   crowns.
+2. Canopy candidates are unclassified returns 2–60 m above that ground, outside every mapped
+   building or part footprint grown by 1.5 m.
+3. Where single returns dominate a 5 m neighbourhood there is a hard surface OSM has no outline for;
+   those returns are dropped. A roof reflects once, a crown several times, in leaf or bare.
+4. The highest candidate per 0.5 m cell is the canopy height model. Each local maximum, within a
+   window of 1.5–3.5 m that grows with height, is a treetop, and its crown is grown downhill from
+   it, no further than 0.45 × height + 1 m (2–9 m) and not below 30% of the top.
+5. A crown needs 5 returns and 3 m of height, and is dropped when it is one of: more than 6 m from
+   any ground return; over 40% single returns; within 2.5 m of a footprint and small or thin (a
+   facade edge); taller than 35 m, or over 15 m and narrower than 15% of its height (a mast or
+   crane); flat for its height (a wire or lamp head); a thin line; a few returns high up (a pole).
+6. A crown within max(3 m, half its width) of a mapped tree is that tree, nearest pairs first. A
+   crown inside a mapped wood is woodland. Everything else is a proposal.
+
+The tree's position is the centre of its crown's returns weighted by height squared, not a measured
+trunk. Crowns split by a tile edge are merged when two detections are within 2.5 m.
+
+### Confidence
+
+One point each for: 15 returns; 40 returns; returns spread over 2 m of height; at most two other
+detected trees within max(4 m, crown width); more than 4 m from a footprint; 5 m tall. Five or six
+points is **high**, three or four **medium**, fewer **low**. It is a hand-made score, not a measured
+probability. The panel filters proposals by level; high and medium are shown by default.
+
+### Checked against
+
+- `scripts/lib/tree-detect.test.mjs`: a lone crown is proposed where it stands at its own height; a
+  flat roof is not a tree whether or not OSM has its outline; a crown at a mapped tree reads as
+  `osm` and one in a mapped wood as `woodland`; a rerun yields the same keys; leaf kinds and woods
+  are read from an OSM response.
+- By hand on four Hammarby Sjöstad tiles against the offline Python pipeline the rules came from
+  (`tree-detection/scripts/`): 81–86% of trees agree within 2 m. The offline run had the full
+  2.6 points/m² and rules for tram wires, lamps and piers that need OSM data this mode does not load.
+
+## Accepting a proposal
+
+Clicking a proposal accepts it: it turns purple and is stored in the browser
+(`localStorage`, `building-explorer:accepted-trees`) with its position, height, crown width and
+confidence. Clicking an accepted tree returns it to the proposals. **Clear** in the panel returns
+all of them. Accepted trees are drawn from that store, so they stay on the map across reloads.
+
+**Approve brush** in the panel accepts many at once. While it is on, a circle follows the pointer
+and dragging accepts every shown proposal it passes over; proposals hidden by the confidence
+filter are not touched. Holding Alt while dragging returns accepted trees instead. A **Size**
+slider sets the radius, 10–120 screen pixels, so the ground it covers follows the zoom. Dragging
+does not pan the map while the brush is on; the wheel still zooms. A stroke reports how many trees
+it changed.
+
+Accepted trees are not part of the edit history, the Changes sidebar or the changeset: submission
+of trees is not built. The mode says so beside the count.

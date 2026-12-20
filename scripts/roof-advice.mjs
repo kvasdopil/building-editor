@@ -47,7 +47,7 @@ try {
 
 const [
   { default: area },
-  { osmToBuildings },
+  { isTreeContext, osmToBuildings, osmToTile },
   { OsmBuildingLookup },
   { fetchUpstream },
   { isFresh, readCachedTile, writeCachedTile },
@@ -60,7 +60,6 @@ const [
   { sceneCloud },
   { fetchBuildingTerrain, decodeTerrarium },
   { roofAdviceFor },
-  { lod1TilesFor, matchLod1, suggestionsFor },
   { localTilePath },
   { initializeHippedRoofGeometry },
   { elementBounds, elementFeature, padBounds },
@@ -79,7 +78,6 @@ const [
   import("../src/lib/scene-ground.ts"),
   import("../src/lib/terrain.ts"),
   import("../src/lib/roof-advice.ts"),
-  import("../src/lib/lod1.ts"),
   import("../src/lib/local-data.ts"),
   import("../src/lib/roofs.ts"),
   import("../src/lib/geometry.ts"),
@@ -136,11 +134,11 @@ function parseCommandLine(argv) {
  * A cached OSM read, sharing the dev server's cache keys so the two warm each
  * other. Freshness is the cache's own rule; a stale entry is simply re-read.
  */
-async function cachedFeatures(key, url) {
+async function cachedFeatures(key, url, build = osmToBuildings) {
   const cached = await readCachedTile(key);
   if (cached && isFresh(cached)) return cached.data;
   const parsed = JSON.parse(await fetchUpstream(url));
-  return (await writeCachedTile(key, osmToBuildings(parsed))).data;
+  return (await writeCachedTile(key, build(parsed))).data;
 }
 
 function osmTile(tile) {
@@ -150,6 +148,9 @@ function osmTile(tile) {
   return cachedFeatures(
     [OSM_TILE_SCHEMA, String(tile.z), String(tile.x), String(tile.y)],
     `${OSM_API}/api/0.6/map.json?bbox=${bbox}`,
+    // The app's tile carries mapped trees and woods beside the buildings, so
+    // a tile written here must too, or trees mode would read it as having none.
+    osmToTile,
   );
 }
 
@@ -164,7 +165,9 @@ function osmElement(id) {
 function mergeCollections(collections) {
   const features = new Map();
   for (const collection of collections) {
-    for (const feature of collection.features) features.set(feature.properties.id, feature);
+    for (const feature of collection.features) {
+      if (!isTreeContext(feature)) features.set(feature.properties.id, feature);
+    }
   }
   return { type: "FeatureCollection", features: [...features.values()] };
 }
@@ -217,36 +220,6 @@ async function cloudFor(building) {
   const bounds = cloudBounds(building);
   const tiles = await Promise.all(tilesForBounds(bounds).map(loadTile));
   return mergeTiles(tiles.flat(), bounds);
-}
-
-// ---------------------------------------------------------------------- LOD1
-
-/**
- * Stockholm's LOD1 blocks for a building, from the tiles `import-lod1.mjs`
- * writes. They are the second opinion on the heights — laser-derived too, but
- * measured by the city rather than here — and they say nothing about the roof
- * shape, which is the tag with no other source.
- */
-async function lod1For(building) {
-  const collections = await Promise.all(
-    lod1TilesFor(building).map(async (tile) => {
-      const file = localTilePath("lod1", tile, ".json");
-      try {
-        return JSON.parse(await readFile(file, "utf8"));
-      } catch {
-        // Outside the imported area, or a tile with no blocks.
-        return { type: "FeatureCollection", features: [] };
-      }
-    }),
-  );
-  const match = matchLod1(building, collections);
-  if (!match) return null;
-  const advice = suggestionsFor(building, match, {});
-  return {
-    values: Object.fromEntries(advice.map((suggestion) => [suggestion.key, suggestion.value])),
-    coverage: match.coverage,
-    confident: match.confident,
-  };
 }
 
 // ------------------------------------------------------------------ measuring
@@ -321,12 +294,6 @@ async function measureBuilding(group, options) {
   result.groundMethod = scene.groundMethod;
   result.surveyBiases = scene.surveyBiases;
   result.requested = group.requested;
-  // LOD1 describes whole blocks, so only the outline has a second opinion.
-  const lod1 = await lod1For(group.building);
-  result.lod1 = lod1?.values ?? {};
-  result.lod1Note = lod1
-    ? `LOD1 covers ${Math.round(lod1.coverage * 100)}%${lod1.confident ? "" : ", block is bigger than this building"}`
-    : "no LOD1 block";
   result.parts = options.parts ? group.parts.map((part) => measure(grid, part)) : [];
   if (options.png) {
     // The same three-channel picture the map's Surface mode draws: hue is the
@@ -393,8 +360,7 @@ function printMeasurement(result, indent, requested) {
   if (result.points !== undefined) {
     console.log(
       `${pad}  ${result.points.toLocaleString()} pts · ${result.source} · ${result.cells} cells · ` +
-        `ground ${result.ground.toFixed(1)} m (${result.groundMethod})${result.confident ? "" : " · thin coverage"} · ` +
-        result.lod1Note,
+        `ground ${result.ground.toFixed(1)} m (${result.groundMethod})${result.confident ? "" : " · thin coverage"}`,
     );
   }
   if (result.cells === 0) {
@@ -411,14 +377,12 @@ function printMeasurement(result, indent, requested) {
   }
   for (const key of KEYS) {
     const laser = result.laser[key];
-    const lod1 = result.lod1?.[key];
     const osm = result.osm[key];
-    if (laser === undefined && lod1 === undefined && osm === undefined) continue;
+    if (laser === undefined && osm === undefined) continue;
     const row = [
       `${key.padEnd(12)}`,
       `osm ${String(osm ?? "—")}`.padEnd(14),
-      reading("laser", key, laser, osm).padEnd(24),
-      result.lod1 ? reading("lod1", key, lod1, osm) : "",
+      reading("laser", key, laser, osm),
     ];
     console.log(`${pad}  ${row.join("").trimEnd()}`);
   }
@@ -446,12 +410,10 @@ function summarise(results) {
     for (const key of ["height", "roof:height"]) {
       const osm = parseMetres(result.osm[key]);
       if (osm === undefined) continue;
-      for (const source of ["laser", "lod1"]) {
-        const value = parseMetres(result[source]?.[key]);
-        if (value === undefined) continue;
-        const label = `${key} ${source}`;
-        errors.set(label, [...(errors.get(label) ?? []), value - osm]);
-      }
+      const value = parseMetres(result.laser[key]);
+      if (value === undefined) continue;
+      const label = `${key} laser`;
+      errors.set(label, [...(errors.get(label) ?? []), value - osm]);
     }
     const osmShape = result.osm["roof:shape"];
     if (!osmShape) continue;
@@ -465,10 +427,8 @@ function summarise(results) {
 
   console.log("\nagainst the OSM tags:");
   for (const key of ["height", "roof:height"]) {
-    for (const source of ["laser", "lod1"]) {
-      const deltas = errors.get(`${key} ${source}`);
-      if (deltas?.length) console.log(errorLine(`${key} ${source}`, deltas));
-    }
+    const deltas = errors.get(`${key} laser`);
+    if (deltas?.length) console.log(errorLine(`${key} laser`, deltas));
   }
   if (shapeTotal > 0) {
     console.log(`  roof:shape laser   ${correct}/${shapeTotal} correct`);

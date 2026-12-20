@@ -3,7 +3,7 @@
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 import { FiAlertCircle, FiCrosshair, FiEdit2, FiPlusCircle, FiXCircle } from "react-icons/fi";
 import { TbArrowsHorizontal, TbCompass } from "react-icons/tb";
-import type { Suggestion } from "@/lib/lod1";
+import type { Suggestion } from "@/lib/roof-advice";
 import type { RoofReading } from "@/lib/roof-advice";
 import { parseMeters } from "@/lib/osm/parse";
 import { ROOF_SHAPES } from "@/lib/part-tags";
@@ -38,8 +38,8 @@ function editableLabel(key: string): string | null {
 }
 
 /**
- * The tag table: OSM tags, pending edits, and LOD1 advice in one list. A row
- * can be advised (apply the LOD1 value), edited (highlighted, revertable), or
+ * The tag table: OSM tags, pending edits, and laser advice in one list. A row
+ * can be advised (apply the measured value), edited (highlighted, revertable), or
  * plain.
  */
 

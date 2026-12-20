@@ -26,11 +26,12 @@ dragging changes only the imagery's geographic offset. The chosen offset remains
 map pan, zoom and bearing changes and survives toggling Photos for the current session. MapLibre
 raster layers have no per-layer translation, so imagery renders in a separate non-interactive map
 beneath the editing map; its camera follows the editing camera plus the stored Mercator offset.
-With a building selected, a mutually exclusive "LiDAR" toggle replaces the basemap with the same
-merged point cloud used by the 3D view while retaining the building and part boundaries. The map
+A mutually exclusive "LiDAR" toggle replaces the basemap with the laser point cloud while retaining
+the building and part boundaries: the same merged cloud the 3D view uses when a building is
+selected, and the scan for the whole view when none is. The map
 layer is strictly top-down: it projects longitude and latitude into Web Mercator XY, discards survey
-height for positioning, and remains under the editor overlays. Closing the selection exits LiDAR
-mode because its point set is defined by the selected parent building.
+height for positioning, and remains under the editor overlays. Closing the selection keeps LiDAR
+on and falls back to the view-wide scan ([ADR 0022](../../adr/0022-lidar-underlay-reads-the-view.md)).
 
 On mobile, the map has no building-colors legend, editing toolbar, pending-change count, or
 Map/Photos/LiDAR selector. Selecting a building splits the viewport horizontally: the map occupies
@@ -82,8 +83,7 @@ At live-OSM zoom, parts are independent selection targets. When a part and its p
 the click point, the part wins as the more specific entity. The map highlights only that part and
 the inspector shows and edits the part's own OSM id and tags. The selection still carries its
 parent building and sibling parts: the parent supplies the shared level height, the complete
-building stays visible as 3D context, and the camera frames the selected part. LOD1 advice is not
-offered for parts because the source describes whole building blocks. The sidebar has no separate
+building stays visible as 3D context, and the camera frames the selected part. The sidebar has no separate
 building/part header or panel-level close/revert toolbar: the first inspector row shows the selected
 feature id. For a part, the `building:part` row includes a parent control which switches selection
 to its loaded building outline without another network request.
@@ -143,7 +143,7 @@ axis through the
 previous node with a finite eligible boundary edge attracts within twelve screen pixels of the
 intersection itself. Such a snap preserves the boundary identity and shows both its cross and the
 parallel directional guides, allowing a Slice to finish or an Add part to attach there. Ordinary edge
-snaps, available LOD1 references, and unconstrained directional snaps follow in that order.
+snaps and unconstrained directional snaps follow in that order.
 Directional snaps show two short parallel violet lines around the endpoint, aligned with the segment.
 The preview and click use the same resolver. A transient segment connects the last placed node to
 the snapped endpoint or raw cursor on every pointer move, including while Shift is held. The cursor
@@ -311,10 +311,7 @@ must snap to an outer-ring edge or existing node, and the last node must snap to
 on the same outline. Edge snaps use the same 12-pixel tolerance as Slice
 and exact nodes take priority within nine pixels. A click honors the visible snap preview when it is
 still under the pointer; it must not discard that preview and independently classify the click as
-inside. When the matched LOD1 outline is visible, its vertices are additional nine-pixel snap targets
-for the helper gizmo and intermediate exterior nodes. OSM boundary snaps retain priority, and LOD1
-vertices cannot satisfy the required first or last attachment to the selected OSM outline. Hiding
-LOD1 removes those helper targets. Intermediate clicks are not rejected by a separate
+inside. Intermediate clicks are not rejected by a separate
 point-in-polygon approximation. The completed boolean operation below is the single authority for
 whether the path stayed outside, which avoids false rejections on edited outlines and at
 coordinate-grid rounding boundaries.
@@ -357,34 +354,11 @@ parent, participate in selection and 3D rendering immediately, and share snapped
 modified outline in the upload plan. A disconnected point-touch, an overlapping addition, or a loop
 that crosses back through the building is rejected without changing any pending state.
 
-## LOD1 advice and local edits
-
-This section describes the development build. Production builds disable LOD1 completely: they do
-not fetch it, render its outline, show its toggle or advice, or serve its tile data.
-
-Stockholm LOD1 (see ADR 0003) is matched to the selected building by greatest area overlap,
-requiring at least 40% of the OSM footprint to be covered. Coverage is computed **both ways**:
-when the OSM building accounts for less than half the LOD1 block, the block is generalized over
-several buildings and its heights are not about this building — advice is then marked
-unreliable rather than hidden, because the mapper decides.
-
-The matched generalized LOD1 footprint is drawn as a light-gray map outline beneath the selected
-OSM outline. It appears by default for an outline selection and shares the advice panel's exact
-best-overlap match. A top-map **LOD1** toggle hides or restores it; the control is unavailable when
-there is no match or a building part is selected. While the outline is visible, dragging an OSM
-footprint node within nine screen pixels of a LOD1 vertex snaps the destination to that vertex,
-rounded only to OSM's seven-decimal coordinate grid. Hiding LOD1 disables that snap target. If the
-dragged OSM node is shared, every loaded footprint which owns it still moves to the snapped position.
-
-Suggested tags: `height` (ridge minus ground), `roof:height` (ridge minus eaves, dropped when
-taller than half the building, which indicates a merged block), and `building:levels` estimated
-from the facade height at the building's own level height.
-
 ## Laser roof advice
 
 The selected building's point cloud is rasterized into the half-metre surface grid and read for
 `height`, `roof:height` and `roof:shape` — for the outline and for **each `building:part`
-separately**, which LOD1 cannot do ([ADR 0007](../../adr/0007-laser-roof-advice.md)). The raster is
+separately** ([ADR 0007](../../adr/0007-laser-roof-advice.md)). The raster is
 built from the whole building whichever element is selected, so a part is measured in the same frame
 as its neighbours.
 
@@ -423,9 +397,9 @@ around the reading, and with no condition on the roof already fitting. It never 
 which names the ridge a percentile of raw maxima reads directly, nor the shape. ADR 0007 records the
 measurements behind each of those.
 
-LOD1 keeps precedence for any tag it has a confident opinion on; the laser fills in the rest —
-`roof:shape` always, every `building:part`, and any building whose LOD1 block spans several
-structures. Each suggestion names its source in the tooltip.
+The laser is the only source of advice. Stockholm's LOD1 model, which once took precedence where it
+had a confident value and also estimated `building:levels`, was removed
+([ADR 0021](../../adr/0021-lod1-is-removed.md)); no level count is suggested now.
 
 The whole pending change set is local only and persists in IndexedDB, so a reload keeps it: tag
 overrides keyed per OSM element, footprint overrides and drawn parts under their own store. Both
@@ -714,8 +688,13 @@ with only a weak directional bias. The distinction matters when reading the clou
 "stripe" in Skog data is an artefact of the file layout, not of the flight.
 
 The basemap, the imagery and the point cloud are three positions of one **Map / Photos / LiDAR**
-switch rather than independent toggles, because each replaces the one below it; `LiDAR` is
-unavailable without a selection. Whatever the chosen underlay needs sits on a second toolbar row
+switch rather than independent toggles, because each replaces the one below it. `LiDAR` needs no
+selection: with a building selected it shows that building's cloud, and with none, or in Trees
+mode, it shows the scan for whatever is on screen, read again when a movement settles. That
+view-wide read is limited to 9 z16 tiles, because a dense city tile holds over a million points;
+past that the toolbar asks to zoom in, and it says so where no survey covers the view. Only
+**Color** and **Height** are offered there, since Normal and Diff are measured against one
+building. Whatever the chosen underlay needs sits on a second toolbar row
 rather than beside the switch, so the switch keeps its place as its options come and go: `Photos`
 puts the four-way alignment button there, and `LiDAR` a **Color / Height / Normal / Diff** selector plus a
 **Lines** checkbox, which draws the links between consecutively recorded points; it starts off, so
@@ -723,13 +702,13 @@ the mode opens on the bare dots. A colouring that needs controls of its own gets
 that one rather than crowding the selector: the height band is the only one so far.
 
 The whole view is in the URL hash alongside the selection, as `&`-separated segments — for example
-`#way/42764754&normals&lines=1&lod1=0`. The segment that parses as an OSM reference is the
+`#way/42764754&normals&lines=1`. The segment that parses as an OSM reference is the
 selection; `photos`, `lidar`, `height`, `normals` and `diff` name the underlay together with its
 colouring,
-since those read as one choice; `lines=1` and `lod1=0` carry the two toggles away from their
-defaults. Only non-defaults are written, so an ordinary link stays `#way/42764754`. A LiDAR mode is
-honoured only when the hash also names an element, so a cloud is never shown for a building that
-will never arrive.
+since those read as one choice; `lines=1` carries the Lines toggle away from its
+default. Only non-defaults are written, so an ordinary link stays `#way/42764754`. `normals` and
+`diff` are honoured only when the hash also names an element; without one they open the plain
+point cloud.
 
 The view is applied after mount rather than as initial state, because the server never sees the hash
 and rendering it directly would not match what was sent — but it is _read_ during render, into a ref,
@@ -895,7 +874,7 @@ terrain datum. The same correction applies to its roofs, preserving measured hei
 without ground returns shares another available correction; if none has one, published levels are
 shown without correction. Vendor-flagged noise (LAS classes 7 and 18) is dropped.
 
-The inspector's LOD1 strip carries the cloud's status after the LOD1 sentence: `laser: reading…`
+The strip under the inspector's feature row carries the cloud's status: `laser: reading…`
 while tiles are being read, `laser: 345,031 pts · Laserdata Skog` once they are, and
 `laser: no points` where no survey covers the building. It is keyed to the building it
 describes, so a selection whose lookup is still in flight shows nothing rather than the previous
@@ -949,8 +928,7 @@ Every pair of footprint edges incident to the dragged coordinate also supplies a
 constraint, including distinct pairs from shared nodes used by several loaded rings. In screen-space,
 the valid positions form the circle whose diameter joins the two fixed neighboring vertices; the
 closest point on that circle is offered when it lies within ten pixels of the pointer. Existing node
-snaps retain priority. A right-angle candidate competes with an edge candidate by distance, and LOD1
-is considered only when neither geometry candidate applies. While the perpendicular snap is active,
+snaps retain priority. A right-angle candidate competes with an edge candidate by distance. While the perpendicular snap is active,
 a white-cased purple square gizmo is centered directly over the dragged node, aligned to its two
 incident edges, and rendered above the node handle. It disappears immediately when another snap
 wins, the pointer leaves tolerance, the drag commits, or the drag is cancelled. The released
@@ -1028,7 +1006,7 @@ shared-node drag and creates nothing, so a click at an existing node can never s
 Clicking another visible building outline or part away from the selected target's nodes and edges
 selects it and retargets Add node without leaving the mode. Clicking the map background is inert and
 cannot accidentally clear the current selection. Existing and newly inserted nodes use the normal
-visible-boundary, right-angle and LOD1 snap behavior while dragging. Escape belongs to a drag in
+visible-boundary and right-angle snap behavior while dragging. Escape belongs to a drag in
 flight first, abandoning it and discarding the node it had just inserted; with no drag running it
 exits the mode. Leaving the mode while a drag is somehow still live has the effect cleanup discard
 the uncommitted preview and restore map panning.
@@ -1089,12 +1067,11 @@ The map has two zoom-dependent states (see [ADR 0001](../../adr/0001-live-osm-da
 - **Live OSM API** — everything editable, at map zoom z >= 15.5, using fixed-grid z16 tiles and always through the cached proxy required by [ADR 0002](../../adr/0002-cached-rate-limited-osm-proxy.md).
 
 Local development reference datasets sit beside them, imported to the same z16 grid and served from
-disk: Stockholm LOD1 blocks ([ADR 0003](../../adr/0003-lod1-as-advice-not-import.md)), the 2023 Stockholm
+disk: the 2023 Stockholm
 laser point cloud ([ADR 0004](../../adr/0004-laser-point-cloud-as-raw-evidence.md)), and bounded
 imports from ICGC LiDAR Territorial ([ADR 0008](../../adr/0008-icgc-lidar-is-imported.md)). None is
 ever an edit target. IGN LiDAR HD is streamed on demand through the public kilometre-tile index and
-COPC files ([ADR 0009](../../adr/0009-ign-lidar-hd-read-on-demand.md)). Production excludes LOD1
-while retaining the licensed laser sources.
+COPC files ([ADR 0009](../../adr/0009-ign-lidar-hd-read-on-demand.md)).
 
 A multipolygon relation is bigger than a tile more often than it looks: Palais de Chaillot
 (relation/6826569) is two detached wings 200 m apart, so the tile grid cuts between them. Each tile

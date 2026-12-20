@@ -3,7 +3,7 @@ import { parseOsmRef } from "./osm/ref";
 
 /**
  * The URL hash carries both what is selected and how the map is being looked
- * at, as `&`-separated segments: `#way/42764754&surface&lines=1&lod1=0`.
+ * at, as `&`-separated segments: `#way/42764754&surface&lines=1`.
  *
  * The selection is the segment that parses as an OSM reference; everything else
  * describes the view. Only settings that differ from the defaults are written,
@@ -32,11 +32,9 @@ export interface ViewHash {
   mode: ViewMode;
   /** Draw the links between consecutively recorded points. */
   lines: boolean;
-  /** Draw the matched LOD1 outline. */
-  lod1: boolean;
 }
 
-export const DEFAULT_VIEW: ViewHash = { mode: "map", lines: false, lod1: true };
+export const DEFAULT_VIEW: ViewHash = { mode: "map", lines: false };
 
 function segmentsOf(hash: string): string[] {
   return hash.replace(/^#/, "").split("&").filter(Boolean);
@@ -56,19 +54,19 @@ export function parseView(hash: string): ViewHash {
       segments.map((segment) => LEGACY_VIEW_MODES[segment]).find(Boolean) ??
       DEFAULT_VIEW.mode,
     lines: segments.includes("lines=1") ? true : DEFAULT_VIEW.lines,
-    lod1: segments.includes("lod1=0") ? false : DEFAULT_VIEW.lod1,
   };
 }
 
 /**
- * The view a hash asks for, reduced to what can actually be shown. A LiDAR
- * colouring needs a building to read, so a hash that names no element falls
- * back to the plain map rather than opening an empty cloud whose own switch is
- * disabled.
+ * The view a hash asks for, reduced to what can actually be shown. Normal and
+ * Diff are measured against one building, so a hash that names no element
+ * opens the plain point cloud instead.
  */
 export function effectiveView(hash: string): ViewHash {
   const view = parseView(hash);
-  if (viewState(view.mode).lidar && !hashRef(hash)) return { ...view, mode: "map" };
+  if ((view.mode === "surface" || view.mode === "diff") && !hashRef(hash)) {
+    return { ...view, mode: "lidar" };
+  }
   return view;
 }
 
@@ -77,7 +75,6 @@ export function buildHash(ref: string, view: ViewHash): string {
   const segments = [ref];
   if (view.mode !== DEFAULT_VIEW.mode) segments.push(view.mode);
   if (view.lines !== DEFAULT_VIEW.lines) segments.push(view.lines ? "lines=1" : "lines=0");
-  if (view.lod1 !== DEFAULT_VIEW.lod1) segments.push(view.lod1 ? "lod1=1" : "lod1=0");
   return segments.filter(Boolean).join("&");
 }
 

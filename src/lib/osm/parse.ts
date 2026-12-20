@@ -1,4 +1,4 @@
-import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 import type { BuildingProperties, LngLat } from "../buildings";
 import { pointInRing, ringCenter } from "../geometry";
 import { type RelationMemberWay, relationMemberWays } from "./member-way";
@@ -358,4 +358,105 @@ export function osmToBuildings(response: OsmMapResponse): FeatureCollection {
   }
 
   return { type: "FeatureCollection", features };
+}
+
+/** How a tree is drawn: a conifer, a palm, or anything else. */
+export type TreeLeaf = "broad" | "needle" | "palm";
+
+/** Genera that settle the leaf when `leaf_type` is not tagged. */
+const NEEDLE_GENERA = new Set([
+  "abies",
+  "cedrus",
+  "cupressus",
+  "juniperus",
+  "larix",
+  "picea",
+  "pinus",
+  "pseudotsuga",
+  "taxus",
+  "thuja",
+]);
+const PALM_GENERA = new Set(["chamaerops", "phoenix", "trachycarpus", "washingtonia"]);
+
+function leafOf(tags: OsmTags): TreeLeaf {
+  const leaf = tags.leaf_type;
+  if (leaf === "needleleaved") return "needle";
+  if (leaf === "palm") return "palm";
+  if (leaf) return "broad";
+  const genus = (tags.genus ?? tags.species ?? "").trim().split(/\s+/)[0].toLowerCase();
+  if (NEEDLE_GENERA.has(genus)) return "needle";
+  if (PALM_GENERA.has(genus)) return "palm";
+  return "broad";
+}
+
+const isWood = (tags: OsmTags) => tags.natural === "wood" || tags.landuse === "forest";
+
+/**
+ * What the map already says about trees, from the same `/map.json` response the
+ * buildings come from: every `natural=tree` node as a point with `role: "tree"`,
+ * and every wood or forest as a polygon with `role: "wood"`. A wood mapped as a
+ * relation is kept only when the members inside this response close its rings;
+ * a forest reaching far past the tile is therefore missing here.
+ */
+/** Tile features that are not buildings: what the map says about trees. */
+export const isTreeContext = (feature: Feature): boolean =>
+  feature.properties?.role === "tree" || feature.properties?.role === "wood";
+
+/**
+ * What one cached OSM tile holds: its buildings, then its tree context. Every
+ * writer of the tile cache builds the body here, so no reader finds a tile
+ * that silently lacks the trees.
+ */
+export function osmToTile(response: OsmMapResponse): FeatureCollection {
+  const buildings = osmToBuildings(response);
+  return { ...buildings, features: [...buildings.features, ...osmToTreeContext(response)] };
+}
+
+export function osmToTreeContext(response: OsmMapResponse): Feature<Point | Polygon>[] {
+  const nodes = new Map<number, OsmNode>();
+  const ways = new Map<number, OsmWay>();
+  for (const element of response.elements) {
+    if (element.type === "node") nodes.set(element.id, element);
+    else if (element.type === "way") ways.set(element.id, element);
+  }
+  const features: Feature<Point | Polygon>[] = [];
+  const wood = (id: string, outer: LngLat[], holes: LngLat[][]) =>
+    features.push({
+      type: "Feature",
+      geometry: { type: "Polygon", coordinates: [outer, ...holes] },
+      properties: { id, role: "wood" },
+    });
+
+  for (const element of response.elements) {
+    const tags = element.tags ?? {};
+    if (element.type === "node") {
+      if (tags.natural !== "tree") continue;
+      features.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [element.lon, element.lat] },
+        properties: { id: `node/${element.id}`, role: "tree", leaf: leafOf(tags) },
+      });
+    } else if (element.type === "way") {
+      const ring = isWood(tags) ? ringOf(element, nodes) : null;
+      if (ring) wood(`way/${element.id}`, ring, []);
+    } else if (isWood(tags) && tags.type === "multipolygon") {
+      const segments = (inner: boolean) =>
+        element.members
+          .filter((member) => member.type === "way" && (member.role === "inner") === inner)
+          .map((member) => ways.get(member.ref)?.nodes.map((id) => nodes.get(id)))
+          .filter((points): points is OsmNode[] => points !== undefined && points.every(Boolean))
+          .map((points) => points.map((node): LngLat => [node.lon, node.lat]))
+          .filter((points) => points.length >= 2);
+      const outers = assembleRings(segments(false));
+      const inners = assembleRings(segments(true));
+      outers.forEach((outer, index) =>
+        wood(
+          `relation/${element.id}/${index}`,
+          outer,
+          inners.filter((inner) => pointInRing(ringCenter(inner), outer)),
+        ),
+      );
+    }
+  }
+  return features;
 }

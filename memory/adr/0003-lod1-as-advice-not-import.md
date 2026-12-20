@@ -1,6 +1,6 @@
 # ADR 0003 - LOD1 is advice, never an import
 
-Status: Draft (2026-08-19)
+Status: Superseded by [ADR 0021](0021-lod1-is-removed.md) (2026-12-19)
 
 Records how Stockholm's LOD1 building model is used: as per-building suggestions a mapper accepts one at a time, not as a bulk import.
 

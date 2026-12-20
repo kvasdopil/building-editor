@@ -1,0 +1,42 @@
+# ADR 0022 - The LiDAR underlay reads the scan for the view
+
+Status: Draft (2026-12-20)
+
+Records that laser tiles are no longer read only around a selected building.
+
+Related documents:
+
+- [ADR 0004 - Laser point cloud as raw evidence](0004-laser-point-cloud-as-raw-evidence.md): The
+  cloud drawn around the selected building. Still true with a selection.
+- [ADR 0005 - National laser data read on demand](0005-national-laser-data-read-on-demand.md): The
+  upstream reads this adds to.
+- [Building Explorer spec](../spec/domain/building-explorer.md): The underlay's behaviour.
+
+## Context
+
+The LiDAR underlay showed one building's cloud and was disabled without a selection. Trees mode
+has no selection, and comparing proposed trees with the points they were found in needs the scan
+for whatever is on screen.
+
+## Decision
+
+- With LiDAR on and no building selected, in either mode, the map reads the laser tiles covering
+  the view through the same `fetchLidarBounds` the 3D view uses, again each time a movement
+  settles, and aborts the read it replaces.
+- A view touching more than 9 z16 tiles is not read; the toolbar asks to zoom in. The view is
+  sized arithmetically (`tileCountForBounds`), never by listing its tiles.
+- Only Color and Height are offered there. Normal and Diff stay tied to a selected building.
+- With a selection the underlay is unchanged.
+
+## Why
+
+- Nine tiles is about a square kilometre: enough for a street scene, and bounded where a dense
+  city tile holds over a million points and the decoded-tile cache holds four million.
+- The tiles are the ones the 3D view and the tree search already read and cache, so the common
+  case adds no upstream request.
+
+## Consequences
+
+- Panning with LiDAR on can read up to nine tiles per settle from each survey route, where a
+  selection read the tiles of one building. Each is cached after its first read.
+- A hash of `#lidar` or `#height` with no element now opens the point cloud.

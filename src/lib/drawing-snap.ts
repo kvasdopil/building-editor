@@ -47,7 +47,6 @@ export function resolveDrawingSnap(
   nodes: LngLat[],
   building: BuildingElement | undefined,
   boundary: BoundarySnap | null,
-  reference: BoundarySnap | null,
   disabled: boolean,
   groups: BoundaryGroup[] = [],
 ): DrawingSnap | null {
@@ -56,7 +55,7 @@ export function resolveDrawingSnap(
   if (boundary?.kind === "node") return boundary;
   const direction = building && dominantSide(map, building);
   const anchor = nodes.at(-1);
-  if (!direction || !anchor) return boundary ?? reference;
+  if (!direction || !anchor) return boundary;
   const origin = map.project(anchor);
   let result: OrthogonalSnap | null = null;
   let intersection: BoundarySnap | null = null;
@@ -121,7 +120,7 @@ export function resolveDrawingSnap(
         guides: guidesAt(x, y),
       };
   }
-  return intersection ?? boundary ?? reference ?? result;
+  return intersection ?? boundary ?? result;
 }
 
 /** Re-evaluate a stationary pointer immediately when Shift changes. */

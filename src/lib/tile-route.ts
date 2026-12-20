@@ -3,8 +3,8 @@ import { parseTileParams, type TileId } from "./osm/tiles";
 
 /**
  * Wraps a `[z]/[x]/[y]` route handler with grid validation. Refusing off-grid
- * requests is what keeps the cache key space bounded (ADR 0002), and both the
- * OSM and LOD1 tile routes need exactly the same check.
+ * requests is what keeps the cache key space bounded (ADR 0002), and every
+ * tile route needs exactly the same check.
  */
 export function tileRoute(
   handler: (tile: TileId, options: { fresh: boolean }) => Promise<Response> | Response,

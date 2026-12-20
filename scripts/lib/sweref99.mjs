@@ -1,7 +1,6 @@
 /**
- * SWEREF 99 18 00 (EPSG:3011) -> WGS84. Stockholm publishes both its LOD1
- * building models and its laser point clouds in this projection, so both
- * importers need the same inverse.
+ * SWEREF 99 18 00 (EPSG:3011) -> WGS84. Stockholm publishes its laser point
+ * clouds in this projection.
  */
 
 /**
