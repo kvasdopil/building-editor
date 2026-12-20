@@ -211,9 +211,32 @@ test("a LiDAR link opens without a building, but Normal and Diff need one", () =
   assert.equal(effectiveView("#height").mode, "lidar");
   assert.equal(effectiveView("#diff").mode, "lidar");
   assert.equal(effectiveView("#way/1&diff").mode, "diff");
+  // Height above the terrain needs no building either.
+  assert.equal(effectiveView("#ground").mode, "ground");
   // A link from when LiDAR could draw lines still opens, the segment ignored.
   assert.equal(effectiveView("#way/1&surface&lines=1").mode, "surface");
   assert.equal(hashRef("#way/1&surface&lines=1"), "way/1");
   // A link from before LOD1 was removed still opens.
   assert.equal(effectiveView("#way/1&lod1=0").mode, "map");
+});
+
+test("terrain is sampled at the zoom its tiles were read at", async () => {
+  const { terrainElevation } = await import("../../src/lib/terrain.ts");
+  const zoom = 16;
+  const tile = tileBounds({ z: zoom, x: 36062, y: 19281 });
+  // Elevation climbs one metre per pixel eastwards across the 512 px tile.
+  const elevations = Float32Array.from({ length: 512 * 512 }, (_, i) => i % 512);
+  const model = {
+    bounds: tile,
+    tiles: new Map([[`${zoom}/36062/19281`, { id: { z: zoom, x: 36062, y: 19281 }, elevations }]]),
+    referenceZ: Number.NaN,
+    zoom,
+  };
+  const lat = (tile[1] + tile[3]) / 2;
+  const quarter = terrainElevation(model, [tile[0] + (tile[2] - tile[0]) * 0.25, lat]);
+  const half = terrainElevation(model, [tile[0] + (tile[2] - tile[0]) * 0.5, lat]);
+  assert.ok(Math.abs(quarter - 127.5) < 0.01, `quarter ${quarter}`);
+  assert.ok(Math.abs(half - 255.5) < 0.01, `half ${half}`);
+  // Read as z13 the same tile key is not found, so nothing is sampled.
+  assert.equal(terrainElevation({ ...model, zoom: undefined }, [tile[0], lat]), null);
 });

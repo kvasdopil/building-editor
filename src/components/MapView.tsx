@@ -230,6 +230,13 @@ const LIDAR_COLOUR_MODES: {
     title: "Colour each point by height, violet lowest to red highest over the points in view",
   },
   {
+    mode: "ground",
+    label: "Ground",
+    title:
+      "Colour each point by its height above the Mapterhorn terrain under it, " +
+      "at the finest resolution published there",
+  },
+  {
     mode: "diff",
     label: "Diff",
     needsSelection: true,
@@ -1423,7 +1430,9 @@ export function MapView() {
   // The band is over the heights in view, so it waits for the view-wide scan to
   // have points: zoomed out or outside every survey there is nothing to band.
   const lidarHeightBandShown =
-    lidar && shownLidarColourMode === "height" && (selection !== null || lidarViewNote === null);
+    lidar &&
+    (shownLidarColourMode === "height" || shownLidarColourMode === "ground") &&
+    (selection !== null || lidarViewNote === null);
   /** A selector of one colouring is no choice, so it is shown only with a building. */
   const lidarColourChoice = lidar && lidarColourModes.length > 1;
   const underlayRowShown = photos || lidarColourChoice;
@@ -4465,54 +4474,93 @@ export function MapView() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  // The layer draws one cloud, chosen from two. Height and Ground read the scan
+  // for the whole view, selected building or not; Diff and Surface are measured
+  // against one building, so they draw the cloud its 3D viewer read. Where the
+  // view has no scan of its own — zoomed out past the tile limit, or still
+  // reading — a selected building's cloud stands in.
+  const lidarBuildingCloudRef = useRef<{ id: string; cloud: LidarCloud | null } | null>(null);
+  const lidarDifferencesRef = useRef<Float32Array | null>(null);
+  const lidarViewCloudRef = useRef<LidarCloud | null>(null);
+  const lidarPublishedRef = useRef<LidarCloud | null>(null);
+  const lidarOfBuilding = shownLidarColourMode === "diff" || shownLidarColourMode === "surface";
+  const lidarOfBuildingRef = useRef(lidarOfBuilding);
+  const publishLidarCloud = useCallback(() => {
+    const layer = lidarLayerRef.current;
+    if (!layer) return;
+    const building = lidarBuildingCloudRef.current?.cloud ?? null;
+    const cloud = lidarOfBuildingRef.current ? building : (lidarViewCloudRef.current ?? building);
+    // The same points again would cost a re-upload and the terrain under them.
+    if (cloud === lidarPublishedRef.current) return;
+    lidarPublishedRef.current = cloud;
+    if (cloud !== null && cloud === building) {
+      // The whole building's outline rides along for the grid mode's raster,
+      // whichever part is selected.
+      layer.setCloud(cloud, selectionRef.current?.building.polygons ?? []);
+      layer.setDifferences(lidarDifferencesRef.current);
+    } else {
+      layer.setCloud(cloud);
+    }
+  }, []);
+
   const onLidarDifferences = useCallback((buildingId: string, differences: Float32Array | null) => {
     if (selectionRef.current?.building.id !== buildingId) return;
-    lidarLayerRef.current?.setDifferences(differences);
+    lidarDifferencesRef.current = differences;
+    const building = lidarBuildingCloudRef.current?.cloud ?? null;
+    if (building !== null && lidarPublishedRef.current === building) {
+      lidarLayerRef.current?.setDifferences(differences);
+    }
   }, []);
 
-  // Identifies the cloud currently published to the map layer. A newly
-  // selected building can already have a cached cloud, which the child 3D
-  // viewer publishes before this component's selection effect runs.
-  const lidarCloudBuildingIdRef = useRef<string | null>(null);
-  const onLidarCloudChange = useCallback((buildingId: string, cloud: LidarCloud | null) => {
-    if (selectionRef.current?.building.id !== buildingId) return;
-    lidarCloudBuildingIdRef.current = buildingId;
-    // The whole building's outline rides along for the grid mode's raster,
-    // whichever part is selected.
-    lidarLayerRef.current?.setCloud(cloud, selectionRef.current?.building.polygons ?? []);
-  }, []);
+  const onLidarCloudChange = useCallback(
+    (buildingId: string, cloud: LidarCloud | null) => {
+      if (selectionRef.current?.building.id !== buildingId) return;
+      if (lidarBuildingCloudRef.current?.cloud !== cloud) lidarDifferencesRef.current = null;
+      lidarBuildingCloudRef.current = { id: buildingId, cloud };
+      publishLidarCloud();
+    },
+    [publishLidarCloud],
+  );
 
-  // A cloud belongs to the building that requested it. Clear it immediately
-  // on selection changes so an asynchronous 3D lookup cannot leave the
-  // previous building's points under the new footprint.
+  // A cloud belongs to the building that requested it. Drop it immediately on
+  // selection changes so an asynchronous 3D lookup cannot leave the previous
+  // building's points under the new footprint.
   useEffect(() => {
     // Keep a cloud that the newly selected building's 3D viewer has already
     // published from cache. React runs the child's effect before this parent
-    // effect, so an unconditional clear would make LiDAR disappear on the map
-    // while the same cached points remain visible in 3D.
-    if (lidarCloudBuildingIdRef.current !== selectionBuildingId) {
-      lidarCloudBuildingIdRef.current = null;
-      lidarLayerRef.current?.setCloud(null);
+    // effect, so an unconditional clear would lose it.
+    if (lidarBuildingCloudRef.current?.id !== selectionBuildingId) {
+      lidarBuildingCloudRef.current = null;
+      lidarDifferencesRef.current = null;
+      publishLidarCloud();
     }
     // A band chosen over one building's roof means nothing over the next one's.
     setLidarHeightWindow(null);
-  }, [selectionBuildingId]);
+  }, [publishLidarCloud, selectionBuildingId]);
 
-  // With no building selected the LiDAR view shows the scan for whatever is on
-  // screen, read again each time a movement settles.
+  useEffect(() => {
+    lidarOfBuildingRef.current = lidarOfBuilding;
+    publishLidarCloud();
+  }, [lidarOfBuilding, publishLidarCloud]);
+
+  // The LiDAR view shows the scan for whatever is on screen, read again each
+  // time a movement settles. The colourings tied to one building do not use it.
   useEffect(() => {
     const map = mapRef.current;
-    const layer = lidarLayerRef.current;
-    if (!map || !layer || !mapReady || !lidar || selectionBuildingId) return;
+    if (!map || !mapReady || !lidar || lidarOfBuilding) return;
     let controller: AbortController | null = null;
+    const show = (cloud: LidarCloud | null, note: string | null) => {
+      lidarViewCloudRef.current = cloud;
+      publishLidarCloud();
+      setLidarViewNote(note);
+    };
     const load = () => {
       controller?.abort();
       const view = map.getBounds();
       const bounds: Bounds = [view.getWest(), view.getSouth(), view.getEast(), view.getNorth()];
       if (tileCountForBounds(bounds) > LIDAR_VIEW_TILES) {
         controller = null;
-        layer.setCloud(null);
-        setLidarViewNote("Zoom in to see the laser scan.");
+        show(null, "Zoom in to see the laser scan.");
         return;
       }
       const request = new AbortController();
@@ -4520,8 +4568,7 @@ export function MapView() {
       setLidarViewNote("Reading the laser scan…");
       void fetchLidarBounds(bounds, request.signal, false).then((cloud) => {
         if (request.signal.aborted) return;
-        layer.setCloud(cloud);
-        setLidarViewNote(cloud ? null : "No laser scan covers this view.");
+        show(cloud, cloud ? null : "No laser scan covers this view.");
       });
     };
     load();
@@ -4529,9 +4576,10 @@ export function MapView() {
     return () => {
       controller?.abort();
       map.off("moveend", load);
-      layer.setCloud(null);
+      lidarViewCloudRef.current = null;
+      publishLidarCloud();
     };
-  }, [lidar, mapReady, selectionBuildingId]);
+  }, [lidar, lidarOfBuilding, mapReady, publishLidarCloud]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -4543,6 +4591,8 @@ export function MapView() {
 
   useEffect(() => {
     lidarLayerRef.current?.setColourMode(shownLidarColourMode);
+    // A band in metres above sea level means nothing in metres above the ground.
+    setLidarHeightWindow(null);
   }, [shownLidarColourMode, mapReady]);
 
   /**

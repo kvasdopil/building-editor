@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { MAPTERHORN_ZOOM } from "@/lib/terrain-config";
+import { MAPTERHORN_MAX_ZOOM, MAPTERHORN_ZOOM } from "@/lib/terrain-config";
 
 const MAPTERHORN_TILES = "https://tiles.mapterhorn.com";
 
@@ -9,7 +9,7 @@ function tileParams(params: { z: string; x: string; y: string }) {
   const y = Number.parseInt(params.y, 10);
   const limit = 2 ** z;
   if (
-    z !== MAPTERHORN_ZOOM ||
+    !(z >= MAPTERHORN_ZOOM && z <= MAPTERHORN_MAX_ZOOM) ||
     !Number.isInteger(x) ||
     !Number.isInteger(y) ||
     x < 0 ||
@@ -23,7 +23,9 @@ function tileParams(params: { z: string; x: string; y: string }) {
 }
 
 /**
- * Same-origin, fixed-grid access to Mapterhorn's public z13 Terrarium tiles.
+ * Same-origin access to Mapterhorn's public Terrarium tiles, from the z13 grid
+ * the 3D view uses down to the finest zoom published. A zoom a region does not
+ * have answers 404, passed through.
  * Keeping the browser on this route makes WebP decoding independent of the
  * upstream's CORS policy and gives the immutable elevation bytes a long cache.
  */
@@ -34,7 +36,7 @@ export async function GET(
   const tile = tileParams(await context.params);
   if (!tile) {
     return NextResponse.json(
-      { error: `Only valid z${MAPTERHORN_ZOOM} terrain tiles are served` },
+      { error: `Only valid z${MAPTERHORN_ZOOM}–z${MAPTERHORN_MAX_ZOOM} terrain tiles are served` },
       { status: 400 },
     );
   }
@@ -50,7 +52,7 @@ export async function GET(
       headers: {
         "content-type": upstream.headers.get("content-type") ?? "image/webp",
         "cache-control": "public, max-age=604800, stale-while-revalidate=2592000",
-        "x-terrain": "mapterhorn-z13",
+        "x-terrain": `mapterhorn-z${tile.z}`,
       },
     });
   } catch {
