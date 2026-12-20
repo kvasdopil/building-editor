@@ -2,12 +2,13 @@ import type { Feature, FeatureCollection, Point } from "geojson";
 import type { GeoJSONSource, LayerSpecification, Map as MaplibreMap, PointLike } from "maplibre-gl";
 import type { Footprint } from "../buildings";
 import { type Bounds, boundsOverlap, pointsBounds, toFootprints } from "../geometry";
-import { decodeTile } from "../lidar-format";
 import { MAX_TILES_PER_VIEW } from "../osm/client";
 import type { TreeLeaf } from "../osm/parse";
 import { metersBetween } from "../osm/precision";
 import { type TileId, tileBounds, tileKey, tilesInBounds } from "../osm/tiles";
-import { type DetectedTree, detectTrees, type MappedTree, type TreeConfidence } from "./detect";
+import type { DetectedTree, MappedTree, TreeConfidence } from "./detect";
+import { TreeDetector } from "./detector";
+import type { TileSearch } from "./search-tile";
 
 /**
  * The trees mode of the map, kept apart from the building editor: it owns one
@@ -232,19 +233,13 @@ function mappedTreeOf(feature: Feature): MappedTreeFeature | null {
   return { id, lon, lat, leaf: leaf === "needle" || leaf === "palm" ? leaf : "broad" };
 }
 
-interface TileResult {
-  trees: DetectedTree[];
-  /** False when the survey has no points here, so nothing could be searched. */
-  covered: boolean;
-}
-
 export class TreeMode {
   private enabled = false;
   private filter: TreeFilter = DEFAULT_TREE_FILTER;
   private buildings: Footprint[] = [];
   private woods: Footprint[] = [];
   private mapped: MappedTreeFeature[] = [];
-  private readonly results = new Map<string, TileResult>();
+  private readonly results = new Map<string, TileSearch>();
   private readonly running = new Set<string>();
   private readonly waiting: TileId[] = [];
   private readonly accepted = readAccepted();
@@ -256,6 +251,7 @@ export class TreeMode {
 
   private readonly map: MaplibreMap;
   private readonly minzoom: number;
+  private readonly detector = new TreeDetector();
   /** Whether the OSM tile has arrived: its buildings and trees shape the search. */
   private readonly hasOsmTile: (tile: TileId) => boolean;
   private readonly onChange: (state: TreeModeState) => void;
@@ -394,6 +390,7 @@ export class TreeMode {
   stop(): void {
     this.stopped = true;
     this.waiting.length = 0;
+    this.detector.stop();
   }
 
   private pump(): void {
@@ -417,21 +414,12 @@ export class TreeMode {
     }
   }
 
-  private async search(tile: TileId): Promise<TileResult | null> {
-    let buffer: ArrayBuffer;
-    try {
-      const response = await fetch(`/api/skog/tile/${tile.z}/${tile.x}/${tile.y}`);
-      if (!response.ok) return null;
-      buffer = await response.arrayBuffer();
-    } catch {
-      return null;
-    }
-    const raw = decodeTile(buffer);
-    if (!raw || raw.count === 0) return { trees: [], covered: false };
+  /** Search one tile in the detector's worker, with what the map says about it. */
+  private search(tile: TileId): Promise<TileSearch | null> {
     const bounds = tileBounds(tile);
     const [west, south, east, north] = bounds;
-    const trees = detectTrees({
-      tile: raw,
+    return this.detector.search({
+      url: `/api/skog/tile/${tile.z}/${tile.x}/${tile.y}`,
       bounds,
       buildings: this.buildings.filter((footprint) => overlaps(footprint, bounds)),
       woods: this.woods.filter((footprint) => overlaps(footprint, bounds)),
@@ -443,7 +431,6 @@ export class TreeMode {
           tree.lat <= north + 1e-4,
       ),
     });
-    return { trees, covered: true };
   }
 
   /** The tiles the current view would search: none below the live zoom. */

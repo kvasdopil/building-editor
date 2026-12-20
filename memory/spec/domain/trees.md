@@ -68,6 +68,9 @@ trees inside it are proposed like any other.
 
 Trees are searched one z16 tile at a time, for the tiles in view (at most 12, nearest the centre
 first, two at once), once that tile's OSM data has arrived. A tile is searched once per session.
+The read, the decoding and the search happen in a web worker, so the map does not stall while a
+tile is searched; where a worker cannot be started or fails, the search runs on the main thread
+instead.
 The points are the Laserdata Skog tile the 3D view reads (`/api/skog/tile`); where that survey has
 no points nothing is proposed and the panel says so. Other surveys are not searched.
 

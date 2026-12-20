@@ -54,5 +54,7 @@ thing as a mode of the map, anywhere the national scan reaches, without a precom
   in the live search; shape tests catch part of what they did.
 - A wood mapped as a relation larger than the tile is not known, so trees inside it are proposed.
 - A tile is searched with the buildings loaded at that moment and not again in the session.
-- The search blocks the main thread for its 0.1–0.2 s per tile; a worker is the next step if that
-  shows while panning.
+- The search runs in a web worker (`src/lib/trees/detect.worker.ts`), which also reads and decodes
+  the tile, so the map stays responsive; one worker serves the mode, so tiles are searched one
+  after another while up to two are being read. A worker that cannot start or fails is given up
+  and the search falls back to the main thread.
