@@ -2,7 +2,12 @@ import { useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import type { TreeLeaf } from "@/lib/osm/parse";
 import { treeTags } from "@/lib/trees/tree-changeset";
-import type { AcceptedTree, AcceptedTreePatch } from "@/lib/trees/tree-mode";
+import {
+  type AcceptedTree,
+  type AcceptedTreePatch,
+  MAX_TREE_CROWN_M,
+  MAX_TREE_HEIGHT_M,
+} from "@/lib/trees/tree-mode";
 import { HeightDragButton } from "./TagRows";
 
 const LEAF_OPTIONS: readonly { value: TreeLeaf | ""; label: string }[] = [
@@ -26,23 +31,29 @@ interface TreePropsProps {
   onClose: () => void;
 }
 
-/** What was typed as a length: a number of metres, nothing, or not a length yet. */
-function typedLength(text: string): number | "empty" | null {
+/**
+ * What was typed as a length: a number of metres up to `max`, nothing, or
+ * null for what is not a length the tree can take.
+ */
+function typedLength(text: string, max: number): number | "empty" | null {
   const trimmed = text.trim().replace(",", ".");
   if (trimmed === "") return "empty";
   const value = Number(trimmed);
-  return Number.isFinite(value) && value > 0 ? value : null;
+  return Number.isFinite(value) && value > 0 && value <= max ? value : null;
 }
 
 /** One length of the tree: a grip to drag it by half metres, and a field to type it. */
 function LengthRow({
   tagKey,
   value,
+  max,
   onChange,
   onCommit,
 }: {
   tagKey: "height" | "diameter_crown";
   value: number;
+  /** The most the length can be, metres. */
+  max: number;
   onChange: (value: number, save?: boolean) => void;
   onCommit: () => void;
 }) {
@@ -53,6 +64,9 @@ function LengthRow({
   // A pointer drag stores once, at its end; an arrow key on the grip has no
   // end, so it stores at once.
   const dragging = useRef(false);
+  // What is typed and cannot be taken stays in the field, marked, and the tree
+  // keeps the value it had.
+  const refused = draft !== null && typedLength(draft, max) === null;
   return (
     <li className="flex items-center gap-1.5">
       <HeightDragButton
@@ -76,14 +90,18 @@ function LengthRow({
         value={draft ?? text}
         placeholder="not written"
         aria-label={`${tagKey} in metres`}
+        aria-invalid={refused}
+        title={refused ? `A number of metres up to ${max}, or nothing` : undefined}
         onFocus={() => setDraft(text)}
         onBlur={() => setDraft(null)}
         onChange={(event) => {
           setDraft(event.target.value);
-          const typed = typedLength(event.target.value);
+          const typed = typedLength(event.target.value, max);
           if (typed !== null) onChange(typed === "empty" ? 0 : typed);
         }}
-        className="ml-auto w-20 rounded border border-slate-200 px-1.5 py-0.5 text-right text-xs tabular-nums"
+        className={`ml-auto w-20 rounded border px-1.5 py-0.5 text-right text-xs tabular-nums ${
+          refused ? "border-red-400 bg-red-50 text-red-700" : "border-slate-200"
+        }`}
       />
       <span className="text-[11px] text-slate-400">m</span>
     </li>
@@ -135,12 +153,14 @@ export function TreeProps({ tree, onChange, onCommit, onReturn, onClose }: TreeP
         <LengthRow
           tagKey="height"
           value={tree.height}
+          max={MAX_TREE_HEIGHT_M}
           onChange={(height, save) => onChange({ height }, save)}
           onCommit={onCommit}
         />
         <LengthRow
           tagKey="diameter_crown"
           value={tree.crown}
+          max={MAX_TREE_CROWN_M}
           onChange={(crown, save) => onChange({ crown }, save)}
           onCommit={onCommit}
         />

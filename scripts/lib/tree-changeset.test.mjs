@@ -163,4 +163,7 @@ test("a tree's properties change its kind and lengths, and nothing else", () => 
   assert.deepEqual([edited.leaf, edited.height, edited.crown], ["palm", 9.5, 0]);
   patchAcceptedTree(edited, { leaf: null });
   assert.equal(edited.leaf, undefined);
+  // A slip of the keyboard stops at the limit instead of reaching OSM.
+  patchAcceptedTree(edited, { height: 215, crown: 215 });
+  assert.deepEqual([edited.height, edited.crown], [60, 40]);
 });

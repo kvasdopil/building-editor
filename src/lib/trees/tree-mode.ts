@@ -162,11 +162,24 @@ export function applyBrush(
   return result;
 }
 
-/** Apply a change from the properties panel to an accepted tree, in place. */
+/**
+ * The most a tree's height and crown width can be set to, metres. They are
+ * there to stop a slip of the keyboard (215 for 21.5) from reaching OSM, so
+ * they sit above any tree this scan covers rather than at a likely one.
+ */
+export const MAX_TREE_HEIGHT_M = 60;
+export const MAX_TREE_CROWN_M = 40;
+
+const clampLength = (value: number, max: number) => Math.min(max, Math.max(0, value));
+
+/**
+ * Apply a change from the properties panel to an accepted tree, in place. A
+ * length is held between nothing and its limit.
+ */
 export function patchAcceptedTree(tree: AcceptedTree, patch: AcceptedTreePatch): void {
   if (patch.leaf !== undefined) tree.leaf = patch.leaf ?? undefined;
-  if (patch.height !== undefined) tree.height = Math.max(0, patch.height);
-  if (patch.crown !== undefined) tree.crown = Math.max(0, patch.crown);
+  if (patch.height !== undefined) tree.height = clampLength(patch.height, MAX_TREE_HEIGHT_M);
+  if (patch.crown !== undefined) tree.crown = clampLength(patch.crown, MAX_TREE_CROWN_M);
 }
 
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
@@ -231,7 +244,11 @@ function writeStored(storageKey: string, trees: Iterable<unknown>): void {
 }
 
 function readAccepted(): Map<string, AcceptedTree> {
-  return new Map(readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree).map((tree) => [tree.key, tree]));
+  const trees = readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree);
+  // A length stored before the limits existed is held to them too, so nothing
+  // over a limit can be uploaded.
+  for (const tree of trees) patchAcceptedTree(tree, { height: tree.height, crown: tree.crown });
+  return new Map(trees.map((tree) => [tree.key, tree]));
 }
 
 function writeAccepted(accepted: Map<string, AcceptedTree>): void {
