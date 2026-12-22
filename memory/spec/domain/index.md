@@ -11,4 +11,4 @@ Related documents:
 
 - [building-explorer.md](building-explorer.md) — Map + 3D building viewer: interaction spec, height rules, and the Overture-over-Overpass data decision. Read before changing selection or extrusion logic.
 - [osm-submission.md](osm-submission.md) — How pending changes become an OSM changeset (node identity, versions, multipolygon conversion) and every pre-upload check with its source rule. Read before changing changeset assembly or validation.
-- [trees.md](trees.md) — Trees mode: the Buildings / Trees switch, the marks, how unmapped trees are found in the laser scan, confidence, accepting a proposal, the brush and its kinds, and uploading accepted trees. Read before changing tree detection, the tree layer, tree tags or the tree upload.
+- [trees.md](trees.md) — Trees mode: the Buildings / Trees switch, the marks, how unmapped trees are found in the laser scan, confidence, accepting a proposal, the brush and its kinds, changing a tree's kind, height and crown width (accepted or already in OSM), and uploading accepted and changed trees. Read before changing tree detection, the tree layer, tree tags or the tree upload.

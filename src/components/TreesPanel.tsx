@@ -88,6 +88,8 @@ interface TreesPanelProps {
   brushRadius: number;
   onFilter: (filter: TreeFilter) => void;
   onClearAccepted: () => void;
+  /** Drop every pending change to a tree in OSM. */
+  onClearEdits: () => void;
   onBrush: (brush: boolean) => void;
   onBrushMode: (mode: TreeBrushMode) => void;
   onBrushRadius: (radius: number) => void;
@@ -117,6 +119,7 @@ export function TreesPanel({
   brushRadius,
   onFilter,
   onClearAccepted,
+  onClearEdits,
   onBrush,
   onBrushMode,
   onBrushRadius,
@@ -192,6 +195,14 @@ export function TreesPanel({
             <Mark shape="down" fill="#2f9e44" stroke="#7b2cbf" />
             <span>In OSM, changed</span>
             <span className="ml-auto tabular-nums">{state.edited}</span>
+            <button
+              type="button"
+              onClick={onClearEdits}
+              title="Discard every pending change to a tree in OpenStreetMap"
+              className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+            >
+              Clear
+            </button>
           </li>
         )}
         <li className="flex items-center gap-1.5">

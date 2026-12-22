@@ -76,6 +76,36 @@ export function editedTreeTags(
   return next;
 }
 
+/**
+ * A change without the fields that say what the tree already says. A field the
+ * user put back must not stay in the change: it would be written again over
+ * whatever somebody else sets that tag to before the upload.
+ */
+export function pruneTreeEdit<T extends TreeEdit>(tags: Record<string, string>, edit: T): T {
+  const next = { ...edit };
+  const now = mappedTreeValues(tags);
+  // "No kind" over a tree that shows none changes nothing: a `leaf_type` the
+  // panel does not offer reads as none, and is not to be removed by going
+  // back to "not set" after trying a kind.
+  if (next.leaf !== undefined && (next.leaf ?? undefined) === now.leaf) delete next.leaf;
+  if (next.height !== undefined && metres(next.height) === metres(now.height)) delete next.height;
+  if (next.crown !== undefined && metres(next.crown) === metres(now.crown)) delete next.crown;
+  return next;
+}
+
+/** Whether a change still names anything to change. */
+export const isEmptyTreeEdit = ({ leaf, height, crown }: TreeEdit) =>
+  leaf === undefined && height === undefined && crown === undefined;
+
+/**
+ * One changed tag as a review shows it, with what it replaces: `height: 12 → 14`,
+ * `height: 12 → removed`, or `height: 14` for a tag that was not there.
+ */
+export function describeTagChange(key: string, before: string | undefined, after: string): string {
+  const next = after === "" ? "removed" : after;
+  return before === undefined ? `${key}: ${next}` : `${key}: ${before} → ${next}`;
+}
+
 /** The tags that differ between two tag sets: the new value, or "" for one removed. */
 export function changedTreeTags(
   before: Record<string, string>,

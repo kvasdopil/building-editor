@@ -13,6 +13,7 @@ import {
   uploadedEdits,
   uploadedTrees,
 } from "@/lib/trees/tree-changeset";
+import { describeTagChange } from "@/lib/trees/tree-edit";
 import type { TreeUploadCandidates } from "@/lib/trees/tree-mode";
 import { Account, DEFAULT_SOURCE } from "./SubmitDialog";
 
@@ -20,13 +21,21 @@ interface TreeSubmitDialogProps {
   /** The accepted trees, sorted for upload. The dialog is mounted for one review of them. */
   candidates: TreeUploadCandidates;
   onClose: () => void;
+  /** The upload was refused and nothing was written, while it held changed trees. */
+  onRefused: () => void;
   /**
    * The trees that are in OSM now, with the node id each was given, and the
    * changed ones with the version each now has.
    */
   onUploaded: (
     trees: { key: string; nodeId: number }[],
-    edited: { id: string; version: number; tags: Record<string, string> }[],
+    edited: {
+      id: string;
+      version: number;
+      tags: Record<string, string>;
+      lon: number;
+      lat: number;
+    }[],
   ) => void;
 }
 
@@ -58,15 +67,16 @@ function summary(added: number, changed: number): string {
   return parts.length > 0 ? parts.join(" and ") : "no trees";
 }
 
-/** One change as the review lists it: `height=12`, or `height removed`. */
-const describeChange = ([key, value]: [string, string]) =>
-  value === "" ? `${key} removed` : `${key}=${value}`;
-
 /**
  * The review before accepted trees are uploaded: how many of each kind, the
  * account they will be attributed to, and the changeset's comment and source.
  */
-export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmitDialogProps) {
+export function TreeSubmitDialog({
+  candidates,
+  onClose,
+  onRefused,
+  onUploaded,
+}: TreeSubmitDialogProps) {
   const trees = candidates.ready;
   const auth = useOsmAuth();
   const changeset = useMemo(
@@ -86,7 +96,9 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
       .filter((part) => part !== null)
       .join("; "),
   );
-  const [source, setSource] = useState(DEFAULT_SOURCE);
+  // The laser scan is the source of new trees. A change to a tree in OSM comes
+  // from wherever the user got the value, which only they can say.
+  const [source, setSource] = useState(count > 0 ? DEFAULT_SOURCE : "");
   /** The real OSM asks twice: an upload there can be reverted, never unpublished. */
   const [confirming, setConfirming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -136,6 +148,7 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
       if (refused !== null) {
         // Our route said why, which it only does when nothing was written.
         setUploadError(refused);
+        if (changed > 0) onRefused();
       } else if (response.ok && isUploadResult(body)) {
         const created = uploadedTrees(changeset, body);
         const edited = uploadedEdits(changeset, body);
@@ -220,7 +233,10 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
                 <ul className="max-h-32 overflow-y-auto font-mono text-[11px] text-slate-600">
                   {candidates.edits.slice(0, changed).map((edit) => (
                     <li key={edit.id}>
-                      {edit.id}: {Object.entries(edit.changes).map(describeChange).join(", ")}
+                      {edit.id}:{" "}
+                      {Object.entries(edit.changes)
+                        .map(([key, value]) => describeTagChange(key, edit.before[key], value))
+                        .join(", ")}
                     </li>
                   ))}
                 </ul>
@@ -279,6 +295,8 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
             {uploadError && (
               <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
                 {uploadError}
+                {changed > 0 &&
+                  " Nothing was written. If a changed tree was edited by someone else since it was read, it is being read again now: close this review and submit again, or discard that change."}
               </p>
             )}
           </div>

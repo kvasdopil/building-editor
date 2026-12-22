@@ -38,17 +38,17 @@ Trees are read and drawn from the same zoom as live buildings (z15.5).
 Every tree is a small triangle, about 7 px at z15.5 growing to 14 px at z19. Each has an edge in a darker shade of its fill, so every kind reads the
 same size on the pale basemap.
 
-| Mark                   | Meaning                                                               |
-| ---------------------- | --------------------------------------------------------------------- |
-| Triangle pointing down | Any tree that is not known to be a conifer or a palm                  |
-| Triangle pointing up   | A conifer                                                             |
-| Diamond                | A palm                                                                |
-| Green                  | In OSM (`natural=tree`)                                               |
-| Green, purple edge     | In OSM, with a change waiting to be uploaded                          |
-| White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence    |
-| Purple                 | A proposal the user accepted: new, pending upload                     |
-| Circle under a mark    | The crown, to scale: faint for a proposal, purple once accepted       |
-| Grey                   | Found inside a mapped wood; shown only when asked for, never proposed |
+| Mark                   | Meaning                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Triangle pointing down | Any tree that is not known to be a conifer or a palm                                                        |
+| Triangle pointing up   | A conifer                                                                                                   |
+| Diamond                | A palm                                                                                                      |
+| Green                  | In OSM (`natural=tree`)                                                                                     |
+| Green, purple edge     | In OSM, with a change waiting to be uploaded                                                                |
+| White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence                                          |
+| Purple                 | A proposal the user accepted: new, pending upload                                                           |
+| Circle under a mark    | The crown, to scale: faint for a proposal, purple once accepted, green for a tree in OSM with a crown width |
+| Grey                   | Found inside a mapped wood; shown only when asked for, never proposed                                       |
 
 The leaf kind comes only from OSM tags: `leaf_type=needleleaved` is a conifer, `leaf_type=palm` a
 palm, any other `leaf_type` neither. Without `leaf_type`, the first word of `genus` or `species`
@@ -59,7 +59,8 @@ always points down: the scan carries no species and the mode does not guess one.
 
 The OSM tile route extracts, from the same `/map.json` response as the buildings, every
 `natural=tree` node (`role: "tree"`) and every `natural=wood` or `landuse=forest` area
-(`role: "wood"`), and stores them in the tile beside the buildings (tile schema v4). The browser
+(`role: "wood"`), and stores them in the tile beside the buildings. Each tree carries its
+version and whole tag set, which changing it needs (tile schema v5). The browser
 loader keeps them out of the building collection and hands them over separately.
 
 A wood mapped as a multipolygon relation is kept only when the member ways inside the tile's
@@ -183,8 +184,15 @@ Selecting a tree in OSM shows what its tags say: `leaf_type` when it is one of t
 ([ADR 0025](../../adr/0025-trees-in-osm-can-be-changed.md)):
 
 - The tree is drawn green with a purple edge, the panel counts it under **In OSM, changed**, and
-  its properties list what will change (`height=12`, `leaf_type removed`).
-- **Discard changes** drops it. A change that puts every tag back as OSM has it is dropped too.
+  its properties list what will change (`height: 12 → 14`, `leaf_type: palm → removed`).
+- **Discard changes** drops it, and **Clear** on the **In OSM, changed** row drops all of them,
+  which is the way out for a change whose tree is no longer loaded or no longer exists.
+- A field put back to what the tree says leaves the change, compared in metres for the two
+  lengths (`12` over `12 m` is no change), and a change with no field left is dropped. Going back
+  to "not set" on a tree whose `leaf_type` is not one of the three kinds leaves that tag alone.
+- A change is kept as the value the user chose, not as a difference: if somebody else changes
+  the same tag before the upload, the upload replaces their value. The properties and the review
+  show each change with what it replaces (`height: 12 → 14`) so that can be seen.
 - Pending changes are stored in the browser (`building-explorer:tree-edits`), per field, and laid
   over whatever the node's tags are when it is next read.
 - Nothing else about the tree can be changed: not its position or other tags, and it cannot be
@@ -204,10 +212,15 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
   lengths are the laser's unless changed in the tree's properties; one set to nothing is left out.
 - A changed tree is sent as its node, whole: every tag it has, with the changed ones replaced or
   removed, at the version it was read. The review lists each change. The API refuses one whose
-  node has changed since, and then nothing is written.
+  node has changed since it was last read, and then nothing is written; the changed trees are
+  read again past the caches, and the review asks to be closed and submitted again. A node whose
+  version or `natural=tree` tag did not arrive is not sent at all.
 - A change is uploaded only while its node is loaded; the others are counted in the review and
   stay pending. After the upload the tags sent and the new version are remembered in the browser
-  (`building-explorer:saved-tree-edits`) until the loaded data has that version.
+  (`building-explorer:saved-tree-edits`), with the node's position, until the loaded data has that
+  version.
+- The source is prefilled with the laser scan only when the changeset has new trees; for changes
+  alone it starts empty.
 - Only accepted trees standing in OSM data loaded right now are offered. The others are left out
   and counted in the review, because nothing says whether they were mapped since; go to them and
   submit from there.

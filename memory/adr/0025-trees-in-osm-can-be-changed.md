@@ -26,7 +26,8 @@ for them to be selectable too, to update them when wanted.
 - A change is kept per field (kind, height, crown width), by element id, in the browser
   (`building-explorer:tree-edits`), not as a copy of the node. It is laid over whatever tags the
   node has when it is drawn or uploaded, so a tree somebody else has changed meanwhile keeps their
-  other tags. A change that leaves every tag as OSM has it is dropped.
+  other tags. A field put back to what the tree says leaves the change, and a change with no field
+  left is dropped.
 - The upload sends the node whole: every tag as read, with the changed ones replaced or removed,
   at its read position and version. It goes in the trees' own changeset, alongside new trees.
 - The tile schema goes to v5: each mapped tree now carries its version and all its tags.
@@ -40,8 +41,9 @@ for them to be selectable too, to update them when wanted.
 
 - Field-level changes rather than a stored copy: the pending change survives the tree being edited
   by someone else, and what is sent is always built from the tags most recently read.
-- Sending the version lets the API refuse a change to a node that has moved on, instead of
-  overwriting it. The refusal reaches the user as the upload's error and nothing is written.
+- Sending the version lets the API refuse a change to a node that has moved on since it was last
+  read, instead of overwriting it. The refusal reaches the user as the upload's error, nothing is
+  written, and the changed trees are read again past the caches.
 - Without remembering the upload, a stale cached tile would show the old tags and offer the old
   version, and the next change to the same tree would be refused as a conflict.
 - Only three tags are editable because they are the ones this app can say something about. A
@@ -51,12 +53,22 @@ for them to be selectable too, to update them when wanted.
 
 ## Consequences
 
+- The version check covers only the time since the node was last read, not since the change was
+  made. A change is the value the user chose, so if somebody else changes the same tag in between
+  and the tile is read again, the upload replaces their value. This is what the per-field design
+  gives up; the properties and the review show each change with the value it replaces so the
+  user can see it.
+- **Clear** on the changed row drops every pending change. It is the only way to drop one whose
+  tree is no longer loaded or no longer exists.
+- A node is sent only when its version and its `natural=tree` tag arrived, since a modify with a
+  partial tag set would strip the node.
+
 - A `leaf_type` the panel does not offer (`mixed`, `leafless`) reads as "not set". It is kept
-  unless the user picks a kind.
+  unless the user picks a kind, and it cannot be removed here.
 - A `height` in feet is shown in metres and, once changed, written in metres.
 - The 60 m and 40 m limits apply to what is typed; a larger value already in OSM is left as it is
   until edited.
-- The changeset's prefilled source names the laser scan, which fits new trees. For a changeset of
-  changes only, the user should say where the new values come from.
+- The source is prefilled with the laser scan only when the changeset has new trees. For changes
+  alone it starts empty, for the user to say where the values come from.
 - Every cached OSM tile is read again once, because of the schema bump.
 - The upload of a changed tree has not been tried against a live API.

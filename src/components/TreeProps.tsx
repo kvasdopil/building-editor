@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import type { TreeLeaf } from "@/lib/osm/parse";
+import { describeTagChange } from "@/lib/trees/tree-edit";
 import {
   type AcceptedTreePatch,
   MAX_TREE_CROWN_M,
@@ -172,7 +173,11 @@ export function TreeProps({ tree, onChange, onCommit, onReturn, onClose }: TreeP
         {tree.source === "osm" && !tree.edited
           ? "No changes"
           : Object.entries(tree.tags)
-              .map(([key, value]) => (value === "" ? `${key} removed` : `${key}=${value}`))
+              .map(([key, value]) =>
+                tree.source === "osm"
+                  ? describeTagChange(key, tree.before?.[key], value)
+                  : `${key}=${value}`,
+              )
               .join(" · ")}
       </p>
       {(tree.source === "accepted" || tree.edited) && (

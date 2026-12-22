@@ -1369,6 +1369,20 @@ export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const photoContainerRef = useRef<HTMLDivElement>(null);
   const loaderRef = useRef<TileLoader | null>(null);
+  /**
+   * Read the OSM tile under each point again, past every cache. Once per tile,
+   * and per tile rather than one enclosing box, which is capped.
+   */
+  const refreshTilesAt = (points: { lon: number; lat: number }[]) => {
+    const asked = new Set<string>();
+    for (const { lon, lat } of points) {
+      const at: Bounds = [lon, lat, lon, lat];
+      const tile = tilesInBounds(at, 1).map(tileKey).join();
+      if (asked.has(tile)) continue;
+      asked.add(tile);
+      loaderRef.current?.refresh(at);
+    }
+  };
   const liveFeaturesRef = useRef<FeatureCollection>(EMPTY);
   /**
    * The same raw tile data as the ref, held as state so values derived from it
@@ -4854,6 +4868,7 @@ export function MapView() {
             live={live}
             onFilter={chooseTreeFilter}
             onClearAccepted={() => treeModeRef.current?.clearAccepted()}
+            onClearEdits={() => treeModeRef.current?.discardAllEdits()}
             brush={treeBrush}
             brushMode={treeBrushMode}
             brushRadius={treeBrushRadius}
@@ -5137,28 +5152,26 @@ export function MapView() {
         <TreeSubmitDialog
           candidates={treeSubmission}
           onClose={() => setTreeSubmission(null)}
+          onRefused={() => {
+            // A refusal is most often a changed tree somebody else has edited
+            // since it was read. Read those trees again, past every cache, so
+            // the next review sends the version OSM has now.
+            refreshTilesAt(treeSubmission.edits);
+          }}
           onUploaded={(uploaded, edited) => {
             treeModeRef.current?.markUploaded(uploaded, edited);
-            // Read each tile a new tree stands in again, past every cache, so
-            // the map has them from OSM rather than from this browser's memory.
-            // Per tile rather than one enclosing box, which is capped.
+            // Read each tile a written tree stands in again, past every cache,
+            // so the map has them from OSM rather than from this browser's memory.
             const keys = new Set([
               ...uploaded.map(({ key }) => key),
               ...edited.map(({ id }) => id),
             ]);
-            const asked = new Set<string>();
-            const written = [
-              ...treeSubmission.ready,
-              ...treeSubmission.edits.map(({ id, lon, lat }) => ({ key: id, lon, lat })),
-            ];
-            for (const { key, lon, lat } of written) {
-              if (!keys.has(key)) continue;
-              const at: Bounds = [lon, lat, lon, lat];
-              const tile = tilesInBounds(at, 1).map(tileKey).join();
-              if (asked.has(tile)) continue;
-              asked.add(tile);
-              loaderRef.current?.refresh(at);
-            }
+            refreshTilesAt(
+              [
+                ...treeSubmission.ready,
+                ...treeSubmission.edits.map(({ id, lon, lat }) => ({ key: id, lon, lat })),
+              ].filter(({ key }) => keys.has(key)),
+            );
           }}
         />
       )}

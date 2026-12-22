@@ -19,7 +19,9 @@ import {
   applyTreeEdit,
   changedTreeTags,
   editedTreeTags,
+  isEmptyTreeEdit,
   mappedTreeValues,
+  pruneTreeEdit,
   treeTags,
   type TreeEdit,
   type TreeValues,
@@ -142,6 +144,8 @@ export interface SelectedTree extends TreeValues {
    * tags the pending change alters, with "" for one it removes.
    */
   tags: Record<string, string>;
+  /** A tree in OSM: its tags as read, to show what a change replaces. */
+  before?: Record<string, string>;
 }
 
 /** A change to one tree in OSM, ready to upload. */
@@ -156,6 +160,8 @@ export interface TreeNodeEdit {
   tags: Record<string, string>;
   /** Only what differs, with "" for a tag removed. */
   changes: Record<string, string>;
+  /** The node's tags as read, for the review to show what each change replaces. */
+  before: Record<string, string>;
 }
 
 /** What the properties panel can change on a tree. */
@@ -237,10 +243,6 @@ export function mergeTreeEdit<T extends TreeEdit>(edit: T, patch: TreeEdit): T {
   if (patch.crown !== undefined) next.crown = clampLength(patch.crown, MAX_TREE_CROWN_M);
   return next;
 }
-
-/** Whether a change would alter any tag of the tree it is for. */
-const hasChanges = (tags: Record<string, string>, edit: TreeEdit) =>
-  Object.keys(changedTreeTags(tags, editedTreeTags(tags, edit))).length > 0;
 
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
 const LEAVES: readonly TreeLeaf[] = ["broad", "needle", "palm"];
@@ -351,6 +353,9 @@ interface SavedEdit {
   id: string;
   version: number;
   tags: Record<string, string>;
+  /** Where the node was when it was written, which a later change sends back. */
+  lon: number;
+  lat: number;
 }
 
 function isSavedEdit(value: unknown): value is SavedEdit {
@@ -361,7 +366,11 @@ function isSavedEdit(value: unknown): value is SavedEdit {
     "version" in value &&
     typeof value.version === "number" &&
     "tags" in value &&
-    isTags(value.tags)
+    isTags(value.tags) &&
+    "lon" in value &&
+    typeof value.lon === "number" &&
+    "lat" in value &&
+    typeof value.lat === "number"
   );
 }
 
@@ -723,12 +732,28 @@ export class TreeMode {
     const mapped = this.mappedById.get(key);
     if (tree) patchAcceptedTree(tree, patch);
     else if (mapped) {
-      const edit = mergeTreeEdit({ ...this.edits.get(key), id: key }, patch);
-      // A change that leaves every tag as OSM has it is no change.
-      if (hasChanges(mapped.tags, edit)) this.edits.set(key, edit);
-      else this.edits.delete(key);
+      // A field put back as OSM has it leaves the change, and a change with
+      // no field left is no change.
+      const edit = pruneTreeEdit(
+        mapped.tags,
+        mergeTreeEdit({ ...this.edits.get(key), id: key }, patch),
+      );
+      if (isEmptyTreeEdit(edit)) this.edits.delete(key);
+      else this.edits.set(key, edit);
     } else return;
     if (save) this.saveAccepted();
+    this.publish();
+  }
+
+  /**
+   * Drop every pending change to a tree in OSM. This is the only way out for
+   * one whose tree is no longer loaded, or no longer exists, and so cannot be
+   * selected.
+   */
+  discardAllEdits(): void {
+    if (this.edits.size === 0) return;
+    this.edits.clear();
+    this.saveAccepted();
     this.publish();
   }
 
@@ -804,7 +829,10 @@ export class TreeMode {
     for (const edit of this.edits.values()) {
       const tree = this.mappedById.get(edit.id);
       const nodeId = Number(edit.id.split("/")[1]);
-      if (!tree || tree.version <= 0 || !Number.isInteger(nodeId)) {
+      // A node is replaced whole, so one whose version or tags did not arrive
+      // intact is never sent: it would be stripped of what is missing here.
+      const intact = tree && tree.version > 0 && tree.tags.natural === "tree";
+      if (!tree || !intact || !Number.isInteger(nodeId)) {
         candidates.uncheckedEdits++;
         continue;
       }
@@ -812,7 +840,7 @@ export class TreeMode {
       const changes = changedTreeTags(tree.tags, tags);
       if (Object.keys(changes).length === 0) continue;
       const { id, version, lon, lat } = tree;
-      candidates.edits.push({ id, nodeId, version, lon, lat, tags, changes });
+      candidates.edits.push({ id, nodeId, version, lon, lat, tags, changes, before: tree.tags });
     }
     // Deleting the entry being visited is safe in a Map.
     for (const tree of this.accepted.values()) {
@@ -876,6 +904,8 @@ export class TreeMode {
       if (tree.version < saved.version) {
         tree.version = saved.version;
         tree.tags = saved.tags;
+        tree.lon = saved.lon;
+        tree.lat = saved.lat;
         tree.leaf = leafOf(saved.tags);
       } else if (tree.tags !== saved.tags) {
         this.saved.delete(saved.id);
@@ -934,6 +964,7 @@ export class TreeMode {
       ...applyTreeEdit(mappedTreeValues(mapped.tags), edit),
       edited: edit !== undefined,
       tags: edit ? changedTreeTags(mapped.tags, editedTreeTags(mapped.tags, edit)) : {},
+      before: mapped.tags,
     };
   }
 

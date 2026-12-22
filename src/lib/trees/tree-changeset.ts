@@ -86,11 +86,11 @@ export function uploadedTrees(
 export function uploadedEdits(
   { modified }: TreeChangeset,
   result: UploadResult,
-): { id: string; version: number; tags: Record<string, string> }[] {
+): { id: string; version: number; tags: Record<string, string>; lon: number; lat: number }[] {
   return result.diff.flatMap(({ type, oldId, newVersion }) => {
     const edit = type === "node" ? modified.get(oldId) : undefined;
     return edit && newVersion !== undefined
-      ? [{ id: edit.id, version: newVersion, tags: edit.tags }]
+      ? [{ id: edit.id, version: newVersion, tags: edit.tags, lon: edit.lon, lat: edit.lat }]
       : [];
   });
 }

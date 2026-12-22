@@ -168,8 +168,14 @@ test("a tree's properties change its kind and lengths, and nothing else", () => 
   assert.deepEqual([edited.height, edited.crown], [60, 40]);
 });
 
-const { mappedTreeValues, applyTreeEdit, editedTreeTags, changedTreeTags } =
-  await import("../../src/lib/trees/tree-edit.ts");
+const {
+  mappedTreeValues,
+  applyTreeEdit,
+  editedTreeTags,
+  changedTreeTags,
+  pruneTreeEdit,
+  describeTagChange,
+} = await import("../../src/lib/trees/tree-edit.ts");
 const { mergeTreeEdit } = await import("../../src/lib/trees/tree-mode.ts");
 const { uploadedEdits } = await import("../../src/lib/trees/tree-changeset.ts");
 
@@ -223,6 +229,7 @@ test("a changed tree is sent as its node at the version read, beside the new one
     lat: 59.3,
     tags: { natural: "tree", species: "Tilia cordata", height: "14" },
     changes: { height: "14" },
+    before: { natural: "tree", species: "Tilia cordata", height: "12" },
   };
   const changeset = buildTreeChangeset([tree("a")], [change]);
   assert.deepEqual(
@@ -245,6 +252,26 @@ test("a changed tree is sent as its node at the version read, beside the new one
   };
   assert.deepEqual(uploadedTrees(changeset, result), [{ key: "a", nodeId: 500 }]);
   assert.deepEqual(uploadedEdits(changeset, result), [
-    { id: "node/7", version: 4, tags: change.tags },
+    { id: "node/7", version: 4, tags: change.tags, lon: change.lon, lat: change.lat },
   ]);
+});
+
+test("a field put back as OSM has it leaves the pending change", () => {
+  const tags = { natural: "tree", leaf_type: "mixed", height: "12 m" };
+  // Height went to 14 and back to 12: only the crown is still a change.
+  assert.deepEqual(pruneTreeEdit(tags, { id: "node/7", height: 12, crown: 8 }), {
+    id: "node/7",
+    crown: 8,
+  });
+  // Going back to "not set" on a kind the panel does not offer leaves that tag alone.
+  assert.deepEqual(pruneTreeEdit(tags, { leaf: null }), {});
+  assert.deepEqual(pruneTreeEdit({ leaf_type: "palm" }, { leaf: null }), { leaf: null });
+  assert.deepEqual(pruneTreeEdit({ natural: "tree" }, { leaf: null, height: 0 }), {});
+  assert.deepEqual(pruneTreeEdit({ leaf_type: "palm" }, { leaf: "palm" }), {});
+});
+
+test("a change is shown with what it replaces", () => {
+  assert.equal(describeTagChange("height", "12", "14"), "height: 12 → 14");
+  assert.equal(describeTagChange("height", "12", ""), "height: 12 → removed");
+  assert.equal(describeTagChange("diameter_crown", undefined, "8"), "diameter_crown: 8");
 });
