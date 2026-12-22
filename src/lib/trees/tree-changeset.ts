@@ -68,6 +68,33 @@ export function uploadedTrees(
   });
 }
 
+/**
+ * Whether a value is the upload route's answer to a changeset that landed,
+ * down to the diff entries `uploadedTrees` reads.
+ */
+export function isUploadResult(value: unknown): value is UploadResult {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "changesetId" in value &&
+    typeof value.changesetId === "number" &&
+    "host" in value &&
+    typeof value.host === "string" &&
+    "diff" in value &&
+    Array.isArray(value.diff) &&
+    value.diff.every(
+      (entry: unknown) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "type" in entry &&
+        typeof entry.type === "string" &&
+        "oldId" in entry &&
+        typeof entry.oldId === "number" &&
+        (!("newId" in entry) || entry.newId === undefined || typeof entry.newId === "number"),
+    )
+  );
+}
+
 /** How many of the trees are of each kind, for the review. */
 export function countTreeKinds(trees: AcceptedTree[]): Record<TreeLeaf | "unspecified", number> {
   const counts = { unspecified: 0, broad: 0, needle: 0, palm: 0 };

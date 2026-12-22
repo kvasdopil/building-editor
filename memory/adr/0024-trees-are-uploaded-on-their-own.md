@@ -8,8 +8,8 @@ Related documents:
 
 - [ADR 0020 - Trees are found in the browser](0020-trees-are-found-in-the-browser.md): Where
   proposals come from and why accepted trees sit outside the edit stores.
-- [ADR 0002 - OSM through our own routes](0002-osm-through-own-routes.md): Why the upload goes
-  through this app's server.
+- [ADR 0002 - All upstream OSM traffic goes through a cached, rate-limited proxy](0002-cached-rate-limited-osm-proxy.md):
+  Why the upload goes through this app's server.
 - [Trees spec](../spec/domain/trees.md): The behaviour.
 - [Submission spec](../spec/domain/osm-submission.md): The building upload this reuses.
 
@@ -29,6 +29,9 @@ their validation.
   brush mode. Height and crown width from the laser scan are not written.
 - The real OSM asks for a second press, as the building upload does.
 - An uploaded tree is remembered in the browser until the OSM data read back contains it.
+- Only accepted trees standing in OSM data loaded at that moment are offered for upload.
+- An upload that was sent and got no usable answer is treated as unknown, not failed: the review
+  refuses to send again and points at the account's changesets.
 
 ## Why
 
@@ -42,10 +45,17 @@ their validation.
   measurement of unknown quality on every tree.
 - OSM tiles are cached here and upstream. Without remembering uploads, a reload could propose the
   same crown again and a second upload would duplicate the node.
+- Accepted trees are kept across sessions, so one can be days old and far from the view. The only
+  check that nobody mapped it since is against loaded OSM data, so a tree outside it is held back
+  rather than uploaded unchecked.
+- A new node conflicts with nothing, unlike a modified way with a stale version. A retry after a
+  lost answer would silently add every tree twice, so the app does not offer one.
 
 ## Consequences
 
 - Trees and buildings pending at once take two uploads and two changesets.
+- The loaded OSM data can itself be up to its cache lifetime old, so the 2.5 m check can miss a
+  tree mapped in the last while.
 - The upload is not validated beyond the 2.5 m check against mapped trees. Whether each proposal
   is a tree is the user's review, by click or brush.
 - Uploading many trees found by one detector is close to what OSM calls an import. The user

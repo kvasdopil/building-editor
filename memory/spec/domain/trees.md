@@ -156,13 +156,20 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
 
 - Each tree is a new node tagged `natural=tree`, plus `leaf_type=broadleaved`, `needleleaved` or
   `palm` where a kind was given. The measured height and crown width are not written.
-- An accepted tree with a mapped tree within 2.5 m is left out: somebody mapped it first.
+- Only accepted trees standing in OSM data loaded right now are offered. The others are left out
+  and counted in the review, because nothing says whether they were mapped since; go to them and
+  submit from there.
+- An accepted tree with a mapped tree within 2.5 m, in that loaded data, stops being accepted:
+  somebody mapped it first. The review says how many.
 - A changeset holds at most 10,000 trees; the rest stay accepted for the next one.
 - Afterwards the uploaded trees stop being accepted and are drawn green. They are remembered in
   the browser (`building-explorer:uploaded-trees`) with their node ids, counted as mapped, and
   keep proposals from reappearing on top of them until the OSM data read back contains them, at
-  which point they are forgotten. The tiles they stand in are refetched past every cache.
-- A failed upload changes nothing: the trees stay accepted and the reason OSM gave is shown.
+  which point they are forgotten. Each tile one stands in is refetched past every cache.
+- An upload OSM refused changes nothing: the trees stay accepted and the reason is shown.
+- An upload that was sent and got no usable answer may or may not have landed. The review then
+  refuses to send again and asks the user to check their changesets first, because a second
+  upload would add every tree twice.
 
 Accepted trees are not part of the edit history, the Changes sidebar or the building changeset;
 trees and buildings are uploaded separately.

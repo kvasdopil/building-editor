@@ -6,13 +6,18 @@ import { useOsmAuth } from "@/lib/osm/use-osm-auth";
 import type { UploadResult } from "@/lib/osm/upload";
 import { isUsableComment } from "@/lib/osm/validate";
 import { useEscapeKey } from "@/lib/use-escape-key";
-import { buildTreeChangeset, countTreeKinds, uploadedTrees } from "@/lib/trees/tree-changeset";
-import type { AcceptedTree } from "@/lib/trees/tree-mode";
+import {
+  buildTreeChangeset,
+  countTreeKinds,
+  isUploadResult,
+  uploadedTrees,
+} from "@/lib/trees/tree-changeset";
+import type { TreeUploadCandidates } from "@/lib/trees/tree-mode";
 import { Account, DEFAULT_SOURCE } from "./SubmitDialog";
 
 interface TreeSubmitDialogProps {
-  /** The accepted trees to upload. The dialog is mounted for one review of them. */
-  trees: AcceptedTree[];
+  /** The accepted trees, sorted for upload. The dialog is mounted for one review of them. */
+  candidates: TreeUploadCandidates;
   onClose: () => void;
   /** The trees that are in OSM now, with the node id each was given. */
   onUploaded: (trees: { key: string; nodeId: number }[]) => void;
@@ -25,27 +30,14 @@ const KIND_LABELS = {
   palm: "palm",
 } as const;
 
-function isUploadResult(value: unknown): value is UploadResult {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "changesetId" in value &&
-    typeof value.changesetId === "number" &&
-    "host" in value &&
-    typeof value.host === "string" &&
-    "diff" in value &&
-    Array.isArray(value.diff)
-  );
-}
-
 /** The reason the upload route gave, when it gave one. */
-function errorIn(value: unknown): string {
+function errorIn(value: unknown): string | null {
   return typeof value === "object" &&
     value !== null &&
     "error" in value &&
     typeof value.error === "string"
     ? value.error
-    : "Upload failed";
+    : null;
 }
 
 const plural = (count: number) => `${count} ${count === 1 ? "tree" : "trees"}`;
@@ -54,7 +46,8 @@ const plural = (count: number) => `${count} ${count === 1 ? "tree" : "trees"}`;
  * The review before accepted trees are uploaded: how many of each kind, the
  * account they will be attributed to, and the changeset's comment and source.
  */
-export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialogProps) {
+export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmitDialogProps) {
+  const trees = candidates.ready;
   const auth = useOsmAuth();
   const changeset = useMemo(() => buildTreeChangeset(trees), [trees]);
   const count = changeset.plan.nodes.length;
@@ -66,14 +59,21 @@ export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialo
   const [confirming, setConfirming] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  /**
+   * The upload was sent and nothing usable came back, so it may have landed.
+   * Sending it again could add every tree twice: nothing in a new node
+   * conflicts with its copy. The review stops here until somebody has looked.
+   */
+  const [unanswered, setUnanswered] = useState(false);
   const [uploaded, setUploaded] = useState<(UploadResult & { trees: number }) | null>(null);
 
   useEscapeKey(!uploading, onClose);
 
   const kinds = countTreeKinds(trees.slice(0, count));
-  const blocked =
-    count === 0
-      ? "There are no accepted trees to upload."
+  const blocked = unanswered
+    ? "Check your changesets before uploading again."
+    : count === 0
+      ? "No accepted tree here can be uploaded."
       : auth.status === "loading"
         ? "Checking your OpenStreetMap session…"
         : auth.status !== "signed-in"
@@ -97,13 +97,20 @@ export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialo
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: changeset.plan, comment, source }),
       });
-      const body: unknown = await response.json();
-      if (!response.ok || !isUploadResult(body)) throw new Error(errorIn(body));
-      const created = uploadedTrees(changeset, body);
-      setUploaded({ ...body, trees: created.length });
-      onUploaded(created);
-    } catch (failure) {
-      setUploadError(failure instanceof Error ? failure.message : "Upload failed");
+      const body: unknown = await response.json().catch(() => null);
+      const refused = response.ok ? null : errorIn(body);
+      if (refused !== null) {
+        // Our route said why, which it only does when nothing was written.
+        setUploadError(refused);
+      } else if (response.ok && isUploadResult(body)) {
+        const created = uploadedTrees(changeset, body);
+        setUploaded({ ...body, trees: created.length });
+        onUploaded(created);
+      } else {
+        setUnanswered(true);
+      }
+    } catch {
+      setUnanswered(true);
     } finally {
       setUploading(false);
     }
@@ -172,6 +179,17 @@ export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialo
                   </li>
                 ))}
             </ul>
+            {candidates.unchecked > 0 && (
+              <p className="text-xs text-amber-700">
+                {plural(candidates.unchecked)} left out: the map data around them is not loaded, so
+                nothing says whether they have been mapped since. Go to them and submit from there.
+              </p>
+            )}
+            {candidates.alreadyMapped > 0 && (
+              <p className="text-xs text-amber-700">
+                {plural(candidates.alreadyMapped)} dropped: OpenStreetMap already has a tree there.
+              </p>
+            )}
             {changeset.remaining > 0 && (
               <p className="text-xs text-amber-700">
                 A changeset holds 10,000 elements. The other {plural(changeset.remaining)} stay
@@ -197,6 +215,14 @@ export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialo
                 className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900"
               />
             </label>
+            {unanswered && (
+              <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                The upload was sent, but no answer came back, so it may or may not have landed. Look
+                at your changesets on {auth.host} before trying again: sending these trees twice
+                would add each of them twice. If the changeset is there, reload the page and clear
+                the accepted trees it covers.
+              </p>
+            )}
             {uploadError && (
               <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
                 {uploadError}

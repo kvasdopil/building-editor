@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 
 register("./ts-hooks.mjs", import.meta.url);
 
-const { buildTreeChangeset, countTreeKinds, treeTags, uploadedTrees } =
+const { buildTreeChangeset, countTreeKinds, isUploadResult, treeTags, uploadedTrees } =
   await import("../../src/lib/trees/tree-changeset.ts");
+const { applyBrush } = await import("../../src/lib/trees/tree-mode.ts");
 const { toOsmChangeXml, changesetSize } = await import("../../src/lib/osm/changeset.ts");
 
 const tree = (key, leaf) => ({
@@ -79,4 +80,58 @@ test("trees are counted by kind for the review", () => {
     needle: 0,
     palm: 2,
   });
+});
+
+test("only a complete upload answer counts as one", () => {
+  const good = {
+    changesetId: 1,
+    host: "example.test",
+    diff: [{ type: "node", oldId: -1, newId: 9 }],
+  };
+  assert.equal(isUploadResult(good), true);
+  assert.equal(isUploadResult({ ...good, diff: [{ type: "node", oldId: -1 }] }), true);
+  assert.equal(isUploadResult({ ...good, diff: [{ type: "node", oldId: "-1" }] }), false);
+  assert.equal(isUploadResult({ ...good, diff: undefined }), false);
+  assert.equal(isUploadResult({ error: "nope" }), false);
+  assert.equal(isUploadResult(null), false);
+});
+
+const everywhere = () => true;
+const acceptedMap = (...trees) => new Map(trees.map((one) => [one.key, one]));
+
+test("the approve brush accepts proposals and leaves accepted trees as they are", () => {
+  const accepted = acceptedMap(tree("old", "needle"));
+  const result = applyBrush(accepted, [tree("new")], everywhere, "approve");
+  assert.deepEqual(result, { accepted: 1, returned: 0, retyped: 0 });
+  assert.equal(accepted.get("old").leaf, "needle");
+  assert.equal(accepted.get("new").leaf, undefined);
+});
+
+test("a kind brush accepts proposals as that kind and retypes accepted trees", () => {
+  const accepted = acceptedMap(tree("plain"), tree("cone", "needle"), tree("palm", "palm"));
+  const result = applyBrush(accepted, [tree("new")], everywhere, "palm");
+  // The one that was already a palm is not counted as changed.
+  assert.deepEqual(result, { accepted: 1, returned: 0, retyped: 2 });
+  assert.deepEqual(
+    [...accepted.values()].map(({ leaf }) => leaf),
+    ["palm", "palm", "palm", "palm"],
+  );
+});
+
+test("the brush touches only what is under it, and erasing returns accepted trees", () => {
+  const far = { ...tree("far"), lon: 19 };
+  const accepted = acceptedMap(tree("near"), far);
+  const near = ({ lon }) => lon < 18.5;
+  assert.deepEqual(applyBrush(accepted, [], near, "needle"), {
+    accepted: 0,
+    returned: 0,
+    retyped: 1,
+  });
+  assert.equal(accepted.get("far").leaf, undefined);
+  assert.deepEqual(applyBrush(accepted, [tree("ignored")], near, "erase"), {
+    accepted: 0,
+    returned: 1,
+    retyped: 0,
+  });
+  assert.deepEqual([...accepted.keys()], ["far"]);
 });

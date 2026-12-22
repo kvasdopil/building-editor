@@ -16,6 +16,11 @@ The flow runs end to end: review, sign in, upload. What is _not_ automatic is th
 the Upload button is gated on a signed-in account, zero unignored errors, a comment, and, for a production host,
 a confirmation.
 
+Trees mode is a second caller of `/api/osm/changeset`: it posts a plan of nothing but new
+`natural=tree` nodes from its own small review, which skips this document's review and pre-upload
+checks because none of them apply to a lone node. See [trees.md](trees.md#submitting) and
+[ADR 0024](../../adr/0024-trees-are-uploaded-on-their-own.md).
+
 ## What a changeset must carry
 
 ### Node identity

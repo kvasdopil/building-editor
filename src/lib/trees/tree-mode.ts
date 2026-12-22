@@ -93,6 +93,50 @@ export interface TreeModeState {
   accepted: number;
 }
 
+/** What a review of the accepted trees found, before any are uploaded. */
+export interface TreeUploadCandidates {
+  /** Accepted trees standing in OSM data that is loaded, with no mapped tree beside them. */
+  ready: AcceptedTree[];
+  /** Accepted trees whose area is not loaded, so nothing says whether they are mapped. */
+  unchecked: number;
+  /** Accepted trees dropped because OSM now has a tree beside them. */
+  alreadyMapped: number;
+}
+
+/**
+ * What the brush does to the trees `under` it. `erase` takes accepted trees
+ * back. `approve` accepts the proposals; a leaf accepts them as that kind and
+ * gives it to the accepted trees as well. Changes `accepted` in place.
+ */
+export function applyBrush(
+  accepted: Map<string, AcceptedTree>,
+  proposals: Iterable<AcceptedTree>,
+  under: (tree: { lon: number; lat: number }) => boolean,
+  action: TreeBrushMode | "erase",
+): TreeBrushResult {
+  const result: TreeBrushResult = { accepted: 0, returned: 0, retyped: 0 };
+  if (action === "erase") {
+    for (const tree of [...accepted.values()].filter(under)) {
+      accepted.delete(tree.key);
+      result.returned++;
+    }
+    return result;
+  }
+  const leaf = action === "approve" ? undefined : action;
+  if (leaf) {
+    for (const tree of accepted.values()) {
+      if (tree.leaf === leaf || !under(tree)) continue;
+      tree.leaf = leaf;
+      result.retyped++;
+    }
+  }
+  for (const { key, lon, lat, height, crown, confidence } of [...proposals].filter(under)) {
+    accepted.set(key, { key, lon, lat, height, crown, confidence, leaf });
+    result.accepted++;
+  }
+  return result;
+}
+
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
 const LEAVES: readonly TreeLeaf[] = ["broad", "needle", "palm"];
 
@@ -421,31 +465,16 @@ export class TreeMode {
     radius: number,
     action: TreeBrushMode | "erase",
   ): TreeBrushResult {
-    const result: TreeBrushResult = { accepted: 0, returned: 0, retyped: 0 };
-    if (!this.enabled) return result;
-    const under = (tree: Placed) => {
-      const at = this.map.project([tree.lon, tree.lat]);
-      return points.some((point) => Math.hypot(at.x - point.x, at.y - point.y) <= radius);
-    };
-    if (action === "erase") {
-      for (const tree of [...this.accepted.values()].filter(under)) {
-        this.accepted.delete(tree.key);
-        result.returned++;
-      }
-    } else {
-      const leaf = action === "approve" ? undefined : action;
-      if (leaf) {
-        for (const tree of this.accepted.values()) {
-          if (tree.leaf === leaf || !under(tree)) continue;
-          tree.leaf = leaf;
-          result.retyped++;
-        }
-      }
-      for (const tree of [...this.drawn.values()].filter(under)) {
-        this.accept(tree, leaf);
-        result.accepted++;
-      }
-    }
+    if (!this.enabled) return { accepted: 0, returned: 0, retyped: 0 };
+    const result = applyBrush(
+      this.accepted,
+      this.drawn.values(),
+      (tree) => {
+        const at = this.map.project([tree.lon, tree.lat]);
+        return points.some((point) => Math.hypot(at.x - point.x, at.y - point.y) <= radius);
+      },
+      action,
+    );
     if (result.accepted + result.returned + result.retyped > 0) this.publish();
     return result;
   }
@@ -455,21 +484,35 @@ export class TreeMode {
     writeAccepted(this.accepted);
   }
 
-  private accept(
-    { key, lon, lat, height, crown, confidence }: AcceptedTree,
-    leaf?: TreeLeaf,
-  ): void {
-    this.accepted.set(key, { key, lon, lat, height, crown, confidence, leaf });
+  private accept({ key, lon, lat, height, crown, confidence }: AcceptedTree): void {
+    this.accepted.set(key, { key, lon, lat, height, crown, confidence });
   }
 
   /**
-   * The accepted trees an upload would add. One that OSM has since gained a
-   * tree beside is left out: somebody mapped it first.
+   * Sort the accepted trees for an upload. Accepted trees outlive the session
+   * and the view they were accepted in, so only those standing in OSM data
+   * loaded right now are offered: for the rest nothing here says whether
+   * somebody has mapped them since. One with a mapped tree beside it is no
+   * longer a new tree, and stops being accepted.
    */
-  acceptedTrees(): AcceptedTree[] {
+  uploadCandidates(): TreeUploadCandidates {
     const mapped = new Map<string, Placed[]>();
     for (const tree of [...this.mapped, ...this.uploaded]) addToBuckets(mapped, tree);
-    return [...this.accepted.values()].filter((tree) => !isNear(mapped, tree));
+    const candidates: TreeUploadCandidates = { ready: [], unchecked: 0, alreadyMapped: 0 };
+    // Deleting the entry being visited is safe in a Map.
+    for (const tree of this.accepted.values()) {
+      const tile = tilesInBounds([tree.lon, tree.lat, tree.lon, tree.lat], 1).at(0);
+      if (!tile || !this.hasOsmTile(tile)) candidates.unchecked++;
+      else if (isNear(mapped, tree)) {
+        this.accepted.delete(tree.key);
+        candidates.alreadyMapped++;
+      } else candidates.ready.push(tree);
+    }
+    if (candidates.alreadyMapped > 0) {
+      writeAccepted(this.accepted);
+      this.publish();
+    }
+    return candidates;
   }
 
   /**

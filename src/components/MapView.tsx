@@ -65,7 +65,6 @@ import {
   padBounds,
   toFootprints,
   type Bounds,
-  pointsBounds,
 } from "@/lib/geometry";
 import {
   buildHash,
@@ -122,19 +121,19 @@ import {
 } from "@/lib/roofs";
 import { sliceBuilding } from "@/lib/slice";
 import { fetchLidarBounds, type LidarCloud } from "@/lib/lidar";
-import { tileCountForBounds } from "@/lib/osm/tiles";
+import { tileCountForBounds, tileKey, tilesInBounds } from "@/lib/osm/tiles";
 import { type LidarColourMode, LidarMapLayer } from "@/lib/lidar-map-layer";
 import RangeSlider from "./RangeSlider";
 import { type BrushStroke, useTreeBrush } from "@/lib/trees/use-tree-brush";
 import { TreesPanel } from "./TreesPanel";
 import { TreeSubmitDialog } from "./TreeSubmitDialog";
 import {
-  type AcceptedTree,
   DEFAULT_TREE_FILTER,
   type TreeBrushMode,
   type TreeFilter,
   TreeMode,
   type TreeModeState,
+  type TreeUploadCandidates,
 } from "@/lib/trees/tree-mode";
 
 const BASEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -1476,7 +1475,7 @@ export function MapView() {
   const [treeBrushMode, setTreeBrushMode] = useState<TreeBrushMode>("approve");
   const [treeBrushRadius, setTreeBrushRadius] = useState(40);
   /** The accepted trees under review for upload, or null while that is closed. */
-  const [treeSubmission, setTreeSubmission] = useState<AcceptedTree[] | null>(null);
+  const [treeSubmission, setTreeSubmission] = useState<TreeUploadCandidates | null>(null);
   const treeBrushRef = useRef(false);
   const treeBrushActive = treeBrush && editorMode === "trees" && mapReady;
   const onTreeBrushStroke = useCallback(({ accepted, returned, retyped }: BrushStroke) => {
@@ -4862,7 +4861,7 @@ export function MapView() {
             onBrushRadius={setTreeBrushRadius}
             onSubmit={() => {
               setTreeBrush(false);
-              setTreeSubmission(treeModeRef.current?.acceptedTrees() ?? []);
+              setTreeSubmission(treeModeRef.current?.uploadCandidates() ?? null);
             }}
           />
         )}
@@ -5128,18 +5127,22 @@ export function MapView() {
 
       {treeSubmission && (
         <TreeSubmitDialog
-          trees={treeSubmission}
+          candidates={treeSubmission}
           onClose={() => setTreeSubmission(null)}
           onUploaded={(uploaded) => {
             treeModeRef.current?.markUploaded(uploaded);
-            // Read the tiles the new trees stand in again, past every cache, so
+            // Read each tile a new tree stands in again, past every cache, so
             // the map has them from OSM rather than from this browser's memory.
+            // Per tile rather than one enclosing box, which is capped.
             const keys = new Set(uploaded.map(({ key }) => key));
-            const placed = treeSubmission.filter(({ key }) => keys.has(key));
-            if (placed.length > 0) {
-              loaderRef.current?.refresh(
-                padBounds(pointsBounds(placed.map(({ lon, lat }): LngLat => [lon, lat])), 30),
-              );
+            const asked = new Set<string>();
+            for (const { key, lon, lat } of treeSubmission.ready) {
+              if (!keys.has(key)) continue;
+              const at: Bounds = [lon, lat, lon, lat];
+              const tile = tilesInBounds(at, 1).map(tileKey).join();
+              if (asked.has(tile)) continue;
+              asked.add(tile);
+              loaderRef.current?.refresh(at);
             }
           }}
         />
