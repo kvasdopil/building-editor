@@ -12,7 +12,7 @@ const LEAF_TYPE: Record<TreeLeaf, string> = {
 };
 
 /** Metres as OSM writes them: one decimal at most, and none when it is a whole number. */
-const metres = (value: number) => String(Math.round(value * 10) / 10);
+const metres = (value: number) => Math.round(value * 10) / 10;
 
 /**
  * The tags one accepted tree is written with. The kind is there only when the
@@ -22,8 +22,11 @@ const metres = (value: number) => String(Math.round(value * 10) / 10);
 export function treeTags(tree: AcceptedTree): Record<string, string> {
   const tags: Record<string, string> = { natural: "tree" };
   if (tree.leaf) tags.leaf_type = LEAF_TYPE[tree.leaf];
-  if (tree.height > 0) tags.height = metres(tree.height);
-  if (tree.crown > 0) tags.diameter_crown = metres(tree.crown);
+  // The rounded value is what is tested, so a length too small to write is left out.
+  const height = metres(tree.height);
+  const crown = metres(tree.crown);
+  if (height > 0) tags.height = String(height);
+  if (crown > 0) tags.diameter_crown = String(crown);
   return tags;
 }
 

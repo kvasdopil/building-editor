@@ -1,6 +1,6 @@
 # Trees mode — domain spec
 
-Status: Draft (2026-12-19)
+Status: Draft (2026-12-22)
 
 What the map shows and does when it is switched from buildings to trees: the trees OpenStreetMap
 already has, the ones the national laser scan finds that it does not, and how a proposal is
@@ -123,7 +123,9 @@ probability. The panel filters proposals by level; high and medium are shown by 
 
 Clicking a proposal accepts it: it turns purple and is stored in the browser
 (`localStorage`, `building-explorer:accepted-trees`) with its position, height, crown width and
-confidence, and the kind of tree where the user gave one. Clicking an accepted tree selects it and opens its
+confidence, and the kind of tree where the user gave one. The height and crown width start as
+the laser's and become the user's once changed in the tree's properties; a stored `0` means that
+tag is left out of the upload. Clicking an accepted tree selects it and opens its
 properties (below). **Clear** in the panel returns
 all of them. Accepted trees are drawn from that store, so they stay on the map across reloads.
 
@@ -151,19 +153,22 @@ it accepted, retyped and returned.
 ## A tree's properties
 
 Clicking an accepted tree selects it: a ring marks it on the map and its properties open at the
-foot of the panel. Clicking the map elsewhere, or the panel's close button, deselects it; a tree
+foot of the panel. Clicking empty map, or the panel's close button, deselects it (clicking a proposal accepts that
+proposal and leaves the selection as it is); a tree
 that is returned, cleared or uploaded is deselected with it. Only accepted trees can be selected:
 proposals have nothing to change yet, and trees already in OSM are not edited here. With the brush
 on, clicks belong to the brush.
 
 - `leaf_type`: not set, broadleaved, needleleaved or palm; the mark on the map follows.
+- A length is applied as it is typed once it reads as a positive number; anything else typed stays
+  in the field without changing the tree. Under 0.05 m rounds to nothing and the tag is left out.
 - `height` and `diameter_crown`: each has the building panel's sideways drag grip, half a metre a
   step and snapped to half metres, and a field to type in. Emptying the field leaves that tag out
   of the upload.
 - The tags the tree will be uploaded with are listed under the rows.
 - **Return to proposals** takes the tree back.
 
-Every found tree's crown is drawn to scale as a circle under its mark, so a change to
+The crown of every shown proposal and every accepted tree is drawn to scale as a circle under its mark, so a change to
 `diameter_crown` shows on the map as it is dragged. Changes are stored with the accepted tree.
 
 ## Submitting

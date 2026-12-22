@@ -7,10 +7,9 @@ import {
   type TreeModeState,
   TREE_CONFIDENCES,
 } from "@/lib/trees/tree-mode";
+import { TreeProps } from "./TreeProps";
 
 const CONFIDENCE_LABELS = { high: "High", medium: "Medium", low: "Low" } as const;
-
-import { TreeProps } from "./TreeProps";
 
 /** The map's own marks, redrawn small for the legend. */
 function Mark({

@@ -67,13 +67,13 @@ export interface AcceptedTree {
   key: string;
   lon: number;
   lat: number;
+  /** Metres. The laser's until the user changes it; zero leaves the tag out of the upload. */
   height: number;
+  /** Crown width in metres, on the same terms as `height`. */
   crown: number;
   confidence: TreeConfidence;
   /** The kind the user gave it; absent when they only approved it. */
   leaf?: TreeLeaf;
-  // `height` and `crown` start as the laser's and are the user's to change;
-  // zero means the user wants that tag left out.
 }
 
 /**
@@ -160,6 +160,13 @@ export function applyBrush(
     result.accepted++;
   }
   return result;
+}
+
+/** Apply a change from the properties panel to an accepted tree, in place. */
+export function patchAcceptedTree(tree: AcceptedTree, patch: AcceptedTreePatch): void {
+  if (patch.leaf !== undefined) tree.leaf = patch.leaf ?? undefined;
+  if (patch.height !== undefined) tree.height = Math.max(0, patch.height);
+  if (patch.crown !== undefined) tree.crown = Math.max(0, patch.crown);
 }
 
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
@@ -499,7 +506,7 @@ export class TreeMode {
    * Accept the proposal under the pointer, or open the accepted tree there for
    * its properties. A click on neither closes whichever tree was open.
    */
-  click(point: { x: number; y: number }): "accepted" | "selected" | null {
+  click(point: { x: number; y: number }): "accepted" | null {
     if (!this.enabled) return null;
     const box: [PointLike, PointLike] = [
       [point.x - CLICK_RADIUS_PX, point.y - CLICK_RADIUS_PX],
@@ -511,7 +518,7 @@ export class TreeMode {
       if (this.accepted.has(key)) {
         this.selectedKey = key;
         this.publish();
-        return "selected";
+        return null;
       }
       const tree = this.drawn.get(key);
       if (!tree || tree.status !== "proposed") continue;
@@ -538,9 +545,7 @@ export class TreeMode {
   updateAccepted(key: string, patch: AcceptedTreePatch, save = true): void {
     const tree = this.accepted.get(key);
     if (!tree) return;
-    if (patch.leaf !== undefined) tree.leaf = patch.leaf ?? undefined;
-    if (patch.height !== undefined) tree.height = Math.max(0, patch.height);
-    if (patch.crown !== undefined) tree.crown = Math.max(0, patch.crown);
+    patchAcceptedTree(tree, patch);
     if (save) writeAccepted(this.accepted);
     this.publish();
   }

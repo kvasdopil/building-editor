@@ -6,7 +6,7 @@ register("./ts-hooks.mjs", import.meta.url);
 
 const { buildTreeChangeset, countTreeKinds, isUploadResult, treeTags, uploadedTrees } =
   await import("../../src/lib/trees/tree-changeset.ts");
-const { applyBrush } = await import("../../src/lib/trees/tree-mode.ts");
+const { applyBrush, patchAcceptedTree } = await import("../../src/lib/trees/tree-mode.ts");
 const { toOsmChangeXml, changesetSize } = await import("../../src/lib/osm/changeset.ts");
 
 const tree = (key, leaf) => ({
@@ -152,4 +152,15 @@ test("height and crown width are written to one decimal, and left out when empti
     height: "8",
   });
   assert.deepEqual(treeTags({ ...tree("a"), height: 0, crown: 0 }), { natural: "tree" });
+  assert.deepEqual(treeTags({ ...tree("a"), height: 0.04, crown: 0.04 }), { natural: "tree" });
+});
+
+test("a tree's properties change its kind and lengths, and nothing else", () => {
+  const edited = tree("a", "broad");
+  patchAcceptedTree(edited, { height: 9.5 });
+  assert.deepEqual([edited.leaf, edited.height, edited.crown], ["broad", 9.5, 6]);
+  patchAcceptedTree(edited, { leaf: "palm", crown: -3 });
+  assert.deepEqual([edited.leaf, edited.height, edited.crown], ["palm", 9.5, 0]);
+  patchAcceptedTree(edited, { leaf: null });
+  assert.equal(edited.leaf, undefined);
 });

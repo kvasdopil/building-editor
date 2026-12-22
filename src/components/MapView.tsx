@@ -1676,7 +1676,6 @@ export function MapView() {
         if (treeBrushRef.current) return;
         const outcome = treeModeRef.current?.click(event.point);
         if (outcome === "accepted") setNotice("Tree accepted. Submit uploads it.");
-
         return;
       }
       if (
