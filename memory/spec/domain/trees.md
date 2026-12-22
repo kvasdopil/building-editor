@@ -46,6 +46,7 @@ same size on the pale basemap.
 | Green                  | In OSM (`natural=tree`)                                               |
 | White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence    |
 | Purple                 | A proposal the user accepted: new, pending upload                     |
+| Circle under a mark    | The crown, to scale: faint for a proposal, purple once accepted       |
 | Grey                   | Found inside a mapped wood; shown only when asked for, never proposed |
 
 The leaf kind comes only from OSM tags: `leaf_type=needleleaved` is a conifer, `leaf_type=palm` a
@@ -122,8 +123,8 @@ probability. The panel filters proposals by level; high and medium are shown by 
 
 Clicking a proposal accepts it: it turns purple and is stored in the browser
 (`localStorage`, `building-explorer:accepted-trees`) with its position, height, crown width and
-confidence, and the kind of tree where the user gave one. Clicking an accepted tree returns it to
-the proposals. **Clear** in the panel returns
+confidence, and the kind of tree where the user gave one. Clicking an accepted tree selects it and opens its
+properties (below). **Clear** in the panel returns
 all of them. Accepted trees are drawn from that store, so they stay on the map across reloads.
 
 The **brush** in the panel accepts many at once. While it is on, a circle follows the pointer
@@ -147,6 +148,24 @@ slider sets the radius, 10–120 screen pixels, so the ground it covers follows 
 does not pan the map while the brush is on; the wheel still zooms. A stroke reports how many trees
 it accepted, retyped and returned.
 
+## A tree's properties
+
+Clicking an accepted tree selects it: a ring marks it on the map and its properties open at the
+foot of the panel. Clicking the map elsewhere, or the panel's close button, deselects it; a tree
+that is returned, cleared or uploaded is deselected with it. Only accepted trees can be selected:
+proposals have nothing to change yet, and trees already in OSM are not edited here. With the brush
+on, clicks belong to the brush.
+
+- `leaf_type`: not set, broadleaved, needleleaved or palm; the mark on the map follows.
+- `height` and `diameter_crown`: each has the building panel's sideways drag grip, half a metre a
+  step and snapped to half metres, and a field to type in. Emptying the field leaves that tag out
+  of the upload.
+- The tags the tree will be uploaded with are listed under the rows.
+- **Return to proposals** takes the tree back.
+
+Every found tree's crown is drawn to scale as a circle under its mark, so a change to
+`diameter_crown` shows on the map as it is dragged. Changes are stored with the accepted tree.
+
 ## Submitting
 
 **Submit**, beside the accepted count, opens a review of the accepted trees: how many of each
@@ -155,7 +174,8 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
 ([submission spec](osm-submission.md)), on the real OSM after a second, confirming press.
 
 - Each tree is a new node tagged `natural=tree`, plus `leaf_type=broadleaved`, `needleleaved` or
-  `palm` where a kind was given. The measured height and crown width are not written.
+  `palm` where a kind was given, `height` and `diameter_crown` in metres to one decimal. The two
+  lengths are the laser's unless changed in the tree's properties; one set to nothing is left out.
 - Only accepted trees standing in OSM data loaded right now are offered. The others are left out
   and counted in the review, because nothing says whether they were mapped since; go to them and
   submit from there.

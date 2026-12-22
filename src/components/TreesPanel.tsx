@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FiCheck, FiChevronDown, FiUploadCloud } from "react-icons/fi";
 import {
+  type AcceptedTreePatch,
   type TreeBrushMode,
   type TreeFilter,
   type TreeModeState,
@@ -8,6 +9,8 @@ import {
 } from "@/lib/trees/tree-mode";
 
 const CONFIDENCE_LABELS = { high: "High", medium: "Medium", low: "Low" } as const;
+
+import { TreeProps } from "./TreeProps";
 
 /** The map's own marks, redrawn small for the legend. */
 function Mark({
@@ -91,6 +94,11 @@ interface TreesPanelProps {
   onBrushRadius: (radius: number) => void;
   /** Open the review that uploads the accepted trees. */
   onSubmit: () => void;
+  /** Change, store, return or close the selected tree, `state.selected`. */
+  onTreeChange: (key: string, patch: AcceptedTreePatch, save?: boolean) => void;
+  onTreeCommit: () => void;
+  onTreeReturn: (key: string) => void;
+  onTreeClose: () => void;
 }
 
 /** The brush's smallest and largest radius, screen pixels. */
@@ -113,7 +121,12 @@ export function TreesPanel({
   onBrushMode,
   onBrushRadius,
   onSubmit,
+  onTreeChange,
+  onTreeCommit,
+  onTreeReturn,
+  onTreeClose,
 }: TreesPanelProps) {
+  const selected = state.selected;
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const shownMode = BRUSH_MODES.find(({ mode }) => mode === brushMode) ?? BRUSH_MODES[0];
   const status = !live
@@ -126,7 +139,7 @@ export function TreesPanel({
           ? brushMode === "approve"
             ? "Drag over proposals to accept them; hold Alt to take them back."
             : `Drag to accept proposals as ${shownMode.label.toLowerCase()} trees and retype accepted ones; hold Alt to take them back.`
-          : "Click a proposed tree to accept it. Submit uploads the accepted trees.";
+          : "Click a proposed tree to accept it, an accepted one to change it. Submit uploads the accepted trees.";
 
   return (
     <div className="flex w-64 flex-col gap-1.5 border-t border-slate-100 px-1 pt-1.5 pb-1 text-xs text-slate-700">
@@ -282,6 +295,15 @@ export function TreesPanel({
         )}
       </div>
       <output className="block text-[11px] leading-snug text-slate-500">{status}</output>
+      {selected && (
+        <TreeProps
+          tree={selected}
+          onChange={(patch, save) => onTreeChange(selected.key, patch, save)}
+          onCommit={onTreeCommit}
+          onReturn={() => onTreeReturn(selected.key)}
+          onClose={onTreeClose}
+        />
+      )}
     </div>
   );
 }

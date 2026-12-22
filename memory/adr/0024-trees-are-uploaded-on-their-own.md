@@ -26,7 +26,9 @@ their validation.
 - The changeset is the building upload's `ChangesetPlan` with nothing but created nodes, posted to
   the same `/api/osm/changeset` route. No server code changes.
 - A tree is `natural=tree`, with `leaf_type` only when the user said what kind it is through a
-  brush mode. Height and crown width from the laser scan are not written.
+  brush mode or its properties. `height` and `diameter_crown` are written from the laser scan,
+  each changeable per tree before the upload and left out when emptied. (At first neither was
+  written; they were added on request, with the properties to correct them.)
 - The real OSM asks for a second press, as the building upload does.
 - An uploaded tree is remembered in the browser until the OSM data read back contains it.
 - Only accepted trees standing in OSM data loaded at that moment are offered for upload.
@@ -40,9 +42,11 @@ their validation.
   failing would hold the other back.
 - Reusing the plan format keeps one upload path, one token handling and one place that renders
   osmChange.
-- `leaf_type` is only as good as what the user looked at, so the app never guesses it. The laser
-  height is a canopy-top reading at about 2 points/m² and tends low; writing it would put a
-  measurement of unknown quality on every tree.
+- `leaf_type` is only as good as what the user looked at, so the app never guesses it.
+- The laser height is a canopy-top reading at about 2 points/m² and tends low, and the crown width
+  is the diameter of a circle with the crown's area. Both are measurements rather than guesses,
+  the changeset names their source, the crown is drawn to scale so a wrong one can be seen, and
+  either can be corrected or dropped per tree.
 - OSM tiles are cached here and upstream. Without remembering uploads, a reload could propose the
   same crown again and a second upload would duplicate the node.
 - Accepted trees are kept across sessions, so one can be days old and far from the view. The only
