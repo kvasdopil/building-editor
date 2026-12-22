@@ -73,3 +73,6 @@ Related documents:
 - [0023 - The Ground colouring reads the finest terrain, unaligned](0023-ground-colouring-reads-finest-terrain.md):
   Why the map's height-above-ground colouring reads Mapterhorn finer than the 3D view's z13 and
   skips the per-survey alignment. Read before changing terrain zooms or comparing Ground with 3D.
+- [0024 - Trees are uploaded on their own](0024-trees-are-uploaded-on-their-own.md):
+  Why accepted trees go to OSM in a changeset of their own, what each is tagged with, and how an
+  uploaded tree is kept from being proposed again. Read before changing tree tags or the upload.

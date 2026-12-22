@@ -14,12 +14,14 @@ import type { TileSearch } from "./search-tile";
  * The trees mode of the map, kept apart from the building editor: it owns one
  * source and one layer, reads mapped trees and woods from the OSM tiles the
  * editor already loads, finds unmapped trees in the national laser scan tile by
- * tile, and remembers which of those the user accepted. Nothing here uploads.
+ * tile, and remembers which of those the user accepted. Nothing here uploads:
+ * the accepted trees are handed out for a changeset, and taken back as uploaded.
  */
 
 const SOURCE = "trees";
 export const TREE_LAYER = "trees";
 const ACCEPTED_STORAGE_KEY = "building-explorer:accepted-trees";
+const UPLOADED_STORAGE_KEY = "building-explorer:uploaded-trees";
 
 const MAX_CONCURRENT_TILES = 2;
 /** Two crowns closer than this across a tile edge are one tree seen twice. */
@@ -41,14 +43,43 @@ export const DEFAULT_TREE_FILTER: TreeFilter = {
   woodland: false,
 };
 
-/** A proposal the user accepted, kept across reloads until submission exists. */
-interface AcceptedTree {
+/**
+ * What the brush does to the trees it passes over. `approve` accepts proposals
+ * and says nothing about what kind of tree each is; a leaf accepts them as that
+ * kind and also gives it to the accepted trees it touches.
+ */
+export type TreeBrushMode = "approve" | TreeLeaf;
+
+/** A proposal the user accepted, kept across reloads until it is uploaded. */
+export interface AcceptedTree {
   key: string;
   lon: number;
   lat: number;
   height: number;
   crown: number;
   confidence: TreeConfidence;
+  /** The kind the user gave it; absent when they only approved it. */
+  leaf?: TreeLeaf;
+}
+
+/**
+ * A tree this browser uploaded, kept until the OSM data read back shows it. The
+ * tile cache can be older than the upload, and without this the same crown
+ * would be proposed, accepted and uploaded a second time.
+ */
+interface UploadedTree {
+  id: string;
+  lon: number;
+  lat: number;
+  leaf: TreeLeaf;
+}
+
+/** What a brush stroke or a click changed. */
+export interface TreeBrushResult {
+  accepted: number;
+  returned: number;
+  /** Accepted trees given another kind. */
+  retyped: number;
 }
 
 export interface TreeModeState {
@@ -62,7 +93,56 @@ export interface TreeModeState {
   accepted: number;
 }
 
+/** What a review of the accepted trees found, before any are uploaded. */
+export interface TreeUploadCandidates {
+  /** Accepted trees standing in OSM data that is loaded, with no mapped tree beside them. */
+  ready: AcceptedTree[];
+  /** Accepted trees whose area is not loaded, so nothing says whether they are mapped. */
+  unchecked: number;
+  /** Accepted trees dropped because OSM now has a tree beside them. */
+  alreadyMapped: number;
+}
+
+/**
+ * What the brush does to the trees `under` it. `erase` takes accepted trees
+ * back. `approve` accepts the proposals; a leaf accepts them as that kind and
+ * gives it to the accepted trees as well. Changes `accepted` in place.
+ */
+export function applyBrush(
+  accepted: Map<string, AcceptedTree>,
+  proposals: Iterable<AcceptedTree>,
+  under: (tree: { lon: number; lat: number }) => boolean,
+  action: TreeBrushMode | "erase",
+): TreeBrushResult {
+  const result: TreeBrushResult = { accepted: 0, returned: 0, retyped: 0 };
+  if (action === "erase") {
+    for (const tree of [...accepted.values()].filter(under)) {
+      accepted.delete(tree.key);
+      result.returned++;
+    }
+    return result;
+  }
+  const leaf = action === "approve" ? undefined : action;
+  if (leaf) {
+    for (const tree of accepted.values()) {
+      if (tree.leaf === leaf || !under(tree)) continue;
+      tree.leaf = leaf;
+      result.retyped++;
+    }
+  }
+  for (const { key, lon, lat, height, crown, confidence } of [...proposals].filter(under)) {
+    accepted.set(key, { key, lon, lat, height, crown, confidence, leaf });
+    result.accepted++;
+  }
+  return result;
+}
+
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
+const LEAVES: readonly TreeLeaf[] = ["broad", "needle", "palm"];
+
+function isLeaf(value: unknown): value is TreeLeaf {
+  return LEAVES.some((leaf) => leaf === value);
+}
 
 function isConfidence(value: unknown): value is TreeConfidence {
   return TREE_CONFIDENCES.some((confidence) => confidence === value);
@@ -82,26 +162,48 @@ function isAcceptedTree(value: unknown): value is AcceptedTree {
     "crown" in value &&
     typeof value.crown === "number" &&
     "confidence" in value &&
-    isConfidence(value.confidence)
+    isConfidence(value.confidence) &&
+    (!("leaf" in value) || value.leaf === undefined || isLeaf(value.leaf))
   );
 }
 
-function readAccepted(): Map<string, AcceptedTree> {
+function isUploadedTree(value: unknown): value is UploadedTree {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "id" in value &&
+    typeof value.id === "string" &&
+    "lon" in value &&
+    typeof value.lon === "number" &&
+    "lat" in value &&
+    typeof value.lat === "number" &&
+    "leaf" in value &&
+    isLeaf(value.leaf)
+  );
+}
+
+function readStored<T>(storageKey: string, isOne: (value: unknown) => value is T): T[] {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(ACCEPTED_STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(stored)) return new Map();
-    return new Map(stored.filter(isAcceptedTree).map((tree) => [tree.key, tree]));
+    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+    return Array.isArray(stored) ? stored.filter(isOne) : [];
   } catch {
-    return new Map();
+    return [];
   }
 }
 
-function writeAccepted(accepted: Map<string, AcceptedTree>): void {
+function writeStored(storageKey: string, trees: Iterable<unknown>): void {
   try {
-    window.localStorage.setItem(ACCEPTED_STORAGE_KEY, JSON.stringify([...accepted.values()]));
+    window.localStorage.setItem(storageKey, JSON.stringify([...trees]));
   } catch {
     // Private mode or a full store: the choice lasts for this session only.
   }
+}
+
+function readAccepted(): Map<string, AcceptedTree> {
+  return new Map(readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree).map((tree) => [tree.key, tree]));
+}
+
+function writeAccepted(accepted: Map<string, AcceptedTree>): void {
+  writeStored(ACCEPTED_STORAGE_KEY, accepted.values());
 }
 
 // --------------------------------------------------------------------- icons
@@ -154,7 +256,6 @@ function treeImage(leaf: TreeLeaf, kind: TreeKind) {
   return { width: size, height: size, data };
 }
 
-const LEAVES: readonly TreeLeaf[] = ["broad", "needle", "palm"];
 const KINDS: readonly TreeKind[] = ["mapped", "proposed", "accepted", "woodland"];
 const iconName = (leaf: TreeLeaf, kind: TreeKind) => `tree-${leaf}-${kind}`;
 
@@ -243,6 +344,7 @@ export class TreeMode {
   private readonly running = new Set<string>();
   private readonly waiting: TileId[] = [];
   private readonly accepted = readAccepted();
+  private uploaded = readStored(UPLOADED_STORAGE_KEY, isUploadedTree);
   /** Proposals as last drawn, for a click to find the one it landed on. */
   private drawn = new Map<string, DetectedTree>();
   /** The seam-merged trees of every searched tile, until another tile arrives. */
@@ -308,6 +410,7 @@ export class TreeMode {
         if (tree) this.mapped.push(tree);
       }
     }
+    this.forgetUploadedNowMapped();
     if (this.enabled) this.viewChanged();
     else this.publish();
   }
@@ -351,25 +454,29 @@ export class TreeMode {
   }
 
   /**
-   * Accept every shown proposal within `radius` pixels of any of `points`, or
-   * with `erase` take back every accepted tree there. Returns how many changed.
+   * Run the brush over every tree within `radius` pixels of any of `points`.
+   * `erase` takes accepted trees back. `approve` accepts the shown proposals;
+   * a leaf accepts them as that kind and gives it to accepted trees as well.
    * The map is redrawn once; `saveAccepted` stores the result when the stroke
    * ends, since a stroke calls this on every pointer move.
    */
-  brush(points: { x: number; y: number }[], radius: number, erase: boolean): number {
-    if (!this.enabled) return 0;
-    const candidates: Iterable<AcceptedTree> = erase ? this.accepted.values() : this.drawn.values();
-    const hit = [...candidates].filter((tree) => {
-      const at = this.map.project([tree.lon, tree.lat]);
-      return points.some((point) => Math.hypot(at.x - point.x, at.y - point.y) <= radius);
-    });
-    if (hit.length === 0) return 0;
-    for (const tree of hit) {
-      if (erase) this.accepted.delete(tree.key);
-      else this.accept(tree);
-    }
-    this.publish();
-    return hit.length;
+  brush(
+    points: { x: number; y: number }[],
+    radius: number,
+    action: TreeBrushMode | "erase",
+  ): TreeBrushResult {
+    if (!this.enabled) return { accepted: 0, returned: 0, retyped: 0 };
+    const result = applyBrush(
+      this.accepted,
+      this.drawn.values(),
+      (tree) => {
+        const at = this.map.project([tree.lon, tree.lat]);
+        return points.some((point) => Math.hypot(at.x - point.x, at.y - point.y) <= radius);
+      },
+      action,
+    );
+    if (result.accepted + result.returned + result.retyped > 0) this.publish();
+    return result;
   }
 
   /** Store the accepted trees. Call when a brush stroke ends. */
@@ -379,6 +486,67 @@ export class TreeMode {
 
   private accept({ key, lon, lat, height, crown, confidence }: AcceptedTree): void {
     this.accepted.set(key, { key, lon, lat, height, crown, confidence });
+  }
+
+  /**
+   * Sort the accepted trees for an upload. Accepted trees outlive the session
+   * and the view they were accepted in, so only those standing in OSM data
+   * loaded right now are offered: for the rest nothing here says whether
+   * somebody has mapped them since. One with a mapped tree beside it is no
+   * longer a new tree, and stops being accepted.
+   */
+  uploadCandidates(): TreeUploadCandidates {
+    const mapped = new Map<string, Placed[]>();
+    for (const tree of [...this.mapped, ...this.uploaded]) addToBuckets(mapped, tree);
+    const candidates: TreeUploadCandidates = { ready: [], unchecked: 0, alreadyMapped: 0 };
+    // Deleting the entry being visited is safe in a Map.
+    for (const tree of this.accepted.values()) {
+      const tile = tilesInBounds([tree.lon, tree.lat, tree.lon, tree.lat], 1).at(0);
+      if (!tile || !this.hasOsmTile(tile)) candidates.unchecked++;
+      else if (isNear(mapped, tree)) {
+        this.accepted.delete(tree.key);
+        candidates.alreadyMapped++;
+      } else candidates.ready.push(tree);
+    }
+    if (candidates.alreadyMapped > 0) {
+      writeAccepted(this.accepted);
+      this.publish();
+    }
+    return candidates;
+  }
+
+  /**
+   * The trees with these keys are in OSM now, under the node ids given. They
+   * stop being accepted and are drawn as mapped from here on, whether or not
+   * the OSM tiles read back have caught up.
+   */
+  markUploaded(trees: { key: string; nodeId: number }[]): void {
+    for (const { key, nodeId } of trees) {
+      const tree = this.accepted.get(key);
+      if (!tree) continue;
+      this.accepted.delete(key);
+      this.uploaded.push({
+        id: `node/${nodeId}`,
+        lon: tree.lon,
+        lat: tree.lat,
+        leaf: tree.leaf ?? "broad",
+      });
+    }
+    writeAccepted(this.accepted);
+    writeStored(UPLOADED_STORAGE_KEY, this.uploaded);
+    this.publish();
+  }
+
+  /** Stop remembering an uploaded tree once the loaded OSM data has it. */
+  private forgetUploadedNowMapped(): void {
+    if (this.uploaded.length === 0) return;
+    const mapped = new Map<string, Placed[]>();
+    for (const tree of this.mapped) addToBuckets(mapped, tree);
+    const ids = new Set(this.mapped.map((tree) => tree.id));
+    const kept = this.uploaded.filter((tree) => !ids.has(tree.id) && !isNear(mapped, tree));
+    if (kept.length === this.uploaded.length) return;
+    this.uploaded = kept;
+    writeStored(UPLOADED_STORAGE_KEY, kept);
   }
 
   clearAccepted(): void {
@@ -487,19 +655,21 @@ export class TreeMode {
       uncovered: this.tilesInView().filter(
         (tile) => this.results.get(tileKey(tile))?.covered === false,
       ).length,
-      mapped: this.mapped.length,
+      mapped: this.mapped.length + this.uploaded.length,
       proposed: { high: 0, medium: 0, low: 0 },
       woodland: 0,
       accepted: this.accepted.size,
     };
 
-    for (const tree of this.mapped) point(tree.lon, tree.lat, tree.leaf, "mapped", { id: tree.id });
+    for (const tree of [...this.mapped, ...this.uploaded]) {
+      point(tree.lon, tree.lat, tree.leaf, "mapped", { id: tree.id });
+    }
 
     // A crown on a tile edge can come back under another key once the
     // neighbouring tile is searched, so an accepted tree also hides whatever
     // is proposed on top of it.
-    const taken = new Map<string, AcceptedTree[]>();
-    for (const tree of this.accepted.values()) addToBuckets(taken, tree);
+    const taken = new Map<string, Placed[]>();
+    for (const tree of [...this.accepted.values(), ...this.uploaded]) addToBuckets(taken, tree);
     const drawn = new Map<string, DetectedTree>();
     for (const tree of this.enabled ? this.detected() : []) {
       if (tree.status === "osm" || this.accepted.has(tree.key)) continue;
@@ -522,7 +692,7 @@ export class TreeMode {
     // Accepted trees are drawn from what was stored, so they stay on the map
     // whether or not their tile has been searched again this session.
     for (const tree of this.enabled ? this.accepted.values() : []) {
-      point(tree.lon, tree.lat, "broad", "accepted", { key: tree.key });
+      point(tree.lon, tree.lat, tree.leaf ?? "broad", "accepted", { key: tree.key });
     }
     this.drawn = drawn;
 

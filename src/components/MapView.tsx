@@ -121,16 +121,19 @@ import {
 } from "@/lib/roofs";
 import { sliceBuilding } from "@/lib/slice";
 import { fetchLidarBounds, type LidarCloud } from "@/lib/lidar";
-import { tileCountForBounds } from "@/lib/osm/tiles";
+import { tileCountForBounds, tileKey, tilesInBounds } from "@/lib/osm/tiles";
 import { type LidarColourMode, LidarMapLayer } from "@/lib/lidar-map-layer";
 import RangeSlider from "./RangeSlider";
 import { type BrushStroke, useTreeBrush } from "@/lib/trees/use-tree-brush";
 import { TreesPanel } from "./TreesPanel";
+import { TreeSubmitDialog } from "./TreeSubmitDialog";
 import {
   DEFAULT_TREE_FILTER,
+  type TreeBrushMode,
   type TreeFilter,
   TreeMode,
   type TreeModeState,
+  type TreeUploadCandidates,
 } from "@/lib/trees/tree-mode";
 
 const BASEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -1469,20 +1472,26 @@ export function MapView() {
   const [treeState, setTreeState] = useState<TreeModeState>(EMPTY_TREE_STATE);
   const [treeFilter, setTreeFilter] = useState<TreeFilter>(DEFAULT_TREE_FILTER);
   const [treeBrush, setTreeBrush] = useState(false);
+  const [treeBrushMode, setTreeBrushMode] = useState<TreeBrushMode>("approve");
   const [treeBrushRadius, setTreeBrushRadius] = useState(40);
+  /** The accepted trees under review for upload, or null while that is closed. */
+  const [treeSubmission, setTreeSubmission] = useState<TreeUploadCandidates | null>(null);
   const treeBrushRef = useRef(false);
   const treeBrushActive = treeBrush && editorMode === "trees" && mapReady;
-  const onTreeBrushStroke = useCallback(({ accepted, returned }: BrushStroke) => {
-    const count = accepted || returned;
-    setNotice(
-      `${count} ${count === 1 ? "tree" : "trees"} ${accepted ? "accepted" : "returned to the proposals"}. Nothing is uploaded.`,
-    );
+  const onTreeBrushStroke = useCallback(({ accepted, returned, retyped }: BrushStroke) => {
+    const said = [
+      accepted > 0 ? `${accepted} accepted` : null,
+      retyped > 0 ? `${retyped} retyped` : null,
+      returned > 0 ? `${returned} returned to the proposals` : null,
+    ].filter((part) => part !== null);
+    setNotice(`Trees: ${said.join(", ")}.`);
   }, []);
   const treeBrushCircleRef = useTreeBrush(
     mapRef,
     treeModeRef,
     treeBrushActive,
     treeBrushRadius,
+    treeBrushMode,
     onTreeBrushStroke,
   );
   /** A node or wall drag is in flight, so Escape belongs to it rather than to a mode. */
@@ -1665,7 +1674,7 @@ export function MapView() {
         // The brush has already dealt with this press on pointer-down.
         if (treeBrushRef.current) return;
         const outcome = treeModeRef.current?.click(event.point);
-        if (outcome === "accepted") setNotice("Tree accepted. It is kept locally, not uploaded.");
+        if (outcome === "accepted") setNotice("Tree accepted. Submit uploads it.");
         else if (outcome === "returned") setNotice("Tree returned to the proposals");
         return;
       }
@@ -4845,9 +4854,15 @@ export function MapView() {
             onFilter={chooseTreeFilter}
             onClearAccepted={() => treeModeRef.current?.clearAccepted()}
             brush={treeBrush}
+            brushMode={treeBrushMode}
             brushRadius={treeBrushRadius}
             onBrush={setTreeBrush}
+            onBrushMode={setTreeBrushMode}
             onBrushRadius={setTreeBrushRadius}
+            onSubmit={() => {
+              setTreeBrush(false);
+              setTreeSubmission(treeModeRef.current?.uploadCandidates() ?? null);
+            }}
           />
         )}
       </div>
@@ -5109,6 +5124,29 @@ export function MapView() {
           setSubmitOpen(true);
         }}
       />
+
+      {treeSubmission && (
+        <TreeSubmitDialog
+          candidates={treeSubmission}
+          onClose={() => setTreeSubmission(null)}
+          onUploaded={(uploaded) => {
+            treeModeRef.current?.markUploaded(uploaded);
+            // Read each tile a new tree stands in again, past every cache, so
+            // the map has them from OSM rather than from this browser's memory.
+            // Per tile rather than one enclosing box, which is capped.
+            const keys = new Set(uploaded.map(({ key }) => key));
+            const asked = new Set<string>();
+            for (const { key, lon, lat } of treeSubmission.ready) {
+              if (!keys.has(key)) continue;
+              const at: Bounds = [lon, lat, lon, lat];
+              const tile = tilesInBounds(at, 1).map(tileKey).join();
+              if (asked.has(tile)) continue;
+              asked.add(tile);
+              loaderRef.current?.refresh(at);
+            }
+          }}
+        />
+      )}
 
       <SubmitDialog
         open={submitOpen}

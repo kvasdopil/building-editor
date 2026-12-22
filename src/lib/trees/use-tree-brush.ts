@@ -1,16 +1,14 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { Map as MaplibreMap } from "maplibre-gl";
-import type { TreeMode } from "./tree-mode";
+import type { TreeBrushMode, TreeBrushResult, TreeMode } from "./tree-mode";
 
 /** What one stroke of the brush did, for the caller to report. */
-export interface BrushStroke {
-  accepted: number;
-  returned: number;
-}
+export type BrushStroke = TreeBrushResult;
 
 /**
- * The approve brush: while `active`, dragging over the map accepts every shown
- * proposal the circle passes over, and holding Alt takes accepted ones back.
+ * The tree brush: while `active`, dragging over the map accepts every shown
+ * proposal the circle passes over, as the kind of tree `mode` names if it names
+ * one, and holding Alt takes accepted ones back.
  * Dragging no longer pans while it is on; the wheel still zooms.
  *
  * Returns a ref for the element that shows the circle. It is moved here, on
@@ -21,15 +19,18 @@ export function useTreeBrush(
   treeModeRef: RefObject<TreeMode | null>,
   active: boolean,
   radius: number,
+  mode: TreeBrushMode,
   onStroke: (stroke: BrushStroke) => void,
 ): RefObject<HTMLDivElement | null> {
   const circleRef = useRef<HTMLDivElement | null>(null);
   const radiusRef = useRef(radius);
+  const modeRef = useRef(mode);
   const onStrokeRef = useRef(onStroke);
   useEffect(() => {
     radiusRef.current = radius;
+    modeRef.current = mode;
     onStrokeRef.current = onStroke;
-  }, [radius, onStroke]);
+  }, [radius, mode, onStroke]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -49,9 +50,15 @@ export function useTreeBrush(
 
     const paint = (points: { x: number; y: number }[], erase: boolean) => {
       if (!stroke) return;
-      const changed = treeModeRef.current?.brush(points, radiusRef.current, erase) ?? 0;
-      if (erase) stroke.returned += changed;
-      else stroke.accepted += changed;
+      const changed = treeModeRef.current?.brush(
+        points,
+        radiusRef.current,
+        erase ? "erase" : modeRef.current,
+      );
+      if (!changed) return;
+      stroke.accepted += changed.accepted;
+      stroke.returned += changed.returned;
+      stroke.retyped += changed.retyped;
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -63,6 +70,7 @@ export function useTreeBrush(
         y: event.offsetY,
         accepted: 0,
         returned: 0,
+        retyped: 0,
       };
       canvas.setPointerCapture(event.pointerId);
       paint([{ x: event.offsetX, y: event.offsetY }], event.altKey);
@@ -90,11 +98,11 @@ export function useTreeBrush(
     /** Store and report what the stroke changed, however it ended. */
     const settle = () => {
       if (!stroke) return;
-      const { accepted, returned } = stroke;
+      const { accepted, returned, retyped } = stroke;
       stroke = undefined;
-      if (accepted === 0 && returned === 0) return;
+      if (accepted + returned + retyped === 0) return;
       treeModeRef.current?.saveAccepted();
-      onStrokeRef.current({ accepted, returned });
+      onStrokeRef.current({ accepted, returned, retyped });
     };
 
     const finish = (event: PointerEvent) => {
