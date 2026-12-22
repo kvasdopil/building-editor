@@ -244,7 +244,11 @@ function writeStored(storageKey: string, trees: Iterable<unknown>): void {
 }
 
 function readAccepted(): Map<string, AcceptedTree> {
-  return new Map(readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree).map((tree) => [tree.key, tree]));
+  const trees = readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree);
+  // A length stored before the limits existed is held to them too, so nothing
+  // over a limit can be uploaded.
+  for (const tree of trees) patchAcceptedTree(tree, { height: tree.height, crown: tree.crown });
+  return new Map(trees.map((tree) => [tree.key, tree]));
 }
 
 function writeAccepted(accepted: Map<string, AcceptedTree>): void {

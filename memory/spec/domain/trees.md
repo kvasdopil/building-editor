@@ -161,7 +161,8 @@ on, clicks belong to the brush.
 
 - `leaf_type`: not set, broadleaved, needleleaved or palm; the mark on the map follows.
 - A length is applied as it is typed once it reads as a positive number within its limit: 60 m for
-  `height`, 40 m for `diameter_crown`. The limits are there to catch a slip such as 215 for 21.5.
+  `height`, 40 m for `diameter_crown`. The limits are there to catch a slip such as 215 for 21.5,
+  and a length stored before they existed is brought down to them when the trees are read.
   Anything else typed stays in the field, marked red, without changing the tree, and the grip
   stops at the limit. Under 0.05 m rounds to nothing and the tag is left out.
 - `height` and `diameter_crown`: each has the building panel's sideways drag grip, half a metre a
