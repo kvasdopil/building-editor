@@ -44,6 +44,7 @@ same size on the pale basemap.
 | Triangle pointing up   | A conifer                                                             |
 | Diamond                | A palm                                                                |
 | Green                  | In OSM (`natural=tree`)                                               |
+| Green, purple edge     | In OSM, with a change waiting to be uploaded                          |
 | White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence    |
 | Purple                 | A proposal the user accepted: new, pending upload                     |
 | Circle under a mark    | The crown, to scale: faint for a proposal, purple once accepted       |
@@ -145,7 +146,7 @@ name and mark; choosing a mode also turns the brush on.
 
 An accepted tree is drawn with its kind's mark: up for a conifer, a diamond for a palm, down for
 broadleaved and for a tree whose kind was left unsaid. A click, with the brush off, always accepts
-without a kind. Trees already in OSM are never retyped. A **Size**
+without a kind. Trees already in OSM are never retyped by the brush. A **Size**
 slider sets the radius, 10–120 screen pixels, so the ground it covers follows the zoom. Dragging
 does not pan the map while the brush is on; the wheel still zooms. A stroke reports how many trees
 it accepted, retyped and returned.
@@ -155,8 +156,9 @@ it accepted, retyped and returned.
 Clicking an accepted tree selects it: a ring marks it on the map and its properties open at the
 foot of the panel. Clicking empty map, or the panel's close button, deselects it (clicking a proposal accepts that
 proposal and leaves the selection as it is); a tree
-that is returned, cleared or uploaded is deselected with it. Only accepted trees can be selected:
-proposals have nothing to change yet, and trees already in OSM are not edited here. With the brush
+that is returned, cleared or uploaded is deselected with it. Accepted trees and trees in OSM can be
+selected; proposals have nothing to change yet. A tree in OSM can be selected while its node is in
+the loaded data; one only remembered from an upload cannot, until the data has it. With the brush
 on, clicks belong to the brush.
 
 - `leaf_type`: not set, broadleaved, needleleaved or palm; the mark on the map follows.
@@ -174,9 +176,25 @@ on, clicks belong to the brush.
 The crown of every shown proposal and every accepted tree is drawn to scale as a circle under its mark, so a change to
 `diameter_crown` shows on the map as it is dragged. Changes are stored with the accepted tree.
 
+### Trees already in OSM
+
+Selecting a tree in OSM shows what its tags say: `leaf_type` when it is one of the three kinds,
+`height` and `diameter_crown` in metres. Changing one makes a pending change
+([ADR 0025](../../adr/0025-trees-in-osm-can-be-changed.md)):
+
+- The tree is drawn green with a purple edge, the panel counts it under **In OSM, changed**, and
+  its properties list what will change (`height=12`, `leaf_type removed`).
+- **Discard changes** drops it. A change that puts every tag back as OSM has it is dropped too.
+- Pending changes are stored in the browser (`building-explorer:tree-edits`), per field, and laid
+  over whatever the node's tags are when it is next read.
+- Nothing else about the tree can be changed: not its position or other tags, and it cannot be
+  deleted. The brush leaves trees in OSM alone.
+- A tree in OSM with a crown width, tagged or pending, has its crown drawn in green.
+
 ## Submitting
 
-**Submit**, beside the accepted count, opens a review of the accepted trees: how many of each
+**Submit**, beside the accepted count, is there when a tree is accepted or a tree in OSM has a
+pending change. It opens a review of both: how many of each
 kind, the OSM account, and the changeset's comment and source (prefilled, both editable). Uploading
 sends one changeset through the same `/api/osm/changeset` route and sign-in as buildings
 ([submission spec](osm-submission.md)), on the real OSM after a second, confirming press.
@@ -184,6 +202,12 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
 - Each tree is a new node tagged `natural=tree`, plus `leaf_type=broadleaved`, `needleleaved` or
   `palm` where a kind was given, `height` and `diameter_crown` in metres to one decimal. The two
   lengths are the laser's unless changed in the tree's properties; one set to nothing is left out.
+- A changed tree is sent as its node, whole: every tag it has, with the changed ones replaced or
+  removed, at the version it was read. The review lists each change. The API refuses one whose
+  node has changed since, and then nothing is written.
+- A change is uploaded only while its node is loaded; the others are counted in the review and
+  stay pending. After the upload the tags sent and the new version are remembered in the browser
+  (`building-explorer:saved-tree-edits`) until the loaded data has that version.
 - Only accepted trees standing in OSM data loaded right now are offered. The others are left out
   and counted in the review, because nothing says whether they were mapped since; go to them and
   submit from there.

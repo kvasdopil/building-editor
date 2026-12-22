@@ -18,7 +18,8 @@ a confirmation.
 
 Trees mode is a second caller of `/api/osm/changeset`: it posts a plan of nothing but new
 `natural=tree` nodes from its own small review, which skips this document's review and pre-upload
-checks because none of them apply to a lone node. See [trees.md](trees.md#submitting) and
+checks because none of them apply to a lone node. The same changeset also carries changes to trees already in OSM, each as its node modified at the
+version read. See [trees.md](trees.md#submitting) and
 [ADR 0024](../../adr/0024-trees-are-uploaded-on-their-own.md).
 
 ## What a changeset must carry

@@ -193,6 +193,7 @@ const EMPTY_TREE_STATE: TreeModeState = {
   proposed: { high: 0, medium: 0, low: 0 },
   woodland: 0,
   accepted: 0,
+  edited: 0,
   selected: null,
 };
 
@@ -4859,11 +4860,12 @@ export function MapView() {
             onBrush={setTreeBrush}
             onBrushMode={setTreeBrushMode}
             onBrushRadius={setTreeBrushRadius}
-            onTreeChange={(key, patch, save) =>
-              treeModeRef.current?.updateAccepted(key, patch, save)
-            }
+            onTreeChange={(key, patch, save) => treeModeRef.current?.updateTree(key, patch, save)}
             onTreeCommit={() => treeModeRef.current?.saveAccepted()}
-            onTreeReturn={(key) => treeModeRef.current?.returnAccepted(key)}
+            onTreeReturn={(key, source) => {
+              if (source === "osm") treeModeRef.current?.discardEdit(key);
+              else treeModeRef.current?.returnAccepted(key);
+            }}
             onTreeClose={() => treeModeRef.current?.deselect()}
             onSubmit={() => {
               setTreeBrush(false);
@@ -5135,14 +5137,21 @@ export function MapView() {
         <TreeSubmitDialog
           candidates={treeSubmission}
           onClose={() => setTreeSubmission(null)}
-          onUploaded={(uploaded) => {
-            treeModeRef.current?.markUploaded(uploaded);
+          onUploaded={(uploaded, edited) => {
+            treeModeRef.current?.markUploaded(uploaded, edited);
             // Read each tile a new tree stands in again, past every cache, so
             // the map has them from OSM rather than from this browser's memory.
             // Per tile rather than one enclosing box, which is capped.
-            const keys = new Set(uploaded.map(({ key }) => key));
+            const keys = new Set([
+              ...uploaded.map(({ key }) => key),
+              ...edited.map(({ id }) => id),
+            ]);
             const asked = new Set<string>();
-            for (const { key, lon, lat } of treeSubmission.ready) {
+            const written = [
+              ...treeSubmission.ready,
+              ...treeSubmission.edits.map(({ id, lon, lat }) => ({ key: id, lon, lat })),
+            ];
+            for (const { key, lon, lat } of written) {
               if (!keys.has(key)) continue;
               const at: Bounds = [lon, lat, lon, lat];
               const tile = tilesInBounds(at, 1).map(tileKey).join();

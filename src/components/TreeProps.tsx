@@ -1,12 +1,11 @@
 import { useRef, useState } from "react";
 import { FiX } from "react-icons/fi";
 import type { TreeLeaf } from "@/lib/osm/parse";
-import { treeTags } from "@/lib/trees/tree-changeset";
 import {
-  type AcceptedTree,
   type AcceptedTreePatch,
   MAX_TREE_CROWN_M,
   MAX_TREE_HEIGHT_M,
+  type SelectedTree,
 } from "@/lib/trees/tree-mode";
 import { HeightDragButton } from "./TagRows";
 
@@ -22,11 +21,12 @@ function isLeafOption(value: string): value is TreeLeaf | "" {
 }
 
 interface TreePropsProps {
-  tree: AcceptedTree;
+  tree: SelectedTree;
   /** Change the tree. `save: false` while a drag is still moving. */
   onChange: (patch: AcceptedTreePatch, save?: boolean) => void;
   /** A drag ended: store what it left. */
   onCommit: () => void;
+  /** An accepted tree goes back to the proposals; a tree in OSM loses its pending change. */
   onReturn: () => void;
   onClose: () => void;
 }
@@ -109,8 +109,9 @@ function LengthRow({
 }
 
 /**
- * The properties of one accepted tree: its kind, height and crown width, each
- * changeable before the upload, and the tags it will be written with.
+ * The properties of one tree, an accepted proposal or a tree in OSM: its kind,
+ * height and crown width, each changeable before the upload, and the tags the
+ * upload will write.
  */
 export function TreeProps({ tree, onChange, onCommit, onReturn, onClose }: TreePropsProps) {
   return (
@@ -120,7 +121,9 @@ export function TreeProps({ tree, onChange, onCommit, onReturn, onClose }: TreeP
     >
       <header className="flex items-center gap-1.5">
         <h3 className="text-xs font-semibold text-slate-800">Selected tree</h3>
-        <span className="text-[11px] text-slate-500">{tree.confidence} confidence</span>
+        <span className="text-[11px] text-slate-500">
+          {tree.source === "osm" ? `in OSM, ${tree.key}` : `${tree.confidence} confidence`}
+        </span>
         <button
           type="button"
           onClick={onClose}
@@ -166,17 +169,21 @@ export function TreeProps({ tree, onChange, onCommit, onReturn, onClose }: TreeP
         />
       </ul>
       <p className="font-mono text-[10px] leading-snug break-words text-slate-500">
-        {Object.entries(treeTags(tree))
-          .map(([key, value]) => `${key}=${value}`)
-          .join(" · ")}
+        {tree.source === "osm" && !tree.edited
+          ? "No changes"
+          : Object.entries(tree.tags)
+              .map(([key, value]) => (value === "" ? `${key} removed` : `${key}=${value}`))
+              .join(" · ")}
       </p>
-      <button
-        type="button"
-        onClick={onReturn}
-        className="self-start rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
-      >
-        Return to proposals
-      </button>
+      {(tree.source === "accepted" || tree.edited) && (
+        <button
+          type="button"
+          onClick={onReturn}
+          className="self-start rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+        >
+          {tree.source === "osm" ? "Discard changes" : "Return to proposals"}
+        </button>
+      )}
     </section>
   );
 }

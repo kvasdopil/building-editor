@@ -378,7 +378,8 @@ const NEEDLE_GENERA = new Set([
 ]);
 const PALM_GENERA = new Set(["chamaerops", "phoenix", "trachycarpus", "washingtonia"]);
 
-function leafOf(tags: OsmTags): TreeLeaf {
+/** How a tree with these tags is drawn. */
+export function leafOf(tags: OsmTags): TreeLeaf {
   const leaf = tags.leaf_type;
   if (leaf === "needleleaved") return "needle";
   if (leaf === "palm") return "palm";
@@ -434,7 +435,15 @@ export function osmToTreeContext(response: OsmMapResponse): Feature<Point | Poly
       features.push({
         type: "Feature",
         geometry: { type: "Point", coordinates: [element.lon, element.lat] },
-        properties: { id: `node/${element.id}`, role: "tree", leaf: leafOf(tags) },
+        // The version and the whole tag set go along because a tree can be
+        // changed here, and a node is replaced whole when it is modified.
+        properties: {
+          id: `node/${element.id}`,
+          role: "tree",
+          leaf: leafOf(tags),
+          version: element.version,
+          tags,
+        },
       });
     } else if (element.type === "way") {
       const ring = isWood(tags) ? ringOf(element, nodes) : null;
