@@ -10,8 +10,10 @@ import {
   buildTreeChangeset,
   countTreeKinds,
   isUploadResult,
+  uploadedEdits,
   uploadedTrees,
 } from "@/lib/trees/tree-changeset";
+import { describeTagChange } from "@/lib/trees/tree-edit";
 import type { TreeUploadCandidates } from "@/lib/trees/tree-mode";
 import { Account, DEFAULT_SOURCE } from "./SubmitDialog";
 
@@ -19,8 +21,22 @@ interface TreeSubmitDialogProps {
   /** The accepted trees, sorted for upload. The dialog is mounted for one review of them. */
   candidates: TreeUploadCandidates;
   onClose: () => void;
-  /** The trees that are in OSM now, with the node id each was given. */
-  onUploaded: (trees: { key: string; nodeId: number }[]) => void;
+  /** The upload was refused and nothing was written, while it held changed trees. */
+  onRefused: () => void;
+  /**
+   * The trees that are in OSM now, with the node id each was given, and the
+   * changed ones with the version each now has.
+   */
+  onUploaded: (
+    trees: { key: string; nodeId: number }[],
+    edited: {
+      id: string;
+      version: number;
+      tags: Record<string, string>;
+      lon: number;
+      lat: number;
+    }[],
+  ) => void;
 }
 
 const KIND_LABELS = {
@@ -42,19 +58,47 @@ function errorIn(value: unknown): string | null {
 
 const plural = (count: number) => `${count} ${count === 1 ? "tree" : "trees"}`;
 
+/** "3 new trees and 2 changed trees", with whichever part is empty left out. */
+function summary(added: number, changed: number): string {
+  const parts = [
+    added > 0 ? `${added} new ${added === 1 ? "tree" : "trees"}` : null,
+    changed > 0 ? `${changed} changed ${changed === 1 ? "tree" : "trees"}` : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(" and ") : "no trees";
+}
+
 /**
  * The review before accepted trees are uploaded: how many of each kind, the
  * account they will be attributed to, and the changeset's comment and source.
  */
-export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmitDialogProps) {
+export function TreeSubmitDialog({
+  candidates,
+  onClose,
+  onRefused,
+  onUploaded,
+}: TreeSubmitDialogProps) {
   const trees = candidates.ready;
   const auth = useOsmAuth();
-  const changeset = useMemo(() => buildTreeChangeset(trees), [trees]);
-  const count = changeset.plan.nodes.length;
-  const [comment, setComment] = useState(
-    `Add ${plural(count)} found in the laser scan and reviewed`,
+  const changeset = useMemo(
+    () => buildTreeChangeset(trees, candidates.edits),
+    [trees, candidates.edits],
   );
-  const [source, setSource] = useState(DEFAULT_SOURCE);
+  const changed = changeset.modified.size;
+  const count = changeset.keys.size;
+  const total = count + changed;
+  const [comment, setComment] = useState(
+    [
+      count > 0 ? `Add ${plural(count)} found in the laser scan and reviewed` : null,
+      changed > 0
+        ? `${count > 0 ? "update" : "Update"} leaf type, height or crown width of ${plural(changed)}`
+        : null,
+    ]
+      .filter((part) => part !== null)
+      .join("; "),
+  );
+  // The laser scan is the source of new trees. A change to a tree in OSM comes
+  // from wherever the user got the value, which only they can say.
+  const [source, setSource] = useState(count > 0 ? DEFAULT_SOURCE : "");
   /** The real OSM asks twice: an upload there can be reverted, never unpublished. */
   const [confirming, setConfirming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -65,15 +109,17 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
    * conflicts with its copy. The review stops here until somebody has looked.
    */
   const [unanswered, setUnanswered] = useState(false);
-  const [uploaded, setUploaded] = useState<(UploadResult & { trees: number }) | null>(null);
+  const [uploaded, setUploaded] = useState<
+    (UploadResult & { trees: number; edited: number }) | null
+  >(null);
 
   useEscapeKey(!uploading, onClose);
 
   const kinds = countTreeKinds(trees.slice(0, count));
   const blocked = unanswered
     ? "Check your changesets before uploading again."
-    : count === 0
-      ? "No accepted tree here can be uploaded."
+    : total === 0
+      ? "No tree here can be uploaded."
       : auth.status === "loading"
         ? "Checking your OpenStreetMap session…"
         : auth.status !== "signed-in"
@@ -102,10 +148,12 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
       if (refused !== null) {
         // Our route said why, which it only does when nothing was written.
         setUploadError(refused);
+        if (changed > 0) onRefused();
       } else if (response.ok && isUploadResult(body)) {
         const created = uploadedTrees(changeset, body);
-        setUploaded({ ...body, trees: created.length });
-        onUploaded(created);
+        const edited = uploadedEdits(changeset, body);
+        setUploaded({ ...body, trees: created.length, edited: edited.length });
+        onUploaded(created, edited);
       } else {
         setUnanswered(true);
       }
@@ -138,7 +186,7 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
             <p className="text-xs text-slate-500">
               {uploaded
                 ? `Changeset ${uploaded.changesetId} on ${uploaded.host}`
-                : `${plural(count)}, each a new natural=tree node with its height and diameter_crown`}
+                : `${summary(count, changed)}. A new tree is a natural=tree node with its height and diameter_crown; a changed one keeps every other tag it has.`}
             </p>
           </div>
           <button
@@ -155,8 +203,8 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
         {uploaded ? (
           <div className="space-y-3 px-5 py-4 text-sm text-slate-700">
             <p>
-              {plural(uploaded.trees)} added. They are drawn as mapped trees from now on, and stop
-              being proposed.
+              {summary(uploaded.trees, uploaded.edited)} written. New trees are drawn as mapped
+              trees from now on, and stop being proposed.
             </p>
             <a
               href={`https://${uploaded.host}/changeset/${uploaded.changesetId}`}
@@ -179,6 +227,27 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
                   </li>
                 ))}
             </ul>
+            {candidates.edits.length > 0 && (
+              <div className="text-xs">
+                <p className="font-semibold text-slate-600">Changed in OpenStreetMap</p>
+                <ul className="max-h-32 overflow-y-auto font-mono text-[11px] text-slate-600">
+                  {candidates.edits.slice(0, changed).map((edit) => (
+                    <li key={edit.id}>
+                      {edit.id}:{" "}
+                      {Object.entries(edit.changes)
+                        .map(([key, value]) => describeTagChange(key, edit.before[key], value))
+                        .join(", ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {candidates.uncheckedEdits > 0 && (
+              <p className="text-xs text-amber-700">
+                {plural(candidates.uncheckedEdits)} with a change left out: the tree is not in the
+                map data loaded now. Go to it and submit from there.
+              </p>
+            )}
             {candidates.unchecked > 0 && (
               <p className="text-xs text-amber-700">
                 {plural(candidates.unchecked)} left out: the map data around them is not loaded, so
@@ -192,8 +261,8 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
             )}
             {changeset.remaining > 0 && (
               <p className="text-xs text-amber-700">
-                A changeset holds 10,000 elements. The other {plural(changeset.remaining)} stay
-                accepted for the next upload.
+                A changeset holds 10,000 elements. The other {plural(changeset.remaining)} stay for
+                the next upload.
               </p>
             )}
             <Account auth={auth} />
@@ -218,14 +287,16 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
             {unanswered && (
               <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 The upload was sent, but no answer came back, so it may or may not have landed. Look
-                at your changesets on {auth.host} before trying again: sending these trees twice
-                would add each of them twice. If the changeset is there, reload the page and clear
-                the accepted trees it covers.
+                at your changesets on {auth.host} before trying again: sending new trees twice would
+                add each of them twice. If the changeset is there, reload the page and clear the
+                accepted trees it covers.
               </p>
             )}
             {uploadError && (
               <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
                 {uploadError}
+                {changed > 0 &&
+                  " Nothing was written. If a changed tree was edited by someone else since it was read, it is being read again now: close this review and submit again, or discard that change."}
               </p>
             )}
           </div>
@@ -259,8 +330,8 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
               {uploading
                 ? "Uploading…"
                 : confirming
-                  ? `Confirm: add ${plural(count)} to the public map`
-                  : `Upload ${plural(count)}`}
+                  ? `Confirm: write ${plural(total)} to the public map`
+                  : `Upload ${plural(total)}`}
             </button>
           )}
         </footer>

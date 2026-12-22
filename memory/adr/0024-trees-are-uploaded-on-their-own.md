@@ -2,7 +2,9 @@
 
 Status: Draft (2026-12-22)
 
-Records how accepted trees reach OpenStreetMap.
+Records how accepted trees reach OpenStreetMap. Amended by
+[ADR 0025](0025-trees-in-osm-can-be-changed.md): the changeset now also carries modified nodes,
+with versions, for trees already in OSM.
 
 Related documents:
 

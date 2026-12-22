@@ -88,6 +88,8 @@ interface TreesPanelProps {
   brushRadius: number;
   onFilter: (filter: TreeFilter) => void;
   onClearAccepted: () => void;
+  /** Drop every pending change to a tree in OSM. */
+  onClearEdits: () => void;
   onBrush: (brush: boolean) => void;
   onBrushMode: (mode: TreeBrushMode) => void;
   onBrushRadius: (radius: number) => void;
@@ -96,7 +98,8 @@ interface TreesPanelProps {
   /** Change, store, return or close the selected tree, `state.selected`. */
   onTreeChange: (key: string, patch: AcceptedTreePatch, save?: boolean) => void;
   onTreeCommit: () => void;
-  onTreeReturn: (key: string) => void;
+  /** An accepted tree goes back to the proposals; a tree in OSM loses its pending change. */
+  onTreeReturn: (key: string, source: "accepted" | "osm") => void;
   onTreeClose: () => void;
 }
 
@@ -116,6 +119,7 @@ export function TreesPanel({
   brushRadius,
   onFilter,
   onClearAccepted,
+  onClearEdits,
   onBrush,
   onBrushMode,
   onBrushRadius,
@@ -138,7 +142,7 @@ export function TreesPanel({
           ? brushMode === "approve"
             ? "Drag over proposals to accept them; hold Alt to take them back."
             : `Drag to accept proposals as ${shownMode.label.toLowerCase()} trees and retype accepted ones; hold Alt to take them back.`
-          : "Click a proposed tree to accept it, an accepted one to change it. Submit uploads the accepted trees.";
+          : "Click a proposed tree to accept it, an accepted or mapped one to change it. Submit uploads the accepted and changed trees.";
 
   return (
     <div className="flex w-64 flex-col gap-1.5 border-t border-slate-100 px-1 pt-1.5 pb-1 text-xs text-slate-700">
@@ -186,29 +190,44 @@ export function TreesPanel({
             <span className="ml-auto tabular-nums">{state.woodland}</span>
           </label>
         </li>
+        {state.edited > 0 && (
+          <li className="flex items-center gap-1.5">
+            <Mark shape="down" fill="#2f9e44" stroke="#7b2cbf" />
+            <span>In OSM, changed</span>
+            <span className="ml-auto tabular-nums">{state.edited}</span>
+            <button
+              type="button"
+              onClick={onClearEdits}
+              title="Discard every pending change to a tree in OpenStreetMap"
+              className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+            >
+              Clear
+            </button>
+          </li>
+        )}
         <li className="flex items-center gap-1.5">
           <Mark shape="down" fill="#7b2cbf" stroke="#4c1d95" />
           <span>Accepted, new</span>
           <span className="ml-auto tabular-nums">{state.accepted}</span>
           {state.accepted > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={onClearAccepted}
-                className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={onSubmit}
-                title="Review and upload the accepted trees to OpenStreetMap"
-                className="flex items-center gap-1 rounded border border-violet-700 bg-violet-700 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-violet-800"
-              >
-                <FiUploadCloud className="h-3 w-3" aria-hidden />
-                Submit
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onClearAccepted}
+              className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+            >
+              Clear
+            </button>
+          )}
+          {state.accepted + state.edited > 0 && (
+            <button
+              type="button"
+              onClick={onSubmit}
+              title="Review and upload the accepted and changed trees to OpenStreetMap"
+              className="flex items-center gap-1 rounded border border-violet-700 bg-violet-700 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-violet-800"
+            >
+              <FiUploadCloud className="h-3 w-3" aria-hidden />
+              Submit
+            </button>
           )}
         </li>
       </ul>
@@ -299,7 +318,7 @@ export function TreesPanel({
           tree={selected}
           onChange={(patch, save) => onTreeChange(selected.key, patch, save)}
           onCommit={onTreeCommit}
-          onReturn={() => onTreeReturn(selected.key)}
+          onReturn={() => onTreeReturn(selected.key, selected.source)}
           onClose={onTreeClose}
         />
       )}

@@ -2,62 +2,57 @@ import { type ChangesetPlan, MAX_CHANGESET_ELEMENTS } from "../osm/changeset";
 import type { TreeLeaf } from "../osm/parse";
 import { roundToOsmGrid } from "../osm/precision";
 import type { UploadResult } from "../osm/upload";
-import type { AcceptedTree } from "./tree-mode";
+import { treeTags } from "./tree-edit";
+import type { AcceptedTree, TreeNodeEdit } from "./tree-mode";
 
-/** The `leaf_type` value OSM uses for each kind of tree the map draws. */
-const LEAF_TYPE: Record<TreeLeaf, string> = {
-  broad: "broadleaved",
-  needle: "needleleaved",
-  palm: "palm",
-};
+export { treeTags };
 
-/** Metres as OSM writes them: one decimal at most, and none when it is a whole number. */
-const metres = (value: number) => Math.round(value * 10) / 10;
-
-/**
- * The tags one accepted tree is written with. The kind is there only when the
- * user gave one; the height and crown width are the laser's unless the user
- * changed them, and one set to nothing is left out.
- */
-export function treeTags(tree: AcceptedTree): Record<string, string> {
-  const tags: Record<string, string> = { natural: "tree" };
-  if (tree.leaf) tags.leaf_type = LEAF_TYPE[tree.leaf];
-  // The rounded value is what is tested, so a length too small to write is left out.
-  const height = metres(tree.height);
-  const crown = metres(tree.crown);
-  if (height > 0) tags.height = String(height);
-  if (crown > 0) tags.diameter_crown = String(crown);
-  return tags;
-}
-
-/** A changeset of new tree nodes, and which accepted tree each placeholder id stands for. */
+/** A changeset of trees: the new ones, and the ones in OSM that were changed. */
 export interface TreeChangeset {
   plan: ChangesetPlan;
   /** Accepted-tree key by the negative node id sent for it. */
   keys: Map<number, string>;
-  /** Accepted trees left for a later changeset, past the API's size limit. */
+  /** The change sent for each existing node, by node id. */
+  modified: Map<number, TreeNodeEdit>;
+  /** Trees left for a later changeset, past the API's size limit. */
   remaining: number;
 }
 
 /**
- * The changeset that adds the accepted trees to OSM: one new `natural=tree`
- * node each, tagged as `treeTags` says. It is the same plan
- * shape the building upload posts, with nothing but created nodes in it.
+ * The changeset that writes the trees to OSM: one new `natural=tree` node for
+ * each accepted tree, tagged as `treeTags` says, and one modified node for each
+ * changed tree, sent whole at the version it was read. It is the same plan
+ * shape the building upload posts, with nothing but nodes in it.
  */
-export function buildTreeChangeset(trees: AcceptedTree[]): TreeChangeset {
-  const sent = trees.slice(0, MAX_CHANGESET_ELEMENTS);
+export function buildTreeChangeset(
+  trees: AcceptedTree[],
+  edits: TreeNodeEdit[] = [],
+): TreeChangeset {
+  // Changes go first: there are few of them and each was made by hand.
+  const changed = edits.slice(0, MAX_CHANGESET_ELEMENTS);
+  const sent = trees.slice(0, MAX_CHANGESET_ELEMENTS - changed.length);
   const keys = new Map<number, string>();
   const plan: ChangesetPlan = {
-    nodes: sent.map((tree, index) => {
-      const id = -(index + 1);
-      keys.set(id, tree.key);
-      return {
-        id,
-        action: "create",
-        coordinates: roundToOsmGrid([tree.lon, tree.lat]),
-        tags: treeTags(tree),
-      };
-    }),
+    nodes: [
+      ...sent.map((tree, index) => {
+        const id = -(index + 1);
+        keys.set(id, tree.key);
+        return {
+          id,
+          action: "create" as const,
+          coordinates: roundToOsmGrid([tree.lon, tree.lat]),
+          tags: treeTags(tree),
+        };
+      }),
+      // The position goes back as it was read: a modify replaces the node whole.
+      ...changed.map(({ nodeId, version, lon, lat, tags }) => ({
+        id: nodeId,
+        action: "modify" as const,
+        coordinates: [lon, lat] satisfies [number, number],
+        version,
+        tags,
+      })),
+    ],
     ways: [],
     relations: [],
     deletions: [],
@@ -68,7 +63,12 @@ export function buildTreeChangeset(trees: AcceptedTree[]): TreeChangeset {
     dropped: [],
     issues: [],
   };
-  return { plan, keys, remaining: trees.length - sent.length };
+  return {
+    plan,
+    keys,
+    modified: new Map(changed.map((edit) => [edit.nodeId, edit])),
+    remaining: trees.length - sent.length + edits.length - changed.length,
+  };
 }
 
 /** The accepted trees an upload created, with the node id OSM gave each. */
@@ -79,6 +79,19 @@ export function uploadedTrees(
   return result.diff.flatMap(({ type, oldId, newId }) => {
     const key = type === "node" ? keys.get(oldId) : undefined;
     return key !== undefined && newId !== undefined ? [{ key, nodeId: newId }] : [];
+  });
+}
+
+/** The changed trees an upload wrote, with the version OSM gave each. */
+export function uploadedEdits(
+  { modified }: TreeChangeset,
+  result: UploadResult,
+): { id: string; version: number; tags: Record<string, string>; lon: number; lat: number }[] {
+  return result.diff.flatMap(({ type, oldId, newVersion }) => {
+    const edit = type === "node" ? modified.get(oldId) : undefined;
+    return edit && newVersion !== undefined
+      ? [{ id: edit.id, version: newVersion, tags: edit.tags, lon: edit.lon, lat: edit.lat }]
+      : [];
   });
 }
 
@@ -104,7 +117,10 @@ export function isUploadResult(value: unknown): value is UploadResult {
         typeof entry.type === "string" &&
         "oldId" in entry &&
         typeof entry.oldId === "number" &&
-        (!("newId" in entry) || entry.newId === undefined || typeof entry.newId === "number"),
+        (!("newId" in entry) || entry.newId === undefined || typeof entry.newId === "number") &&
+        (!("newVersion" in entry) ||
+          entry.newVersion === undefined ||
+          typeof entry.newVersion === "number"),
     )
   );
 }
