@@ -20,6 +20,18 @@ import type { TileSearch } from "./search-tile";
 
 const SOURCE = "trees";
 export const TREE_LAYER = "trees";
+const SELECTED_LAYER = "trees-selected";
+const CROWN_LAYER = "trees-crowns";
+
+/** Metres per screen pixel at zoom 0 on the equator, for MapLibre's 512 px tiles. */
+const METRES_PER_PIXEL_Z0 = 78271.51696;
+
+/**
+ * A crown's radius in screen pixels at zoom 0, which the crown layer doubles
+ * per zoom level so the circle covers the same ground at every zoom.
+ */
+const crownRadiusAtZoom0 = (crown: number, lat: number) =>
+  crown / 2 / (METRES_PER_PIXEL_Z0 * Math.cos((lat * Math.PI) / 180));
 const ACCEPTED_STORAGE_KEY = "building-explorer:accepted-trees";
 const UPLOADED_STORAGE_KEY = "building-explorer:uploaded-trees";
 
@@ -55,7 +67,9 @@ export interface AcceptedTree {
   key: string;
   lon: number;
   lat: number;
+  /** Metres. The laser's until the user changes it; zero leaves the tag out of the upload. */
   height: number;
+  /** Crown width in metres, on the same terms as `height`. */
   crown: number;
   confidence: TreeConfidence;
   /** The kind the user gave it; absent when they only approved it. */
@@ -91,6 +105,17 @@ export interface TreeModeState {
   proposed: Record<TreeConfidence, number>;
   woodland: number;
   accepted: number;
+  /** The accepted tree whose properties are open, as it is now. */
+  selected: AcceptedTree | null;
+}
+
+/** What the properties panel can change on an accepted tree. */
+export interface AcceptedTreePatch {
+  /** The kind, or null to leave it unsaid. */
+  leaf?: TreeLeaf | null;
+  /** Metres; zero leaves the tag out of the upload. */
+  height?: number;
+  crown?: number;
 }
 
 /** What a review of the accepted trees found, before any are uploaded. */
@@ -135,6 +160,13 @@ export function applyBrush(
     result.accepted++;
   }
   return result;
+}
+
+/** Apply a change from the properties panel to an accepted tree, in place. */
+export function patchAcceptedTree(tree: AcceptedTree, patch: AcceptedTreePatch): void {
+  if (patch.leaf !== undefined) tree.leaf = patch.leaf ?? undefined;
+  if (patch.height !== undefined) tree.height = Math.max(0, patch.height);
+  if (patch.crown !== undefined) tree.crown = Math.max(0, patch.crown);
 }
 
 export const TREE_CONFIDENCES: readonly TreeConfidence[] = ["high", "medium", "low"];
@@ -350,6 +382,8 @@ export class TreeMode {
   /** The seam-merged trees of every searched tile, until another tile arrives. */
   private merged: DetectedTree[] | null = null;
   private stopped = false;
+  /** The accepted tree whose properties are open. */
+  private selectedKey: string | null = null;
 
   private readonly map: MaplibreMap;
   private readonly minzoom: number;
@@ -379,6 +413,46 @@ export class TreeMode {
       }
     }
     map.addSource(SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    // Each found tree's crown, drawn to scale under its mark: faint for a
+    // proposal, purple once accepted.
+    map.addLayer({
+      id: CROWN_LAYER,
+      type: "circle",
+      source: SOURCE,
+      minzoom: this.minzoom,
+      filter: [">", ["coalesce", ["get", "crown0"], 0], 0],
+      paint: {
+        "circle-radius": [
+          "interpolate",
+          ["exponential", 2],
+          ["zoom"],
+          0,
+          ["get", "crown0"],
+          24,
+          ["*", ["get", "crown0"], 2 ** 24],
+        ],
+        "circle-color": ["match", ["get", "kind"], "accepted", "#7b2cbf", "#334155"],
+        "circle-opacity": ["match", ["get", "kind"], "accepted", 0.16, 0.06],
+        "circle-stroke-color": ["match", ["get", "kind"], "accepted", "#7b2cbf", "#334155"],
+        "circle-stroke-opacity": ["match", ["get", "kind"], "accepted", 0.7, 0.3],
+        "circle-stroke-width": 1,
+        "circle-pitch-alignment": "map",
+      },
+    });
+    // A ring under the selected tree's mark.
+    map.addLayer({
+      id: SELECTED_LAYER,
+      type: "circle",
+      source: SOURCE,
+      minzoom: this.minzoom,
+      filter: ["==", ["get", "selected"], 1],
+      paint: {
+        "circle-radius": 13,
+        "circle-color": "rgba(123, 44, 191, 0.18)",
+        "circle-stroke-color": "#7b2cbf",
+        "circle-stroke-width": 2,
+      },
+    });
     map.addLayer(treeLayer(this.minzoom));
   }
 
@@ -428,8 +502,11 @@ export class TreeMode {
     this.publish();
   }
 
-  /** Accept the proposal under the pointer, or take an accepted one back. */
-  click(point: { x: number; y: number }): "accepted" | "returned" | null {
+  /**
+   * Accept the proposal under the pointer, or open the accepted tree there for
+   * its properties. A click on neither closes whichever tree was open.
+   */
+  click(point: { x: number; y: number }): "accepted" | null {
     if (!this.enabled) return null;
     const box: [PointLike, PointLike] = [
       [point.x - CLICK_RADIUS_PX, point.y - CLICK_RADIUS_PX],
@@ -438,10 +515,10 @@ export class TreeMode {
     for (const hit of this.map.queryRenderedFeatures(box, { layers: [TREE_LAYER] })) {
       const key: unknown = hit.properties.key;
       if (typeof key !== "string") continue;
-      if (this.accepted.delete(key)) {
-        writeAccepted(this.accepted);
+      if (this.accepted.has(key)) {
+        this.selectedKey = key;
         this.publish();
-        return "returned";
+        return null;
       }
       const tree = this.drawn.get(key);
       if (!tree || tree.status !== "proposed") continue;
@@ -450,7 +527,34 @@ export class TreeMode {
       this.publish();
       return "accepted";
     }
+    this.deselect();
     return null;
+  }
+
+  /** Close the open tree's properties. */
+  deselect(): void {
+    if (this.selectedKey === null) return;
+    this.selectedKey = null;
+    this.publish();
+  }
+
+  /**
+   * Change an accepted tree from its properties. `save: false` is for a drag
+   * that calls this on every step; `saveAccepted` stores the result at its end.
+   */
+  updateAccepted(key: string, patch: AcceptedTreePatch, save = true): void {
+    const tree = this.accepted.get(key);
+    if (!tree) return;
+    patchAcceptedTree(tree, patch);
+    if (save) writeAccepted(this.accepted);
+    this.publish();
+  }
+
+  /** Take one accepted tree back to the proposals. */
+  returnAccepted(key: string): void {
+    if (!this.accepted.delete(key)) return;
+    writeAccepted(this.accepted);
+    this.publish();
   }
 
   /**
@@ -659,7 +763,13 @@ export class TreeMode {
       proposed: { high: 0, medium: 0, low: 0 },
       woodland: 0,
       accepted: this.accepted.size,
+      selected: null,
     };
+    // A tree that was returned, cleared or uploaded is no longer open. The
+    // copy lets a listener see a change to the same tree as a new value.
+    const selected = this.enabled && this.selectedKey ? this.accepted.get(this.selectedKey) : null;
+    if (selected) state.selected = { ...selected };
+    else this.selectedKey = null;
 
     for (const tree of [...this.mapped, ...this.uploaded]) {
       point(tree.lon, tree.lat, tree.leaf, "mapped", { id: tree.id });
@@ -687,12 +797,17 @@ export class TreeMode {
       point(tree.lon, tree.lat, "broad", "proposed", {
         key: tree.key,
         opacity: tree.confidence === "high" ? 1 : tree.confidence === "medium" ? 0.8 : 0.55,
+        crown0: crownRadiusAtZoom0(tree.crown, tree.lat),
       });
     }
     // Accepted trees are drawn from what was stored, so they stay on the map
     // whether or not their tile has been searched again this session.
     for (const tree of this.enabled ? this.accepted.values() : []) {
-      point(tree.lon, tree.lat, tree.leaf ?? "broad", "accepted", { key: tree.key });
+      point(tree.lon, tree.lat, tree.leaf ?? "broad", "accepted", {
+        key: tree.key,
+        selected: tree.key === this.selectedKey ? 1 : 0,
+        crown0: crownRadiusAtZoom0(tree.crown, tree.lat),
+      });
     }
     this.drawn = drawn;
 

@@ -11,9 +11,23 @@ const LEAF_TYPE: Record<TreeLeaf, string> = {
   palm: "palm",
 };
 
-/** The tags one accepted tree is written with. */
+/** Metres as OSM writes them: one decimal at most, and none when it is a whole number. */
+const metres = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * The tags one accepted tree is written with. The kind is there only when the
+ * user gave one; the height and crown width are the laser's unless the user
+ * changed them, and one set to nothing is left out.
+ */
 export function treeTags(tree: AcceptedTree): Record<string, string> {
-  return tree.leaf ? { natural: "tree", leaf_type: LEAF_TYPE[tree.leaf] } : { natural: "tree" };
+  const tags: Record<string, string> = { natural: "tree" };
+  if (tree.leaf) tags.leaf_type = LEAF_TYPE[tree.leaf];
+  // The rounded value is what is tested, so a length too small to write is left out.
+  const height = metres(tree.height);
+  const crown = metres(tree.crown);
+  if (height > 0) tags.height = String(height);
+  if (crown > 0) tags.diameter_crown = String(crown);
+  return tags;
 }
 
 /** A changeset of new tree nodes, and which accepted tree each placeholder id stands for. */
@@ -27,7 +41,7 @@ export interface TreeChangeset {
 
 /**
  * The changeset that adds the accepted trees to OSM: one new `natural=tree`
- * node each, with a `leaf_type` where the user gave one. It is the same plan
+ * node each, tagged as `treeTags` says. It is the same plan
  * shape the building upload posts, with nothing but created nodes in it.
  */
 export function buildTreeChangeset(trees: AcceptedTree[]): TreeChangeset {

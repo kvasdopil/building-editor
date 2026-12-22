@@ -186,7 +186,12 @@ function snapDraggedHeight(value: number): number {
   return Math.round(value / HEIGHT_DRAG_STEP_M) * HEIGHT_DRAG_STEP_M;
 }
 
-function HeightDragButton({
+/**
+ * The grip that changes a length by dragging sideways, half a metre per step.
+ * Buildings use it for their heights and Trees mode for a tree's height and
+ * crown width.
+ */
+export function HeightDragButton({
   tagKey,
   value,
   edited,
@@ -197,7 +202,7 @@ function HeightDragButton({
   onBeginGesture,
   onEndGesture,
 }: {
-  tagKey: "height" | "min_height" | "roof:height";
+  tagKey: "height" | "min_height" | "roof:height" | "diameter_crown";
   value: string;
   edited: boolean;
   minHeight?: string;

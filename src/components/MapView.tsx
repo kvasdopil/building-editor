@@ -193,6 +193,7 @@ const EMPTY_TREE_STATE: TreeModeState = {
   proposed: { high: 0, medium: 0, low: 0 },
   woodland: 0,
   accepted: 0,
+  selected: null,
 };
 
 /**
@@ -1675,7 +1676,6 @@ export function MapView() {
         if (treeBrushRef.current) return;
         const outcome = treeModeRef.current?.click(event.point);
         if (outcome === "accepted") setNotice("Tree accepted. Submit uploads it.");
-        else if (outcome === "returned") setNotice("Tree returned to the proposals");
         return;
       }
       if (
@@ -4859,6 +4859,12 @@ export function MapView() {
             onBrush={setTreeBrush}
             onBrushMode={setTreeBrushMode}
             onBrushRadius={setTreeBrushRadius}
+            onTreeChange={(key, patch, save) =>
+              treeModeRef.current?.updateAccepted(key, patch, save)
+            }
+            onTreeCommit={() => treeModeRef.current?.saveAccepted()}
+            onTreeReturn={(key) => treeModeRef.current?.returnAccepted(key)}
+            onTreeClose={() => treeModeRef.current?.deselect()}
             onSubmit={() => {
               setTreeBrush(false);
               setTreeSubmission(treeModeRef.current?.uploadCandidates() ?? null);

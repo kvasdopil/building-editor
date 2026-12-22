@@ -138,7 +138,7 @@ export function TreeSubmitDialog({ candidates, onClose, onUploaded }: TreeSubmit
             <p className="text-xs text-slate-500">
               {uploaded
                 ? `Changeset ${uploaded.changesetId} on ${uploaded.host}`
-                : `${plural(count)}, each a new natural=tree node`}
+                : `${plural(count)}, each a new natural=tree node with its height and diameter_crown`}
             </p>
           </div>
           <button

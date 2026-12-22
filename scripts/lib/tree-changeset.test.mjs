@@ -6,7 +6,7 @@ register("./ts-hooks.mjs", import.meta.url);
 
 const { buildTreeChangeset, countTreeKinds, isUploadResult, treeTags, uploadedTrees } =
   await import("../../src/lib/trees/tree-changeset.ts");
-const { applyBrush } = await import("../../src/lib/trees/tree-mode.ts");
+const { applyBrush, patchAcceptedTree } = await import("../../src/lib/trees/tree-mode.ts");
 const { toOsmChangeXml, changesetSize } = await import("../../src/lib/osm/changeset.ts");
 
 const tree = (key, leaf) => ({
@@ -20,10 +20,15 @@ const tree = (key, leaf) => ({
 });
 
 test("an accepted tree is a natural=tree node, with a leaf type only when one was given", () => {
-  assert.deepEqual(treeTags(tree("a")), { natural: "tree" });
-  assert.deepEqual(treeTags(tree("a", "broad")), { natural: "tree", leaf_type: "broadleaved" });
-  assert.deepEqual(treeTags(tree("a", "needle")), { natural: "tree", leaf_type: "needleleaved" });
-  assert.deepEqual(treeTags(tree("a", "palm")), { natural: "tree", leaf_type: "palm" });
+  const measured = { height: "12", diameter_crown: "6" };
+  assert.deepEqual(treeTags(tree("a")), { natural: "tree", ...measured });
+  for (const [leaf, value] of [
+    ["broad", "broadleaved"],
+    ["needle", "needleleaved"],
+    ["palm", "palm"],
+  ]) {
+    assert.deepEqual(treeTags(tree("a", leaf)), { natural: "tree", leaf_type: value, ...measured });
+  }
 });
 
 test("the tree changeset creates one node per tree and nothing else", () => {
@@ -134,4 +139,28 @@ test("the brush touches only what is under it, and erasing returns accepted tree
     retyped: 0,
   });
   assert.deepEqual([...accepted.keys()], ["far"]);
+});
+
+test("height and crown width are written to one decimal, and left out when emptied", () => {
+  assert.deepEqual(treeTags({ ...tree("a"), height: 21.14, crown: 10.66 }), {
+    natural: "tree",
+    height: "21.1",
+    diameter_crown: "10.7",
+  });
+  assert.deepEqual(treeTags({ ...tree("a"), height: 8.04, crown: 0 }), {
+    natural: "tree",
+    height: "8",
+  });
+  assert.deepEqual(treeTags({ ...tree("a"), height: 0, crown: 0 }), { natural: "tree" });
+  assert.deepEqual(treeTags({ ...tree("a"), height: 0.04, crown: 0.04 }), { natural: "tree" });
+});
+
+test("a tree's properties change its kind and lengths, and nothing else", () => {
+  const edited = tree("a", "broad");
+  patchAcceptedTree(edited, { height: 9.5 });
+  assert.deepEqual([edited.leaf, edited.height, edited.crown], ["broad", 9.5, 6]);
+  patchAcceptedTree(edited, { leaf: "palm", crown: -3 });
+  assert.deepEqual([edited.leaf, edited.height, edited.crown], ["palm", 9.5, 0]);
+  patchAcceptedTree(edited, { leaf: null });
+  assert.equal(edited.leaf, undefined);
 });
