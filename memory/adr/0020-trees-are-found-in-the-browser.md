@@ -47,8 +47,8 @@ thing as a mode of the map, anywhere the national scan reaches, without a precom
   are not, and the return count separates them. IGN and the imported city scans label vegetation
   and buildings themselves, so they need different, simpler rules rather than these.
 - Keeping the mode in its own class keeps a 5,000-line map component from growing with it, and
-  keeping accepted trees out of the edit stores means the changeset builder cannot pick them up
-  before submission is designed.
+  keeping accepted trees out of the edit stores means the building changeset builder cannot pick
+  them up. Trees are uploaded on their own ([ADR 0024](0024-trees-are-uploaded-on-their-own.md)).
 
 ## Consequences
 

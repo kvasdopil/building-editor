@@ -45,7 +45,7 @@ import type { FeatureCollection } from "geojson";
  * The licensed national laser dataset this editor derives heights from. The
  * field stays editable, and typing over it sticks.
  */
-const DEFAULT_SOURCE = "Lantmateriet Laserdata, skog";
+export const DEFAULT_SOURCE = "Lantmateriet Laserdata, skog";
 
 function pluralize(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -280,7 +280,7 @@ function EntryRow({
 }
 
 /** Who the changeset would be attributed to, and how to change that. */
-function Account({ auth }: { auth: OsmAuth }) {
+export function Account({ auth }: { auth: OsmAuth }) {
   const shell = "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs";
 
   if (auth.status === "unconfigured") {

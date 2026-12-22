@@ -4,7 +4,7 @@ Status: Draft (2026-12-19)
 
 What the map shows and does when it is switched from buildings to trees: the trees OpenStreetMap
 already has, the ones the national laser scan finds that it does not, and how a proposal is
-accepted. Nothing in this mode is uploaded yet.
+accepted, given a kind and uploaded.
 
 Related documents:
 
@@ -45,7 +45,7 @@ same size on the pale basemap.
 | Diamond                | A palm                                                                |
 | Green                  | In OSM (`natural=tree`)                                               |
 | White, dark edge       | Proposed from the laser scan; fainter at medium and low confidence    |
-| Purple                 | A proposal the user accepted: new, pending, not uploaded              |
+| Purple                 | A proposal the user accepted: new, pending upload                     |
 | Grey                   | Found inside a mapped wood; shown only when asked for, never proposed |
 
 The leaf kind comes only from OSM tags: `leaf_type=needleleaved` is a conifer, `leaf_type=palm` a
@@ -122,15 +122,47 @@ probability. The panel filters proposals by level; high and medium are shown by 
 
 Clicking a proposal accepts it: it turns purple and is stored in the browser
 (`localStorage`, `building-explorer:accepted-trees`) with its position, height, crown width and
-confidence. Clicking an accepted tree returns it to the proposals. **Clear** in the panel returns
+confidence, and the kind of tree where the user gave one. Clicking an accepted tree returns it to
+the proposals. **Clear** in the panel returns
 all of them. Accepted trees are drawn from that store, so they stay on the map across reloads.
 
-**Approve brush** in the panel accepts many at once. While it is on, a circle follows the pointer
+The **brush** in the panel accepts many at once. While it is on, a circle follows the pointer
 and dragging accepts every shown proposal it passes over; proposals hidden by the confidence
-filter are not touched. Holding Alt while dragging returns accepted trees instead. A **Size**
+filter are not touched. Holding Alt while dragging returns accepted trees instead.
+
+The brush has four modes, chosen from the arrow beside its button, which shows the current one's
+name and mark; choosing a mode also turns the brush on.
+
+| Mode    | Proposals under the brush  | Accepted trees under the brush |
+| ------- | -------------------------- | ------------------------------ |
+| Approve | Accepted, kind left unsaid | Untouched                      |
+| Leaf    | Accepted as broadleaved    | Made broadleaved               |
+| Cone    | Accepted as needleleaved   | Made needleleaved              |
+| Palm    | Accepted as a palm         | Made a palm                    |
+
+An accepted tree is drawn with its kind's mark: up for a conifer, a diamond for a palm, down for
+broadleaved and for a tree whose kind was left unsaid. A click, with the brush off, always accepts
+without a kind. Trees already in OSM are never retyped. A **Size**
 slider sets the radius, 10–120 screen pixels, so the ground it covers follows the zoom. Dragging
 does not pan the map while the brush is on; the wheel still zooms. A stroke reports how many trees
-it changed.
+it accepted, retyped and returned.
 
-Accepted trees are not part of the edit history, the Changes sidebar or the changeset: submission
-of trees is not built. The mode says so beside the count.
+## Submitting
+
+**Submit**, beside the accepted count, opens a review of the accepted trees: how many of each
+kind, the OSM account, and the changeset's comment and source (prefilled, both editable). Uploading
+sends one changeset through the same `/api/osm/changeset` route and sign-in as buildings
+([submission spec](osm-submission.md)), on the real OSM after a second, confirming press.
+
+- Each tree is a new node tagged `natural=tree`, plus `leaf_type=broadleaved`, `needleleaved` or
+  `palm` where a kind was given. The measured height and crown width are not written.
+- An accepted tree with a mapped tree within 2.5 m is left out: somebody mapped it first.
+- A changeset holds at most 10,000 trees; the rest stay accepted for the next one.
+- Afterwards the uploaded trees stop being accepted and are drawn green. They are remembered in
+  the browser (`building-explorer:uploaded-trees`) with their node ids, counted as mapped, and
+  keep proposals from reappearing on top of them until the OSM data read back contains them, at
+  which point they are forgotten. The tiles they stand in are refetched past every cache.
+- A failed upload changes nothing: the trees stay accepted and the reason OSM gave is shown.
+
+Accepted trees are not part of the edit history, the Changes sidebar or the building changeset;
+trees and buildings are uploaded separately.

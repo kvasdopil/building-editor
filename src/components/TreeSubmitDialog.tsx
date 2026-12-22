@@ -1,0 +1,244 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { FiUploadCloud, FiX } from "react-icons/fi";
+import { useOsmAuth } from "@/lib/osm/use-osm-auth";
+import type { UploadResult } from "@/lib/osm/upload";
+import { isUsableComment } from "@/lib/osm/validate";
+import { useEscapeKey } from "@/lib/use-escape-key";
+import { buildTreeChangeset, countTreeKinds, uploadedTrees } from "@/lib/trees/tree-changeset";
+import type { AcceptedTree } from "@/lib/trees/tree-mode";
+import { Account, DEFAULT_SOURCE } from "./SubmitDialog";
+
+interface TreeSubmitDialogProps {
+  /** The accepted trees to upload. The dialog is mounted for one review of them. */
+  trees: AcceptedTree[];
+  onClose: () => void;
+  /** The trees that are in OSM now, with the node id each was given. */
+  onUploaded: (trees: { key: string; nodeId: number }[]) => void;
+}
+
+const KIND_LABELS = {
+  unspecified: "no leaf type",
+  broad: "broadleaved",
+  needle: "needleleaved",
+  palm: "palm",
+} as const;
+
+function isUploadResult(value: unknown): value is UploadResult {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "changesetId" in value &&
+    typeof value.changesetId === "number" &&
+    "host" in value &&
+    typeof value.host === "string" &&
+    "diff" in value &&
+    Array.isArray(value.diff)
+  );
+}
+
+/** The reason the upload route gave, when it gave one. */
+function errorIn(value: unknown): string {
+  return typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    typeof value.error === "string"
+    ? value.error
+    : "Upload failed";
+}
+
+const plural = (count: number) => `${count} ${count === 1 ? "tree" : "trees"}`;
+
+/**
+ * The review before accepted trees are uploaded: how many of each kind, the
+ * account they will be attributed to, and the changeset's comment and source.
+ */
+export function TreeSubmitDialog({ trees, onClose, onUploaded }: TreeSubmitDialogProps) {
+  const auth = useOsmAuth();
+  const changeset = useMemo(() => buildTreeChangeset(trees), [trees]);
+  const count = changeset.plan.nodes.length;
+  const [comment, setComment] = useState(
+    `Add ${plural(count)} found in the laser scan and reviewed`,
+  );
+  const [source, setSource] = useState(DEFAULT_SOURCE);
+  /** The real OSM asks twice: an upload there can be reverted, never unpublished. */
+  const [confirming, setConfirming] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploaded, setUploaded] = useState<(UploadResult & { trees: number }) | null>(null);
+
+  useEscapeKey(!uploading, onClose);
+
+  const kinds = countTreeKinds(trees.slice(0, count));
+  const blocked =
+    count === 0
+      ? "There are no accepted trees to upload."
+      : auth.status === "loading"
+        ? "Checking your OpenStreetMap session…"
+        : auth.status !== "signed-in"
+          ? "Sign in to OpenStreetMap to upload."
+          : !isUsableComment(comment)
+            ? "Describe the changeset in a few words."
+            : null;
+
+  const upload = async () => {
+    if (blocked !== null || uploading) return;
+    if (auth.production && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const response = await fetch("/api/osm/changeset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: changeset.plan, comment, source }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok || !isUploadResult(body)) throw new Error(errorIn(body));
+      const created = uploadedTrees(changeset, body);
+      setUploaded({ ...body, trees: created.length });
+      onUploaded(created);
+    } catch (failure) {
+      setUploadError(failure instanceof Error ? failure.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label="Close tree upload"
+        onClick={uploading ? undefined : onClose}
+        className="absolute inset-0 bg-slate-950/45"
+      />
+      <dialog
+        open
+        aria-modal="true"
+        aria-labelledby="tree-submit-title"
+        className="relative m-0 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-0 shadow-2xl"
+      >
+        <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-3">
+          <div>
+            <h2 id="tree-submit-title" className="text-lg font-semibold text-slate-900">
+              {uploaded ? "Trees uploaded to OpenStreetMap" : "Submit trees to OpenStreetMap"}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {uploaded
+                ? `Changeset ${uploaded.changesetId} on ${uploaded.host}`
+                : `${plural(count)}, each a new natural=tree node`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={uploading}
+            aria-label="Close tree upload"
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+          >
+            <FiX className="h-5 w-5" aria-hidden />
+          </button>
+        </header>
+
+        {uploaded ? (
+          <div className="space-y-3 px-5 py-4 text-sm text-slate-700">
+            <p>
+              {plural(uploaded.trees)} added. They are drawn as mapped trees from now on, and stop
+              being proposed.
+            </p>
+            <a
+              href={`https://${uploaded.host}/changeset/${uploaded.changesetId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-violet-700 hover:underline"
+            >
+              Open changeset {uploaded.changesetId}
+            </a>
+          </div>
+        ) : (
+          <div className="space-y-3 overflow-y-auto px-5 py-4 text-sm text-slate-700">
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
+              {(["unspecified", "broad", "needle", "palm"] as const)
+                .filter((kind) => kinds[kind] > 0)
+                .map((kind) => (
+                  <li key={kind} className="flex justify-between">
+                    <span>{KIND_LABELS[kind]}</span>
+                    <span className="tabular-nums">{kinds[kind]}</span>
+                  </li>
+                ))}
+            </ul>
+            {changeset.remaining > 0 && (
+              <p className="text-xs text-amber-700">
+                A changeset holds 10,000 elements. The other {plural(changeset.remaining)} stay
+                accepted for the next upload.
+              </p>
+            )}
+            <Account auth={auth} />
+            <label className="block text-xs font-semibold text-slate-600">
+              Comment
+              <input
+                type="text"
+                value={comment}
+                onChange={(event) => setComment(event.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-slate-600">
+              Source
+              <input
+                type="text"
+                value={source}
+                onChange={(event) => setSource(event.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900"
+              />
+            </label>
+            {uploadError && (
+              <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
+                {uploadError}
+              </p>
+            )}
+          </div>
+        )}
+
+        <footer className="flex items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
+          <p className="text-xs text-slate-500">
+            {uploaded
+              ? ""
+              : (blocked ??
+                (auth.production
+                  ? `Uploads to ${auth.host} are public and attributed to ${auth.user?.name ?? "this account"}.`
+                  : `Uploading to ${auth.host}.`))}
+          </p>
+          {uploaded ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-slate-700"
+            >
+              Done
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void upload()}
+              disabled={blocked !== null || uploading}
+              className="flex shrink-0 items-center gap-1.5 rounded-md bg-violet-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+            >
+              <FiUploadCloud className="h-4 w-4" aria-hidden />
+              {uploading
+                ? "Uploading…"
+                : confirming
+                  ? `Confirm: add ${plural(count)} to the public map`
+                  : `Upload ${plural(count)}`}
+            </button>
+          )}
+        </footer>
+      </dialog>
+    </div>
+  );
+}

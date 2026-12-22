@@ -1,0 +1,76 @@
+import { type ChangesetPlan, MAX_CHANGESET_ELEMENTS } from "../osm/changeset";
+import type { TreeLeaf } from "../osm/parse";
+import { roundToOsmGrid } from "../osm/precision";
+import type { UploadResult } from "../osm/upload";
+import type { AcceptedTree } from "./tree-mode";
+
+/** The `leaf_type` value OSM uses for each kind of tree the map draws. */
+const LEAF_TYPE: Record<TreeLeaf, string> = {
+  broad: "broadleaved",
+  needle: "needleleaved",
+  palm: "palm",
+};
+
+/** The tags one accepted tree is written with. */
+export function treeTags(tree: AcceptedTree): Record<string, string> {
+  return tree.leaf ? { natural: "tree", leaf_type: LEAF_TYPE[tree.leaf] } : { natural: "tree" };
+}
+
+/** A changeset of new tree nodes, and which accepted tree each placeholder id stands for. */
+export interface TreeChangeset {
+  plan: ChangesetPlan;
+  /** Accepted-tree key by the negative node id sent for it. */
+  keys: Map<number, string>;
+  /** Accepted trees left for a later changeset, past the API's size limit. */
+  remaining: number;
+}
+
+/**
+ * The changeset that adds the accepted trees to OSM: one new `natural=tree`
+ * node each, with a `leaf_type` where the user gave one. It is the same plan
+ * shape the building upload posts, with nothing but created nodes in it.
+ */
+export function buildTreeChangeset(trees: AcceptedTree[]): TreeChangeset {
+  const sent = trees.slice(0, MAX_CHANGESET_ELEMENTS);
+  const keys = new Map<number, string>();
+  const plan: ChangesetPlan = {
+    nodes: sent.map((tree, index) => {
+      const id = -(index + 1);
+      keys.set(id, tree.key);
+      return {
+        id,
+        action: "create",
+        coordinates: roundToOsmGrid([tree.lon, tree.lat]),
+        tags: treeTags(tree),
+      };
+    }),
+    ways: [],
+    relations: [],
+    deletions: [],
+    entries: [],
+    reusedNodes: 0,
+    mergedNodes: 0,
+    movedNodes: 0,
+    dropped: [],
+    issues: [],
+  };
+  return { plan, keys, remaining: trees.length - sent.length };
+}
+
+/** The accepted trees an upload created, with the node id OSM gave each. */
+export function uploadedTrees(
+  { keys }: TreeChangeset,
+  result: UploadResult,
+): { key: string; nodeId: number }[] {
+  return result.diff.flatMap(({ type, oldId, newId }) => {
+    const key = type === "node" ? keys.get(oldId) : undefined;
+    return key !== undefined && newId !== undefined ? [{ key, nodeId: newId }] : [];
+  });
+}
+
+/** How many of the trees are of each kind, for the review. */
+export function countTreeKinds(trees: AcceptedTree[]): Record<TreeLeaf | "unspecified", number> {
+  const counts = { unspecified: 0, broad: 0, needle: 0, palm: 0 };
+  for (const tree of trees) counts[tree.leaf ?? "unspecified"]++;
+  return counts;
+}
