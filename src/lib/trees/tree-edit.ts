@@ -133,3 +133,46 @@ export function treeTags(tree: TreeValues): Record<string, string> {
   if (crown > 0) tags.diameter_crown = String(crown);
   return tags;
 }
+
+/** One changed tag of a tree in OSM, as the changes list shows it. */
+export interface TreeChangeRow {
+  property: string;
+  /** What the tree says now; absent when it has no such tag, or is not loaded. */
+  original?: string;
+  /** What will be written; "" for a tag taken away. */
+  pending: string;
+}
+
+/**
+ * A pending change as rows of the changes list. Without the tree's tags (its
+ * node is not loaded) the rows say what will be written and nothing of what
+ * it replaces.
+ */
+export function treeChangeRows(
+  tags: Record<string, string> | undefined,
+  edit: TreeEdit,
+): TreeChangeRow[] {
+  if (tags) {
+    return Object.entries(changedTreeTags(tags, editedTreeTags(tags, edit))).map(
+      ([property, pending]) => ({ property, original: tags[property], pending }),
+    );
+  }
+  const written = editedTreeTags({}, edit);
+  const named: [string, unknown][] = [
+    ["leaf_type", edit.leaf],
+    ["height", edit.height],
+    ["diameter_crown", edit.crown],
+  ];
+  return named
+    .filter(([, value]) => value !== undefined)
+    .map(([property]) => ({ property, pending: written[property] ?? "" }));
+}
+
+/** A change without what it says about one tag. */
+export function withoutTreeEditTag<T extends TreeEdit>(edit: T, tag: string): T {
+  const next = { ...edit };
+  if (tag === "leaf_type") delete next.leaf;
+  else if (tag === "height") delete next.height;
+  else if (tag === "diameter_crown") delete next.crown;
+  return next;
+}

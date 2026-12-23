@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { FiArrowRight, FiEdit2, FiTrash2, FiX, FiXCircle } from "react-icons/fi";
 import type { EditMap } from "@/lib/edits";
 import type { CreatedPartMap, GeometryEditMap } from "@/lib/geometry-edits";
+import type { PendingTreeChanges } from "@/lib/trees/tree-mode";
 import { useEscapeKey } from "@/lib/use-escape-key";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ValueEditDialog } from "./ValueEditDialog";
@@ -13,6 +14,8 @@ interface ChangeEntry {
   property: string;
   original?: string;
   pending: string;
+  /** A tree whose node is not loaded: what the tag says now is not known. */
+  originalUnknown?: boolean;
   /** False for the geometry rows, whose value is not a tag anyone can type. */
   editable: boolean;
   /** Why this row cannot be removed on its own, or null when it can. */
@@ -22,6 +25,28 @@ interface ChangeEntry {
 interface ChangeGroup {
   entity: string;
   changes: Omit<ChangeEntry, "entity">[];
+}
+
+/** How the changes list names each kind of new tree. */
+const NEW_TREE_KINDS = [
+  ["unspecified", "no leaf type"],
+  ["broad", "broadleaved"],
+  ["needle", "needleleaved"],
+  ["palm", "palm"],
+] as const;
+
+/** The changed tags of trees already in OSM, as rows like any other entity's. */
+function treeEntries(trees: PendingTreeChanges): ChangeEntry[] {
+  return trees.edits.flatMap(({ id, rows, at }) =>
+    rows.map((row) => ({
+      entity: id,
+      ...row,
+      originalUnknown: at === undefined,
+      // A tree's values are typed in its properties, where they are held to their limits.
+      editable: false,
+      locked: null,
+    })),
+  );
 }
 
 function changeEntries(
@@ -116,6 +141,8 @@ function Value({ value, muted }: { value?: string; muted?: boolean }) {
   );
 }
 
+const UNDOABLE = "You can undo this action afterward.";
+
 /** One property being retyped in the panel. */
 interface PropertyDraft {
   entity: string;
@@ -125,7 +152,7 @@ interface PropertyDraft {
 }
 
 /** What the confirm dialog is about: every pending change, or one entity's. */
-type ConfirmTarget = { all: true } | { entity: string };
+type ConfirmTarget = { all: true } | { entity: string } | { newTrees: true };
 
 /**
  * What discarding an entity's changes does. A part drawn in this session exists
@@ -136,6 +163,21 @@ function entityAction(entity: string, createdParts: CreatedPartMap): string {
   return entity in createdParts ? "Delete new part" : "Revert every change on";
 }
 
+/** The trees mode's side of the list: what it shows and what its rows do. */
+export interface TreeChangesProps {
+  pending: PendingTreeChanges;
+  /** Show a changed tree on the map with its properties open. */
+  onNavigate: (id: string) => void;
+  /** Drop the whole pending change to one tree in OSM. */
+  onDiscard: (id: string) => void;
+  /** Drop what a pending change says about one tag. */
+  onRemoveTag: (id: string, tag: string) => void;
+  /** Return every accepted tree to the proposals. */
+  onClearAdded: () => void;
+  /** Open the review that uploads the trees, in a changeset of their own. */
+  onSubmit: () => void;
+}
+
 /** Left drawer for reviewing and navigating to pending tag overrides. */
 export function ChangesSidebar({
   open,
@@ -144,6 +186,7 @@ export function ChangesSidebar({
   geometryEdits,
   createdParts,
   geometryRevertReason,
+  trees,
   onClose,
   onNavigate,
   onRevertEntity,
@@ -158,6 +201,7 @@ export function ChangesSidebar({
   geometryEdits: GeometryEditMap;
   createdParts: CreatedPartMap;
   geometryRevertReason: (entity: string) => string | null;
+  trees: TreeChangesProps;
   onClose: () => void;
   onNavigate: (entity: string) => void;
   /** Discard everything pending on one entity, the drawn part itself included. */
@@ -172,12 +216,29 @@ export function ChangesSidebar({
   // The confirm dialog covers either every change or one entity's changes.
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<PropertyDraft | null>(null);
-  const entries = useMemo(
+  const buildingEntries = useMemo(
     () => changeEntries(edits, geometryEdits, createdParts),
     [createdParts, edits, geometryEdits],
   );
+  const entries = useMemo(
+    () => [...buildingEntries, ...treeEntries(trees.pending)],
+    [buildingEntries, trees.pending],
+  );
   const groups = useMemo(() => groupChanges(entries), [entries]);
   const entityCount = groups.length;
+  const treeIds = useMemo(() => new Set(trees.pending.edits.map(({ id }) => id)), [trees.pending]);
+  /** The changed trees whose node is loaded, which are the ones the map can go to. */
+  const loadedTreeIds = useMemo(
+    () => new Set(trees.pending.edits.filter(({ at }) => at).map(({ id }) => id)),
+    [trees.pending],
+  );
+  const newTrees = NEW_TREE_KINDS.map(([kind, label]) => ({
+    label,
+    count: trees.pending.added[kind],
+  })).filter(({ count }) => count > 0);
+  const newTreeCount = newTrees.reduce((sum, { count }) => sum + count, 0);
+  const treeCount = newTreeCount + treeIds.size;
+  const confirmNewTrees = confirmTarget !== null && "newTrees" in confirmTarget;
   const confirmEntity = confirmTarget && "entity" in confirmTarget ? confirmTarget.entity : null;
   const confirmCount = entries.filter((entry) => entry.entity === confirmEntity).length;
 
@@ -203,13 +264,19 @@ export function ChangesSidebar({
             Pending changes
           </h2>
           <p className="truncate text-[11px] text-slate-500">
-            {entries.length} {entries.length === 1 ? "property" : "properties"}
-            <span aria-hidden> · </span>
-            {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}
+            {(entries.length > 0 || newTreeCount === 0) && (
+              <>
+                {entries.length} {entries.length === 1 ? "property" : "properties"}
+                <span aria-hidden> · </span>
+                {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}
+              </>
+            )}
+            {entries.length > 0 && newTreeCount > 0 && <span aria-hidden> · </span>}
+            {newTreeCount > 0 && `${newTreeCount} new ${newTreeCount === 1 ? "tree" : "trees"}`}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {entries.length > 0 && (
+          {entries.length + newTreeCount > 0 && (
             <button
               type="button"
               onClick={() => setConfirmTarget({ all: true })}
@@ -230,8 +297,51 @@ export function ChangesSidebar({
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        {groups.length === 0 && (
+        {groups.length === 0 && newTreeCount === 0 && (
           <p className="px-4 py-1.5 text-[11px] text-slate-500">Nothing is pending any more.</p>
+        )}
+        {newTreeCount > 0 && (
+          <section className="border-b border-slate-200">
+            <div className="flex items-stretch border-b border-slate-200 bg-slate-50">
+              <p className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-1 text-[11px]">
+                <span className="truncate font-medium text-violet-700">New trees</span>
+                <span className="shrink-0 text-slate-400" aria-hidden>
+                  ·
+                </span>
+                <span className="shrink-0 text-slate-500">
+                  {newTreeCount} accepted from the laser scan
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setConfirmTarget({ newTrees: true })}
+                aria-label="Return every accepted tree to the proposals"
+                title="Return every accepted tree to the proposals"
+                className="border-l border-slate-200 px-2 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+              >
+                <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
+            <table className="w-full table-fixed text-xs">
+              <tbody>
+                {newTrees.map(({ label, count }) => (
+                  <tr key={label} className="border-b border-slate-100 last:border-0">
+                    <th
+                      scope="row"
+                      className="w-2/5 px-4 py-1.5 text-left font-medium text-slate-500"
+                    >
+                      {label}
+                    </th>
+                    <td className="px-4 py-1.5 text-slate-900">
+                      <span className="rounded bg-amber-100 px-1 font-semibold text-amber-900">
+                        {count} new
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
         )}
         {groups.map((group) => {
           const selected = group.entity === selectedId;
@@ -250,7 +360,22 @@ export function ChangesSidebar({
               >
                 <a
                   href={`#${group.entity}`}
+                  title={
+                    treeIds.has(group.entity) && !loadedTreeIds.has(group.entity)
+                      ? "Not loaded: move the map to this tree to see or change it"
+                      : undefined
+                  }
                   onClick={(event) => {
+                    // A tree is a node, which the hash resolver does not open:
+                    // its link never leaves the page, and goes nowhere while
+                    // the node is not loaded.
+                    if (treeIds.has(group.entity)) {
+                      event.preventDefault();
+                      if (!loadedTreeIds.has(group.entity)) return;
+                      onClose();
+                      trees.onNavigate(group.entity);
+                      return;
+                    }
                     if (
                       event.button !== 0 ||
                       event.metaKey ||
@@ -328,13 +453,21 @@ export function ChangesSidebar({
                       </th>
                       <td className="px-4 py-1.5 break-words text-slate-900">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <Value value={change.original} muted />
-                          <span className="text-slate-400" aria-hidden>
-                            →
-                          </span>
+                          {!change.originalUnknown && (
+                            <>
+                              <Value value={change.original} muted />
+                              <span className="text-slate-400" aria-hidden>
+                                →
+                              </span>
+                            </>
+                          )}
                           <span
                             className="rounded bg-amber-100 px-1 font-semibold text-amber-900"
-                            title={`Pending — OSM has ${change.original ?? "no value"}`}
+                            title={
+                              change.originalUnknown
+                                ? "Pending — the tree is not loaded, so what OSM has is not known"
+                                : `Pending — OSM has ${change.original ?? "no value"}`
+                            }
                           >
                             {change.pending === "" ? (
                               <span className="italic">not set</span>
@@ -366,7 +499,11 @@ export function ChangesSidebar({
                               change.locked !== null ||
                               (change.property === "geometry" && revertBlocked !== null)
                             }
-                            onClick={() => onRemoveProperty(group.entity, change.property)}
+                            onClick={() =>
+                              treeIds.has(group.entity)
+                                ? trees.onRemoveTag(group.entity, change.property)
+                                : onRemoveProperty(group.entity, change.property)
+                            }
                             aria-label={`Remove ${change.property} from the changeset`}
                             title={
                               change.property === "geometry" && revertBlocked
@@ -396,21 +533,34 @@ export function ChangesSidebar({
         })}
       </div>
 
-      <footer className="border-t border-slate-200 bg-slate-50 px-3 py-2">
-        <button
-          type="button"
-          onClick={onSubmit}
-          disabled={entries.length === 0}
-          className={`w-full rounded-lg px-3.5 py-2 text-sm font-semibold ${
-            entries.length > 0
-              ? "bg-violet-700 text-white hover:bg-violet-800"
-              : "cursor-not-allowed bg-slate-200 text-slate-500"
-          }`}
-        >
-          Review &amp; submit to OSM
-        </button>
-        <p className="mt-1 text-center text-[11px] text-slate-500">
-          Runs the pre-upload checks and shows the changeset before anything is sent.
+      <footer className="flex flex-col gap-1.5 border-t border-slate-200 bg-slate-50 px-3 py-2">
+        {(buildingEntries.length > 0 || treeCount === 0) && (
+          <button
+            type="button"
+            onClick={onSubmit}
+            disabled={buildingEntries.length === 0}
+            className={`w-full rounded-lg px-3.5 py-2 text-sm font-semibold ${
+              buildingEntries.length > 0
+                ? "bg-violet-700 text-white hover:bg-violet-800"
+                : "cursor-not-allowed bg-slate-200 text-slate-500"
+            }`}
+          >
+            Review &amp; submit {treeCount > 0 ? "buildings" : "to OSM"}
+          </button>
+        )}
+        {treeCount > 0 && (
+          <button
+            type="button"
+            onClick={trees.onSubmit}
+            className="w-full rounded-lg bg-violet-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-violet-800"
+          >
+            Review &amp; submit {treeCount} {treeCount === 1 ? "tree" : "trees"}
+          </button>
+        )}
+        <p className="text-center text-[11px] text-slate-500">
+          {treeCount > 0 && buildingEntries.length > 0
+            ? "Buildings and trees go in a changeset each. Either review shows it before anything is sent."
+            : "Shows the changeset before anything is sent."}
         </p>
       </footer>
 
@@ -434,34 +584,60 @@ export function ChangesSidebar({
         open={confirmTarget !== null}
         tone="danger"
         title={
-          confirmEntity === null
-            ? "Revert all pending changes?"
-            : `${entityAction(confirmEntity, createdParts)} ${confirmEntity}?`
+          confirmNewTrees
+            ? "Return every accepted tree?"
+            : confirmEntity === null
+              ? "Revert all pending changes?"
+              : `${entityAction(confirmEntity, createdParts)} ${confirmEntity}?`
         }
-        confirmLabel={confirmEntity === null ? "Revert all" : "Discard"}
+        confirmLabel={
+          confirmNewTrees ? "Return all" : confirmEntity === null ? "Revert all" : "Discard"
+        }
         onCancel={() => setConfirmTarget(null)}
         onConfirm={() => {
-          if (confirmEntity === null) {
+          if (confirmNewTrees) {
+            trees.onClearAdded();
+          } else if (confirmEntity === null) {
             onRevertAll();
             onClose();
+          } else if (treeIds.has(confirmEntity)) {
+            trees.onDiscard(confirmEntity);
           } else {
             onRevertEntity(confirmEntity);
           }
           setConfirmTarget(null);
         }}
       >
-        {confirmEntity === null ? (
+        {confirmNewTrees ? (
           <p>
-            This will discard {entries.length} pending {entries.length === 1 ? "change" : "changes"}{" "}
-            across {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}. You can undo this
-            action afterward.
+            This will return {newTreeCount} accepted {newTreeCount === 1 ? "tree" : "trees"} to the
+            proposals, with the kind, height and crown width given to them. This is not part of
+            undo.
+          </p>
+        ) : confirmEntity === null ? (
+          <p>
+            This will{" "}
+            {[
+              entries.length > 0 &&
+                `discard ${entries.length} pending ${entries.length === 1 ? "change" : "changes"} across ${entityCount} OSM ${entityCount === 1 ? "entity" : "entities"}`,
+              newTreeCount > 0 &&
+                `return ${newTreeCount} accepted ${newTreeCount === 1 ? "tree" : "trees"} to the proposals`,
+            ]
+              .filter(Boolean)
+              .join(", and ")}
+            .{" "}
+            {treeCount === 0
+              ? UNDOABLE
+              : buildingEntries.length > 0
+                ? "Building changes can be undone afterward; trees cannot."
+                : "This is not part of undo."}
           </p>
         ) : (
           <p>
             This will discard {confirmCount} pending {confirmCount === 1 ? "change" : "changes"} on{" "}
             <span className="font-mono">{confirmEntity}</span>
-            {confirmEntity in createdParts ? ", removing the drawn part itself" : ""}. You can undo
-            this action afterward.
+            {confirmEntity in createdParts ? ", removing the drawn part itself" : ""}.{" "}
+            {treeIds.has(confirmEntity) ? "This is not part of undo." : UNDOABLE}
           </p>
         )}
       </ConfirmDialog>

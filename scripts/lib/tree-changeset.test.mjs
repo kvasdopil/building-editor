@@ -175,6 +175,8 @@ const {
   changedTreeTags,
   pruneTreeEdit,
   describeTagChange,
+  treeChangeRows,
+  withoutTreeEditTag,
 } = await import("../../src/lib/trees/tree-edit.ts");
 const { mergeTreeEdit } = await import("../../src/lib/trees/tree-mode.ts");
 const { uploadedEdits } = await import("../../src/lib/trees/tree-changeset.ts");
@@ -274,4 +276,25 @@ test("a change is shown with what it replaces", () => {
   assert.equal(describeTagChange("height", "12", "14"), "height: 12 → 14");
   assert.equal(describeTagChange("height", "12", ""), "height: 12 → removed");
   assert.equal(describeTagChange("diameter_crown", undefined, "8"), "diameter_crown: 8");
+});
+
+test("a pending change is listed as rows, with what each replaces when the tree is loaded", () => {
+  const tags = { natural: "tree", leaf_type: "palm", height: "12" };
+  assert.deepEqual(treeChangeRows(tags, { leaf: null, height: 14, crown: 8 }), [
+    { property: "leaf_type", original: "palm", pending: "" },
+    { property: "height", original: "12", pending: "14" },
+    { property: "diameter_crown", original: undefined, pending: "8" },
+  ]);
+  // A tree that is not loaded: only what will be written is known.
+  assert.deepEqual(treeChangeRows(undefined, { leaf: null, height: 14 }), [
+    { property: "leaf_type", pending: "" },
+    { property: "height", pending: "14" },
+  ]);
+});
+
+test("one tag can be taken out of a pending change", () => {
+  const edit = { id: "node/7", leaf: "palm", height: 14 };
+  assert.deepEqual(withoutTreeEditTag(edit, "height"), { id: "node/7", leaf: "palm" });
+  assert.deepEqual(withoutTreeEditTag(edit, "leaf_type"), { id: "node/7", height: 14 });
+  assert.deepEqual(withoutTreeEditTag(edit, "species"), edit);
 });

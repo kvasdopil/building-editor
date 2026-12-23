@@ -416,7 +416,8 @@ Generated part ids stored in a redo entry are reused exactly. Upload success cle
 cannot itself be undone. An active draw or drag owns its gesture until completion or cancellation,
 so editor undo is disabled while one is in progress. Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z and Ctrl+Y
 redo, except while a text-editing control owns the shortcut. Property removal, entity discard, and
-Revert all are normal undoable history entries.
+Revert all are normal undoable history entries. Revert all also returns accepted trees and drops
+tree changes, and that part is not undoable ([trees.md](trees.md#submitting)).
 
 Per-entity and geometry-row discard are disabled when applied history shows that the footprint was
 changed together with other footprints. The sidebar explains the dependency and directs the mapper
@@ -437,7 +438,8 @@ Tag edits are stored per OSM element in IndexedDB, applied over the source tags 
 re-normalized so the 3D view and height rules see them immediately, revertable per tag and per
 building. The selected building, its parts, and every neighboring context building render from
 these effective properties. The live map source does too, so applying or reverting an edit
-immediately updates the building's height-data color. A global **X changes** button reports tag
+immediately updates the building's height-data color. A global **X changes** button (which also counts the pending tree changes, see
+[trees.md](trees.md#submitting)) reports tag
 and geometry overrides from the map's top-left corner and opens a left sidebar grouped by entity.
 Each group has one ordinary hash-link entity header (`#way/…`) followed by rows laid out like the
 inspector's tag table: the key on the left, then the original value, an arrow, and the pending value
@@ -462,7 +464,7 @@ Every row can also be changed or dropped on its own, without leaving the panel:
 - Geometry rows cannot be edited — their value is a description of a footprint change, not a tag
   anybody could type. The sidebar's **Revert all** action opens the
   same dialog for every entity at once; confirming clears every pending tag edit and every geometry
-  override from IndexedDB. Either scope immediately restores the raw OSM properties and geometry in
+  override from IndexedDB, and every pending tree change ([trees.md](trees.md#submitting)). Either scope immediately restores the raw OSM properties and geometry in
   the map and 3D view, and reselects the affected entity when it still exists. Nothing is uploaded
   yet.
 

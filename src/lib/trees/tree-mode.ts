@@ -22,7 +22,10 @@ import {
   isEmptyTreeEdit,
   mappedTreeValues,
   pruneTreeEdit,
+  type TreeChangeRow,
+  treeChangeRows,
   treeTags,
+  withoutTreeEditTag,
   type TreeEdit,
   type TreeValues,
 } from "./tree-edit";
@@ -126,8 +129,26 @@ export interface TreeModeState {
   accepted: number;
   /** Trees in OSM with a change waiting to be uploaded. */
   edited: number;
+  /** Everything waiting to be uploaded, for the changes list. */
+  pending: PendingTreeChanges;
   /** The tree whose properties are open, as it is now. */
   selected: SelectedTree | null;
+}
+
+/** What trees mode has waiting for OSM, as the changes list shows it. */
+export interface PendingTreeChanges {
+  /** Accepted trees, by kind. */
+  added: Record<TreeLeaf | "unspecified", number>;
+  /** Each tree in OSM with a pending change, and the tags it changes. */
+  edits: PendingTreeEdit[];
+}
+
+export interface PendingTreeEdit {
+  /** The OSM element id, `node/123`. */
+  id: string;
+  rows: TreeChangeRow[];
+  /** Where the tree stands; absent while its node is not loaded. */
+  at?: { lon: number; lat: number };
 }
 
 /** The tree whose properties are open: an accepted proposal, or a tree in OSM. */
@@ -659,6 +680,7 @@ export class TreeMode {
     }
     this.mappedById = new Map(this.mapped.map((tree) => [tree.id, tree]));
     this.applySavedEdits();
+    this.dropSettledEdits();
     this.forgetUploadedNowMapped();
     if (this.enabled) this.viewChanged();
     else this.publish();
@@ -746,15 +768,37 @@ export class TreeMode {
   }
 
   /**
-   * Drop every pending change to a tree in OSM. This is the only way out for
-   * one whose tree is no longer loaded, or no longer exists, and so cannot be
-   * selected.
+   * Drop every pending change to a tree in OSM, among them one whose tree is
+   * no longer loaded, or no longer exists, and so cannot be selected.
    */
   discardAllEdits(): void {
     if (this.edits.size === 0) return;
     this.edits.clear();
     this.saveAccepted();
     this.publish();
+  }
+
+  /** Drop what a pending change says about one tag (`height`), and the change with its last. */
+  discardEditTag(id: string, tag: string): void {
+    const edit = this.edits.get(id);
+    if (!edit) return;
+    const next = withoutTreeEditTag(edit, tag);
+    if (isEmptyTreeEdit(next)) this.edits.delete(id);
+    else this.edits.set(id, next);
+    this.saveAccepted();
+    this.publish();
+  }
+
+  /**
+   * Open the properties of an accepted tree or a loaded tree in OSM, as a
+   * click on it would. Returns where it stands, or null when there is no such tree.
+   */
+  select(key: string): { lon: number; lat: number } | null {
+    const tree = this.accepted.get(key) ?? this.mappedById.get(key);
+    if (!tree) return null;
+    this.selectedKey = key;
+    this.publish();
+    return { lon: tree.lon, lat: tree.lat };
   }
 
   /** Drop the pending change to a tree in OSM. */
@@ -916,6 +960,23 @@ export class TreeMode {
   }
 
   /** Stop remembering an uploaded tree once the loaded OSM data has it. */
+  /**
+   * Forget each pending change whose tree, as now read, already says all of
+   * it: somebody else made the same change, and there is nothing left to send
+   * or to list.
+   */
+  private dropSettledEdits(): void {
+    let dropped = false;
+    // Deleting the entry being visited is safe in a Map.
+    for (const [id, edit] of this.edits) {
+      const tree = this.mappedById.get(id);
+      if (!tree || !isEmptyTreeEdit(pruneTreeEdit(tree.tags, edit))) continue;
+      this.edits.delete(id);
+      dropped = true;
+    }
+    if (dropped) writeStored(EDITS_STORAGE_KEY, this.edits.values());
+  }
+
   private forgetUploadedNowMapped(): void {
     if (this.uploaded.length === 0) return;
     const mapped = new Map<string, Placed[]>();
@@ -1067,8 +1128,20 @@ export class TreeMode {
       woodland: 0,
       accepted: this.accepted.size,
       edited: this.edits.size,
+      pending: {
+        added: { unspecified: 0, broad: 0, needle: 0, palm: 0 },
+        edits: [...this.edits.values()].map((edit) => {
+          const tree = this.mappedById.get(edit.id);
+          return {
+            id: edit.id,
+            rows: treeChangeRows(tree?.tags, edit),
+            at: tree && { lon: tree.lon, lat: tree.lat },
+          };
+        }),
+      },
       selected: null,
     };
+    for (const tree of this.accepted.values()) state.pending.added[tree.leaf ?? "unspecified"]++;
     // A tree that was returned, cleared or uploaded, or whose node is no
     // longer loaded, is no longer open.
     state.selected = this.enabled && this.selectedKey ? this.selectedTree(this.selectedKey) : null;
