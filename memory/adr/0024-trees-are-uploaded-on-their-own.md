@@ -26,7 +26,9 @@ their validation.
 ## Decision
 
 - Accepted trees are uploaded in a changeset of their own, from a small review dialog in Trees
-  mode, not through the Changes sidebar or the building review.
+  mode, not through the Changes sidebar or the building review. (Since
+  [ADR 0026](0026-tree-changes-are-listed-with-building-changes.md) that review is opened from
+  the Changes sidebar, which lists the tree changes; it is still its own review.)
 - The changeset is the building upload's `ChangesetPlan` with nothing but created nodes, posted to
   the same `/api/osm/changeset` route. No server code changes.
 - A tree is `natural=tree`, with `leaf_type` only when the user said what kind it is through a

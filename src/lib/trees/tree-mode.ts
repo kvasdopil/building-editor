@@ -680,6 +680,7 @@ export class TreeMode {
     }
     this.mappedById = new Map(this.mapped.map((tree) => [tree.id, tree]));
     this.applySavedEdits();
+    this.dropSettledEdits();
     this.forgetUploadedNowMapped();
     if (this.enabled) this.viewChanged();
     else this.publish();
@@ -767,9 +768,8 @@ export class TreeMode {
   }
 
   /**
-   * Drop every pending change to a tree in OSM. This is the only way out for
-   * one whose tree is no longer loaded, or no longer exists, and so cannot be
-   * selected.
+   * Drop every pending change to a tree in OSM, among them one whose tree is
+   * no longer loaded, or no longer exists, and so cannot be selected.
    */
   discardAllEdits(): void {
     if (this.edits.size === 0) return;
@@ -960,6 +960,23 @@ export class TreeMode {
   }
 
   /** Stop remembering an uploaded tree once the loaded OSM data has it. */
+  /**
+   * Forget each pending change whose tree, as now read, already says all of
+   * it: somebody else made the same change, and there is nothing left to send
+   * or to list.
+   */
+  private dropSettledEdits(): void {
+    let dropped = false;
+    // Deleting the entry being visited is safe in a Map.
+    for (const [id, edit] of this.edits) {
+      const tree = this.mappedById.get(id);
+      if (!tree || !isEmptyTreeEdit(pruneTreeEdit(tree.tags, edit))) continue;
+      this.edits.delete(id);
+      dropped = true;
+    }
+    if (dropped) writeStored(EDITS_STORAGE_KEY, this.edits.values());
+  }
+
   private forgetUploadedNowMapped(): void {
     if (this.uploaded.length === 0) return;
     const mapped = new Map<string, Placed[]>();

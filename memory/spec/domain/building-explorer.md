@@ -416,7 +416,8 @@ Generated part ids stored in a redo entry are reused exactly. Upload success cle
 cannot itself be undone. An active draw or drag owns its gesture until completion or cancellation,
 so editor undo is disabled while one is in progress. Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z and Ctrl+Y
 redo, except while a text-editing control owns the shortcut. Property removal, entity discard, and
-Revert all are normal undoable history entries.
+Revert all are normal undoable history entries. Revert all also returns accepted trees and drops
+tree changes, and that part is not undoable ([trees.md](trees.md#submitting)).
 
 Per-entity and geometry-row discard are disabled when applied history shows that the footprint was
 changed together with other footprints. The sidebar explains the dependency and directs the mapper
@@ -463,7 +464,7 @@ Every row can also be changed or dropped on its own, without leaving the panel:
 - Geometry rows cannot be edited — their value is a description of a footprint change, not a tag
   anybody could type. The sidebar's **Revert all** action opens the
   same dialog for every entity at once; confirming clears every pending tag edit and every geometry
-  override from IndexedDB. Either scope immediately restores the raw OSM properties and geometry in
+  override from IndexedDB, and every pending tree change ([trees.md](trees.md#submitting)). Either scope immediately restores the raw OSM properties and geometry in
   the map and 3D view, and reselects the affected entity when it still exists. Nothing is uploaded
   yet.
 

@@ -29,7 +29,7 @@ In Buildings mode the trees OSM already has stay on the map as the same green ma
 backdrop that cannot be clicked. Proposals, accepted trees and the search belong to Trees mode.
 
 Opening a building by link or from the Changes sidebar switches back to Buildings, since that is
-a building task.
+a building task. Opening a changed tree from the Changes sidebar switches to Trees the same way.
 
 Trees are read and drawn from the same zoom as live buildings (z15.5).
 
@@ -185,8 +185,10 @@ Selecting a tree in OSM shows what its tags say: `leaf_type` when it is one of t
 
 - The tree is drawn green with a purple edge, the panel counts it under **In OSM, changed**, and
   its properties list what will change (`height: 12 → 14`, `leaf_type: palm → removed`).
-- **Discard changes** drops it, and **Clear** on the **In OSM, changed** row drops all of them,
-  which is the way out for a change whose tree is no longer loaded or no longer exists.
+- **Discard changes** drops it, and **Clear** on the **In OSM, changed** row drops all of them.
+  A change whose tree is no longer loaded or no longer exists cannot be selected; **Clear** and
+  the Changes sidebar's bin and row crosses are the ways to drop it.
+- A change whose tree, when read again, already says all of it is forgotten.
 - A field put back to what the tree says leaves the change, compared in metres for the two
   lengths (`12` over `12 m` is no change), and a change with no field left is dropped. Going back
   to "not set" on a tree whose `leaf_type` is not one of the three kinds leaves that tag alone.
@@ -211,7 +213,7 @@ the Changes sidebar:
   row per changed tag (`height`: 12 → 14). The row's cross drops that tag from the change and the
   group's bin drops the change. The name goes to the tree: the map switches to Trees, moves
   there and opens its properties. A tree whose node is not loaded has rows without the old value
-  and cannot be gone to.
+  and its name goes nowhere.
 - **Revert all** also returns every accepted tree and drops every tree change. None of this is
   part of undo, and the confirmations say so.
 - **Review & submit N trees**, in the sidebar's footer, is there when a tree is accepted or a

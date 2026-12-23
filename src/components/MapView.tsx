@@ -5152,13 +5152,11 @@ export function MapView() {
         trees={{
           pending: treeState.pending,
           onNavigate: (id) => {
-            // A tree's properties are open only in Trees mode.
-            applyEditorMode("trees");
+            // A tree's properties are open only in Trees mode, which puts
+            // the building selection and tools away.
+            chooseEditorMode("trees");
             const at = treeModeRef.current?.select(id);
-            if (!at) {
-              setNotice(`${id} is not loaded: move the map to it to see or change it`);
-              return;
-            }
+            if (!at) return;
             const map = mapRef.current;
             map?.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 18) });
           },

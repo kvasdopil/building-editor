@@ -410,7 +410,7 @@ register and offers no broken button.
 ## Submitting to OSM
 
 A purple **X changes** button opens the pending-change sidebar; **Review & submit to OSM** at its
-foot builds the changeset and opens the review dialog, which is also where you sign in. **Upload**
+foot (**Review & submit buildings** when tree changes are pending too) builds the changeset and opens the review dialog, which is also where you sign in. **Upload**
 sends it: create changeset, upload, close, all through this app's own routes because the token is in an
 httpOnly cookie. It is enabled only with a signed-in account, zero unignored errors and a comment; writing to the
 real OSM additionally asks for a confirmation, since an accidental upload can only be reverted, never

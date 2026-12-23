@@ -14,6 +14,8 @@ interface ChangeEntry {
   property: string;
   original?: string;
   pending: string;
+  /** A tree whose node is not loaded: what the tag says now is not known. */
+  originalUnknown?: boolean;
   /** False for the geometry rows, whose value is not a tag anyone can type. */
   editable: boolean;
   /** Why this row cannot be removed on its own, or null when it can. */
@@ -35,10 +37,11 @@ const NEW_TREE_KINDS = [
 
 /** The changed tags of trees already in OSM, as rows like any other entity's. */
 function treeEntries(trees: PendingTreeChanges): ChangeEntry[] {
-  return trees.edits.flatMap(({ id, rows }) =>
+  return trees.edits.flatMap(({ id, rows, at }) =>
     rows.map((row) => ({
       entity: id,
       ...row,
+      originalUnknown: at === undefined,
       // A tree's values are typed in its properties, where they are held to their limits.
       editable: false,
       locked: null,
@@ -224,6 +227,11 @@ export function ChangesSidebar({
   const groups = useMemo(() => groupChanges(entries), [entries]);
   const entityCount = groups.length;
   const treeIds = useMemo(() => new Set(trees.pending.edits.map(({ id }) => id)), [trees.pending]);
+  /** The changed trees whose node is loaded, which are the ones the map can go to. */
+  const loadedTreeIds = useMemo(
+    () => new Set(trees.pending.edits.filter(({ at }) => at).map(({ id }) => id)),
+    [trees.pending],
+  );
   const newTrees = NEW_TREE_KINDS.map(([kind, label]) => ({
     label,
     count: trees.pending.added[kind],
@@ -256,15 +264,15 @@ export function ChangesSidebar({
             Pending changes
           </h2>
           <p className="truncate text-[11px] text-slate-500">
-            {entries.length} {entries.length === 1 ? "property" : "properties"}
-            <span aria-hidden> · </span>
-            {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}
-            {newTreeCount > 0 && (
+            {(entries.length > 0 || newTreeCount === 0) && (
               <>
+                {entries.length} {entries.length === 1 ? "property" : "properties"}
                 <span aria-hidden> · </span>
-                {newTreeCount} new {newTreeCount === 1 ? "tree" : "trees"}
+                {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}
               </>
             )}
+            {entries.length > 0 && newTreeCount > 0 && <span aria-hidden> · </span>}
+            {newTreeCount > 0 && `${newTreeCount} new ${newTreeCount === 1 ? "tree" : "trees"}`}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -352,7 +360,22 @@ export function ChangesSidebar({
               >
                 <a
                   href={`#${group.entity}`}
+                  title={
+                    treeIds.has(group.entity) && !loadedTreeIds.has(group.entity)
+                      ? "Not loaded: move the map to this tree to see or change it"
+                      : undefined
+                  }
                   onClick={(event) => {
+                    // A tree is a node, which the hash resolver does not open:
+                    // its link never leaves the page, and goes nowhere while
+                    // the node is not loaded.
+                    if (treeIds.has(group.entity)) {
+                      event.preventDefault();
+                      if (!loadedTreeIds.has(group.entity)) return;
+                      onClose();
+                      trees.onNavigate(group.entity);
+                      return;
+                    }
                     if (
                       event.button !== 0 ||
                       event.metaKey ||
@@ -364,12 +387,8 @@ export function ChangesSidebar({
                     onClose();
                     // Real OSM ids follow their ordinary hash link. A newly
                     // drawn part has no upstream id for the hash resolver, so
-                    // select that local entity directly as well. A tree is a
-                    // node, which the resolver does not open either.
-                    if (treeIds.has(group.entity)) {
-                      event.preventDefault();
-                      trees.onNavigate(group.entity);
-                    } else if (group.entity in createdParts) {
+                    // select that local entity directly as well.
+                    if (group.entity in createdParts) {
                       event.preventDefault();
                       onNavigate(group.entity);
                     }
@@ -434,13 +453,21 @@ export function ChangesSidebar({
                       </th>
                       <td className="px-4 py-1.5 break-words text-slate-900">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <Value value={change.original} muted />
-                          <span className="text-slate-400" aria-hidden>
-                            →
-                          </span>
+                          {!change.originalUnknown && (
+                            <>
+                              <Value value={change.original} muted />
+                              <span className="text-slate-400" aria-hidden>
+                                →
+                              </span>
+                            </>
+                          )}
                           <span
                             className="rounded bg-amber-100 px-1 font-semibold text-amber-900"
-                            title={`Pending — OSM has ${change.original ?? "no value"}`}
+                            title={
+                              change.originalUnknown
+                                ? "Pending — the tree is not loaded, so what OSM has is not known"
+                                : `Pending — OSM has ${change.original ?? "no value"}`
+                            }
                           >
                             {change.pending === "" ? (
                               <span className="italic">not set</span>
@@ -589,11 +616,21 @@ export function ChangesSidebar({
           </p>
         ) : confirmEntity === null ? (
           <p>
-            This will discard {entries.length} pending {entries.length === 1 ? "change" : "changes"}{" "}
-            across {entityCount} OSM {entityCount === 1 ? "entity" : "entities"}
-            {newTreeCount > 0 &&
-              `, and return ${newTreeCount} accepted ${newTreeCount === 1 ? "tree" : "trees"} to the proposals`}
-            . {treeCount > 0 ? "Building changes can be undone afterward; trees cannot." : UNDOABLE}
+            This will{" "}
+            {[
+              entries.length > 0 &&
+                `discard ${entries.length} pending ${entries.length === 1 ? "change" : "changes"} across ${entityCount} OSM ${entityCount === 1 ? "entity" : "entities"}`,
+              newTreeCount > 0 &&
+                `return ${newTreeCount} accepted ${newTreeCount === 1 ? "tree" : "trees"} to the proposals`,
+            ]
+              .filter(Boolean)
+              .join(", and ")}
+            .{" "}
+            {treeCount === 0
+              ? UNDOABLE
+              : buildingEntries.length > 0
+                ? "Building changes can be undone afterward; trees cannot."
+                : "This is not part of undo."}
           </p>
         ) : (
           <p>
