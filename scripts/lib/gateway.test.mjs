@@ -178,6 +178,69 @@ function revision(id, source = features) {
   return gatewayRevision(gatewayTarget(gatewayLookup(source, empty), id));
 }
 
+test("reshapes in a row don't leave a neighbour's old corner on the new shared wall", () => {
+  const steps = [
+    { action: "create_part", ref: "west", geometry: rectangle(0, 0, 0.0005, 0.001) },
+    { action: "create_part", ref: "south", geometry: rectangle(0.0005, 0, 0.001, 0.0004) },
+    { action: "create_part", ref: "north", geometry: rectangle(0.0005, 0.0004, 0.001, 0.001) },
+  ];
+  const { state } = applyBatch(features, steps);
+  const [west, south, north] = Object.keys(state.createdParts);
+  const reshape = (id, geometry) => ({ action: "reshape_part", id, geometry });
+  const next = applyBatch(
+    features,
+    [
+      reshape(west, rectangle(0, 0, 0.0005, 0.0009)),
+      reshape(south, rectangle(0.0005, 0, 0.001, 0.0006)),
+      reshape(north, rectangle(0.0005, 0.0006, 0.001, 0.001)),
+    ],
+    state,
+    4,
+  ).state;
+  const onWall = next.createdParts[west].geometry.coordinates[0]
+    .filter(([lon]) => lon === 0.0005)
+    .map(([, lat]) => lat);
+  assert.ok(onWall.includes(0.0006), "the new junction is shared");
+  assert.ok(!onWall.includes(0.0004), "the old junction is gone");
+});
+
+test("making a roof flat clears its ridge and slope directions unless they are set", () => {
+  const { state } = plan(split);
+  const id = "way/-1";
+  const tagsAfter = (tags, before) =>
+    plan([{ action: "set_tags", id, tags }], before).state.createdParts[id].properties.tags;
+  const gabled = plan(
+    [{ action: "set_tags", id, tags: { "roof:shape": "gabled", "roof:orientation": "along" } }],
+    state,
+  ).state;
+  assert.equal(tagsAfter({ height: "12" }, gabled)["roof:orientation"], "along");
+  assert.equal(tagsAfter({ "roof:shape": "flat" }, gabled)["roof:orientation"], undefined);
+  assert.equal(tagsAfter({ "roof:orientation": "" }, gabled)["roof:orientation"], undefined);
+  const explicit = { "roof:shape": "flat", "roof:orientation": "across" };
+  assert.equal(tagsAfter(explicit, gabled)["roof:orientation"], "across");
+  const sloped = { "roof:shape": "skillion", "roof:direction": "90" };
+  const skillion = plan([{ action: "set_tags", id, tags: sloped }], state).state;
+  assert.equal(tagsAfter({ height: "12" }, skillion)["roof:direction"], "90");
+  assert.equal(tagsAfter({ "roof:shape": "flat" }, skillion)["roof:direction"], undefined);
+  // A new part would otherwise take the building's ridge along with its other roof tags.
+  const ridged = plan([
+    { action: "set_tags", id: "way/12", tags: { "roof:orientation": "across" } },
+    { ...split[0], tags: { "roof:shape": "flat" } },
+    split[1],
+  ]).state.createdParts;
+  assert.equal(ridged["way/-1"].properties.tags["roof:orientation"], undefined);
+  assert.equal(ridged["way/-2"].properties.tags["roof:orientation"], "across");
+});
+
+test("a refused part outline says whether it crosses itself or hangs too far out", () => {
+  const create = (geometry) => () => plan([{ action: "create_part", geometry }]);
+  // 0.4 of its width is over the building.
+  assert.throws(create(rectangle(0.0008, 0, 0.0013, 0.001)), /Only (39|40)% .* at least 50%/);
+  assert.doesNotThrow(create(rectangle(0.0007, 0, 0.0012, 0.001)));
+  const crossing = { type: "Polygon", coordinates: [[nodes[0], nodes[2], nodes[1], nodes[3]]] };
+  assert.throws(create(crossing), /crosses itself/);
+});
+
 test("explicit buildings stage as one transaction and stale guards reject the entire batch", () => {
   const other = osmToBuildings({
     elements: [
@@ -1404,7 +1467,7 @@ test("a block scan cannot silently omit unloaded buildings, a second page or a c
   );
 });
 
-test("both harnesses expose the five read-only tools and honour cancellation before loading", async () => {
+test("both harnesses expose the seven read-only tools and honour cancellation before loading", async () => {
   const unexpected = () => assert.fail("Cancelled analysis loaded survey data");
   const { bridge, tools } = testGateway(unexpected, small, unexpected);
   const building = parent;
@@ -1414,6 +1477,14 @@ test("both harnesses expose the five read-only tools and honour cancellation bef
     review_block: { bbox: blockBox },
     fit_tower: { building, center: [0.0001, 0.00005] },
     round_corner: { building, node: before.metric.nodes[0].id, width: 5, depth: 4 },
+    courtyard_tower: {
+      building,
+      node: before.metric.nodes[0].id,
+      center: [0.0001, 0.00005],
+      diameter: 5,
+      height: 12,
+    },
+    split_wings: { building },
     render_comparison: { building },
   };
   for (const [name, request] of Object.entries(requests)) {

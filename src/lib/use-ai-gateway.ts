@@ -23,6 +23,11 @@ import {
   type TowerInput,
   type CornerInput,
 } from "./gateway-tower";
+import {
+  courtyardTower,
+  courtyardTowerSchema,
+  type CourtyardTowerInput,
+} from "./gateway-courtyard-tower";
 import { renderComparison, renderComparisonSchema, type ComparisonViewInput } from "./gateway-view";
 import { classOf } from "./lidar-format";
 import { evaluateGatewayModel } from "./gateway-evaluation";
@@ -31,6 +36,7 @@ import { sceneDatum } from "./scene-ground";
 import { fetchBuildingTerrain } from "./terrain";
 import { objectSchema } from "./gateway-schema";
 import { fitStructure } from "./gateway-structure";
+import { splitWings, wingsSchema, type WingsInput } from "./gateway-wings";
 
 type EditInput = GatewayBatch | { batches: GatewayBatch[] };
 type ToolInput<Action> = Omit<
@@ -254,6 +260,10 @@ export function createGateway(
   };
   const corner = async (input: CornerInput, signal?: AbortSignal) =>
     roundCorner(proposalFor(input, signal), input);
+  const yardTower = async (input: CourtyardTowerInput, signal?: AbortSignal) =>
+    courtyardTower(proposalFor(input, signal), input);
+  const wings = async (input: WingsInput, signal?: AbortSignal) =>
+    splitWings(await analysis(input, signal), input);
   const views = async (input: ComparisonViewInput, signal?: AbortSignal) => {
     const request = structuredClone(input);
     return renderComparison(await analysis(request, signal), request);
@@ -396,6 +406,18 @@ export function createGateway(
       "Plan a tangent façade arc around an outline node, optionally sharing the curve with an oval tower. Preview the returned operations before applying.",
       roundCornerSchema,
       corner,
+    ),
+    analysisTool(
+      "courtyard_tower",
+      "Plan a round stair tower in the inner corner of an undivided L-shaped building, curving the yard wall around it. Preview the returned operations before applying.",
+      courtyardTowerSchema,
+      yardTower,
+    ),
+    analysisTool(
+      "split_wings",
+      "Compare one roof over an L- or U-shaped footprint with diagonal cuts and a roof for each wing. Returns ranked proposals without changing the draft.",
+      wingsSchema,
+      wings,
     ),
     analysisTool(
       "render_comparison",
@@ -612,6 +634,8 @@ export function createGateway(
     review_block: review,
     fit_tower: tower,
     round_corner: corner,
+    courtyard_tower: yardTower,
+    split_wings: wings,
     render_comparison: views,
     analyze_outline: outline,
     compare_models: compare,

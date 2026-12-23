@@ -117,7 +117,7 @@ Use `window.mcp.listTools()` to inspect the available operations and their input
 ### Block surveys and fitting
 
 Use the [block walkthrough](public/RECONSTRUCTION.md#survey-and-review-a-block)
-with WebMCP or `window.mcp`. These five tools are read-only. For a block, supply
+with WebMCP or `window.mcp`. These seven tools are read-only. For a block, supply
 a WGS84 `bbox` with at most 50 loaded parents. Optional `buildings` limits the
 per-building checks. Both block tools recheck loaded IDs and revisions at the end.
 
@@ -146,6 +146,14 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   Width and depth are full dimensions in metres across and along the corner
   bisector. Supply a drawn tower ID to reshape or both heights to create one.
   Omit both the ID and heights to preview the façade alone.
+- `courtyard_tower({building, revision?, node, center, diameter, height, roofShape?,
+  roofHeight?, operations?})` plans a round stair tower over an inward corner of a
+  building without parts. Choose the corner from `metric.nodes` and supply the measured
+  WGS84 centre. The operations curve the yard wall and return `$base` and `$tower`.
+  Here and in `round_corner`, a pitched `roofShape` needs a `roofHeight` above zero.
+- `split_wings({building, revision?, part?})` compares one roof over an L- or U-shaped
+  footprint with diagonal cuts and a roof for each wing. `kind: "whole"` ranking first
+  means the footprint is better left undivided. Supply `part` for a divided building.
 - `render_comparison({building, revision?, operations?, views?})` renders the
   current or proposed model beside the survey and an overlay. Each entry in
   `views` has a PNG data URL, camera angles and metres per pixel. Request

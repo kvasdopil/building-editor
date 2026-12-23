@@ -383,13 +383,50 @@ export function transferTowerRoof(
       (overlapFraction(model.building, part) < 0.999 ||
         overlapFraction(part, model.building) < 0.999)
     )
-      throw Error("Resolve the shared roof frame before tagging a separate tower roof.");
+      throw Error("Resolve the shared roof frame before giving one part its own roof.");
     const id =
       names.get(part.id) ?? reference.parts.find((original) => original.id === part.id)?.id;
     if (!id) throw Error("Give each staged part inheriting the parent roof a named reference.");
     operations.push({ action: "set_tags", id, tags: { "roof:shape": shape } });
   }
   return operations;
+}
+
+/**
+ * Set the outline's height without moving its parts. A part can read its height from the outline,
+ * and the outline's height also sets how tall one of its levels is, so write down in metres what
+ * would shift. `tagged` parts are given a height elsewhere in the batch.
+ */
+export function outlineHeight(
+  { building, parts }: Analysis["model"],
+  height: number,
+  tagged: string[] = [],
+  name: (id: string) => string = (id) => id,
+): GatewayOperation[] {
+  const outline = building.properties;
+  const perLevel = levelHeight(outline);
+  const pinned = parts.flatMap(({ id, properties }): GatewayOperation[] => {
+    const { top, base } = verticalExtent(properties, perLevel, outline);
+    const tags: Record<string, string> = {};
+    if (properties.height === undefined && !tagged.includes(id)) tags.height = String(rounded(top));
+    const level =
+      properties.min_floor ?? (outline.min_height === undefined ? outline.min_floor : undefined);
+    if (properties.min_height === undefined && level !== undefined)
+      tags.min_height = String(rounded(base));
+    return Object.keys(tags).length ? [{ action: "set_tags", id: name(id), tags }] : [];
+  });
+  return [
+    ...pinned,
+    { action: "set_tags", id: building.id, tags: { height: String(rounded(height)) } },
+  ];
+}
+
+/** Raise a mapped outline height that a new part exceeds. */
+export function raiseOutline(...input: Parameters<typeof outlineHeight>): GatewayOperation[] {
+  const [{ building }, height] = input;
+  const { height: metres, num_floors: floors } = building.properties;
+  if (metres === undefined && floors === undefined) return [];
+  return height > verticalExtent(building.properties).top ? outlineHeight(...input) : [];
 }
 
 function operationsForTower(
@@ -476,7 +513,7 @@ export async function fitTowerProposal(context: Analysis, input: TowerInput) {
       const candidate = { id: "candidate", properties: {}, polygons: toFootprints(geometry) };
       if (overlapFraction(candidate, model.building) < 0.999)
         throw Error(
-          "The fitted tower crosses the parent boundary. Check the centre or use round_corner.",
+          "The fitted tower crosses the parent boundary. Check the centre, or use round_corner or courtyard_tower.",
         );
       if (target && overlapFraction(candidate, target) < 0.25)
         throw Error("The fitted tower is away from the requested part.");

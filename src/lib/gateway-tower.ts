@@ -21,11 +21,15 @@ import {
 
 export type { TowerInput } from "./gateway-tower-fit";
 export const fitTower = fitTowerProposal;
-const roofShapes = ["flat", ...ROOF_SHAPES];
+export const roofShapes = ["flat", ...ROOF_SHAPES];
 const dimension = { type: "number", minimum: 1, maximum: 60 };
 const elevation = { type: "number", minimum: 0, maximum: 2000 };
-const positiveElevation = { ...elevation, exclusiveMinimum: 0 };
-const common = {
+export const positiveElevation = { ...elevation, exclusiveMinimum: 0 };
+export const roofRise = {
+  ...elevation,
+  description: "Roof rise in metres. Required above zero for a new roofShape other than flat.",
+};
+export const common = {
   building: schema.building,
   revision: schema.revision,
   operations: schema.operations,
@@ -67,7 +71,7 @@ export const roundCornerSchema = schema.objectSchema(
     height: positiveElevation,
     minHeight: elevation,
     roofShape: { enum: roofShapes },
-    roofHeight: elevation,
+    roofHeight: roofRise,
   },
   ["building", "node", "width", "depth"],
 );
@@ -86,33 +90,38 @@ export interface CornerInput {
   roofHeight?: number;
 }
 
-type CornerContext = Pick<
+export type CornerContext = Pick<
   Analysis,
   "reference" | "model" | "revision" | "refs" | "stage" | "signal"
 >;
-const subtract = ([a, b]: LngLat, [x, y]: LngLat): LngLat => [a - x, b - y];
-const dot = ([a, b]: LngLat, [x, y]: LngLat) => a * x + b * y;
+export const subtract = ([a, b]: LngLat, [x, y]: LngLat): LngLat => [a - x, b - y];
+export const dot = ([a, b]: LngLat, [x, y]: LngLat) => a * x + b * y;
 const cross = ([a, b]: LngLat, [x, y]: LngLat) => a * y - b * x;
-const normalized = ([u, v]: LngLat): LngLat => {
+export const normalized = ([u, v]: LngLat): LngLat => {
   const length = Math.hypot(u, v);
   return [u / length, v / length];
 };
 const round = (number: number) => +number.toFixed(3);
 
-function ellipseAtCorner(building: BuildingElement, input: CornerInput) {
+/** The two walls meeting at an outline node, as unit vectors from it. `turn` is positive at a convex corner. */
+export function wallCorner(building: BuildingElement, node: string) {
   const edges = boundary(building, true);
-  const corner = edges.filter(({ start }) => coordinateKey(start) === input.node);
+  const corner = edges.filter(({ start }) => coordinateKey(start) === node);
   if (corner.length !== 1) throw Error("Choose one exterior corner from the parent metric nodes.");
   const [{ start, end: next, vertices, index }] = corner;
   const prev = vertices[(index + vertices.length - 1) % vertices.length];
   const frame = metricFrame(building);
   const local = (point: LngLat) => lonLatToGrid(frame, ...point);
   const origin = local(start);
-  const left = subtract(local(prev), origin);
-  const right = subtract(local(next), origin);
-  const [p, q] = [normalized(left), normalized(right)];
-  if (cross(q, p) * Math.sign(signedRingArea(vertices)) <= 0.09)
-    throw Error("Choose a convex corner with a distinct change in wall direction.");
+  const p = normalized(subtract(local(prev), origin));
+  const q = normalized(subtract(local(next), origin));
+  const turn = cross(q, p) * Math.sign(signedRingArea(vertices));
+  return { prev, start, next, frame, local, origin, p, q, turn };
+}
+
+function ellipseAtCorner(building: BuildingElement, input: CornerInput) {
+  const { prev, start, next, frame, origin, p, q, turn } = wallCorner(building, input.node);
+  if (turn <= 0.09) throw Error("Choose a convex corner with a distinct change in wall direction.");
   const across = normalized(subtract(q, p));
   const inward = normalized([p[0] + q[0], p[1] + q[1]]);
   const slope = dot(q, inward) / dot(q, across);
@@ -139,9 +148,15 @@ function ellipseAtCorner(building: BuildingElement, input: CornerInput) {
   return { prev, start, next, arc, geometry };
 }
 
-function cornerChanges(
+/** Replace a corner with seven arc points, the first on the previous wall and the last on the next. */
+export function cornerChanges(
   frame: ReturnType<typeof metricFrame>,
-  { prev, start, next, arc }: ReturnType<typeof ellipseAtCorner>,
+  {
+    prev,
+    start,
+    next,
+    arc,
+  }: Pick<ReturnType<typeof ellipseAtCorner>, "prev" | "start" | "next" | "arc">,
 ): GatewayOperation[] {
   const local = (point: LngLat) => lonLatToGrid(frame, ...point);
   const insert = (from: LngLat, end: LngLat, point: LngLat): GatewayOperation => {
@@ -150,7 +165,7 @@ function cornerChanges(
     const length = Math.hypot(...line);
     const along = dot(subtract(local(point), startUv), line) / length;
     if (!(along > NODE_REUSE_METERS && along < length - NODE_REUSE_METERS))
-      throw Error("The requested curve reaches an adjacent corner. Reduce width or depth.");
+      throw Error("The requested curve reaches an adjacent corner. Reduce its size.");
     return {
       action: "update_outline",
       change: {
@@ -186,10 +201,10 @@ function validateCornerParts(before: Analysis["model"], after: Analysis["model"]
   }
 }
 
-function cornerTowerTags(
+export function cornerTowerTags(
   model: Analysis["model"],
   tower: BuildingElement | undefined,
-  input: CornerInput,
+  input: Pick<CornerInput, "height" | "minHeight" | "roofShape" | "roofHeight">,
 ) {
   const { height, minHeight, roofShape, roofHeight } = input;
   const tags: Record<string, string> = {};
@@ -228,6 +243,8 @@ function cornerTowerTags(
     (effectiveShape === "flat" && rise > 0)
   )
     throw Error("Use a roofHeight from zero to the tower's total rise.");
+  if (roofShape !== undefined && roofShape !== "flat" && rise === 0)
+    throw Error(`Provide a roofHeight above zero for a ${roofShape} roof.`);
   if (height !== undefined) tags.height = String(height);
   if (minHeight !== undefined) tags.min_height = String(minHeight);
   if (roofShape !== undefined || !tower) tags["roof:shape"] = roofShape ?? "flat";
@@ -236,13 +253,20 @@ function cornerTowerTags(
   return tags;
 }
 
+export function checkRequest(
+  { model, revision }: CornerContext,
+  input: Pick<CornerInput, "building" | "revision">,
+) {
+  if (input.building !== model.building.id) throw Error("Choose the loaded parent building.");
+  if (input.revision !== undefined && input.revision !== revision)
+    throw Error("Stale revision. Read get_building again.");
+}
+
 /** A complete, dry-run batch, with identical arc coordinates on every sharing ring. */
 export function roundCorner(context: CornerContext, input: CornerInput) {
   const { model, reference, revision, refs, stage, signal } = context;
   const { building, node, width, depth, tower, operations: prefix = [] } = input;
-  if (building !== model.building.id) throw Error("Choose the loaded parent building.");
-  if (input.revision !== undefined && input.revision !== revision)
-    throw Error("Stale revision. Read get_building again.");
+  checkRequest(context, input);
   if (
     typeof node !== "string" ||
     [width, depth].some((value) => !Number.isFinite(value) || value < 1 || value > 60)

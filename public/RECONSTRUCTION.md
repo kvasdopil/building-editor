@@ -116,6 +116,14 @@ check the tower count and courtyard evidence without changing the map.
   end of a projection. Before accepting a triangle, check for a fourth
   corner beyond the diagonal roof seam. Where one continuous roof turns
   the corner, preview a merge that preserves the measured exterior.
+- **Divide an L- or U-shaped building at its corners.** Preview
+  `split_wings({building, revision})`, with `part` for a divided building.
+  It cuts from each yard corner to the street corner it faces, fits a flat, gabled
+  or hipped roof to each wing and ranks these against one roof over the whole
+  footprint. Keep the building whole when `kind: "whole"` ranks first. Cut out
+  stair bays and yard towers beforehand, since their returns distort the fit.
+  Check `skipped`, then compare the first two candidates in 3D when their
+  errors are close. Apply `operations` to accept the first.
 - **Look between projections.** Sample across the courtyard face and back
   toward the main wall. Repeated returns at courtyard level between two
   roof masses indicate an open recess. Empty cells alone prove nothing.
@@ -142,8 +150,9 @@ check the tower count and courtyard evidence without changing the map.
 - **Model the measured setback.** Where the lower storeys fill the strip,
   keep the outer wall, set the `gabled` part back to the upper wall and
   give the strip its own `flat` part at deck height. Share the boundary
-  exactly. Measure `roof:height` from the gable eaves, which may sit above
-  the deck. A projecting balcony with open space below needs separate
+  exactly. Cut the strip into the building; don't push the outer wall towards
+  the street to make room for it. Measure `roof:height` from the gable eaves,
+  which may sit above the deck. A projecting balcony with open space below needs separate
   evidence for its underside before adding an elevated part. Leave
   uncertain projections out.
 
@@ -164,6 +173,14 @@ check the tower count and courtyard evidence without changing the map.
   the turret its own footprint and measured `min_height`. Check support and
   inspect any overlap warning in 3D before changing the base. Put a `pyramidal` roof
   directly on a tower unless a distinct lantern or setback warrants another part.
+- **Check the bottom of every projecting tower, not only its roof.** When the
+  pavement continues beneath it, keep the parent outline on the ground-floor
+  walls. Give the tower a `min_height` at its underside, estimated from the lowest
+  returns on its walls, and give the ground floor below its own part. At least half
+  of a part's area must lie over the parent outline, otherwise the edit is refused.
+- Several boxes stepping out at a corner are separate parts that share walls.
+  An L or T shape there usually means two of them were merged. Tile them so
+  that they don't overlap.
 - Preserve major masses and the silhouette. Omit small dormers, vents, chimneys
   and finials unless requested. Avoid redundant caps and overlapping ground parts.
 - `height` includes the roof and is measured from ground, as is `min_height`.
@@ -224,6 +241,12 @@ const saved = await api.review_block(scope);
    Confirm the tower and façade reuse the same exterior points. Preserve
    any continuous roof below a suspended tower. If a transfer would turn
    one shared ridge into multiple roofs, resolve the base geometry first.
+   For a round stair tower where two wings meet in the yard, measure its centre
+   and diameter from the elevated returns, including those outside the outline.
+   Before dividing the building, preview
+   `courtyard_tower({building, revision, node, center: [lon, lat], diameter, height})`
+   with the inward corner ID. It extends the yard wall and returns `$base` and
+   `$tower`. After applying it, run `split_wings` on the base part.
 4. **Review twice.** Use `render_comparison({building, revision, operations})`
    for the plan and all four obliques. Compare the model, LiDAR and overlay
    panels. Check the legend, ground datum and sample counts. Inspect every
@@ -301,7 +324,11 @@ transactions. For a wrong partition, preview `{action: "merge_parts", ids: [a,b]
 and keep the tags of the surviving part. Merging the two halves of a cut back removes the
 cut's untagged straight-line nodes, so the parent outline is left as OSM has it. For a separate tower, use
 `{action: "remove_part", id}`. To redraw one local part use
-`{action: "reshape_part", id, geometry}`. Check gaps and shared edges after reshaping.
+`{action: "reshape_part", id, geometry}`. Put the reshapes of adjoining parts next to
+each other in one batch: they are applied together, so old shared corners don't linger.
+An outline edit also moves the parts that share its corner. Check gaps and shared edges after reshaping.
+To remove a tag, set it to an empty string. Setting `roof:shape` to `flat` clears
+`roof:orientation` and `roof:direction` unless the same call sets them.
 When asked to start over on one building, use `revert_building({building, revision})`.
 It also discards manual changes on that building. Each repair is undoable.
 
