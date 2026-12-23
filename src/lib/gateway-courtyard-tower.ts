@@ -12,9 +12,9 @@ import {
   type CornerInput,
   cornerTowerTags,
   dot,
-  elevation,
   normalized,
   positiveElevation,
+  roofRise,
   roofShapes,
   subtract,
   wallCorner,
@@ -43,7 +43,7 @@ export const courtyardTowerSchema = schema.objectSchema(
     diameter: { type: "number", minimum: 2, maximum: 30, description: "Tower width in metres." },
     height: positiveElevation,
     roofShape: { enum: roofShapes },
-    roofHeight: elevation,
+    roofHeight: roofRise,
   },
   ["building", "node", "center", "diameter", "height"],
 );
@@ -157,6 +157,7 @@ export function courtyardTower(context: CornerContext, input: CourtyardTowerInpu
     ...raiseOutline(
       { ...draft, parts: draft.parts.filter((part) => overlapFraction(part, tower) <= 0.9) },
       height,
+      [],
       () => `$${baseRef}`,
     ),
   ];

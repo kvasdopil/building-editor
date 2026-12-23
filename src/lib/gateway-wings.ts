@@ -6,7 +6,7 @@ import { boundary, metricFrame } from "./gateway-geometry";
 import * as schema from "./gateway-schema";
 import { scoreOperations } from "./gateway-structure";
 import { dot, normalized, subtract, wallCorner } from "./gateway-tower";
-import { raiseOutline, transferTowerRoof } from "./gateway-tower-fit";
+import { outlineHeight, raiseOutline, transferTowerRoof } from "./gateway-tower-fit";
 import { pointInElement, segmentsIntersect } from "./geometry";
 import { coordinateKey } from "./osm/precision";
 import { overlapFraction } from "./parts";
@@ -188,12 +188,7 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
     );
     return fit.candidates[0].tags;
   };
-  // The other parts keep the height they read from the outline when a wing raises it.
-  const others = { ...model, parts: model.parts.filter(({ id }) => id !== target.id) };
-  const kept = (roofs: Tags[]) => {
-    const height = Math.max(...roofs.map((roof) => Number(roof.height)));
-    return model.parts.length ? [...shapes, ...raiseOutline(others, height)] : [];
-  };
+  const highest = (roofs: Tags[]) => Math.max(...roofs.map((roof) => Number(roof.height)));
   const tagged = (id: string, tags: Tags): GatewayOperation => ({ action: "set_tags", id, tags });
   const whole = await roofOf(model, target.id);
   const candidates = [
@@ -201,7 +196,11 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
       kind: "whole",
       cuts: [] as Cut[],
       roofs: { [target.id]: whole },
-      ...(await scoreOperations(context, [tagged(target.id, whole), ...kept([whole])])),
+      ...(await scoreOperations(context, [
+        tagged(target.id, whole),
+        ...shapes,
+        ...(model.parts.length ? raiseOutline(model, highest([whole]), [target.id]) : []),
+      ])),
     },
   ];
   const skipped: { cuts: Cut[]; reason: string }[] = found
@@ -216,15 +215,18 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
       for (const { id } of wings) own.push(await roofOf(divided, id));
       const score = async (roofs: Tags[]) => {
         const tags = wings.map(({ ref }, index) => tagged(ref, roofs[index]));
-        if (!model.parts.length) {
-          const height = String(Math.max(...roofs.map((roof) => Number(roof.height))));
-          tags.push(tagged(building, { height }));
-        }
+        const settle = model.parts.length ? raiseOutline : outlineHeight;
+        const outline = settle(
+          divided,
+          highest(roofs),
+          wings.map(({ id }) => id),
+          (id) => wings.find((wing) => wing.id === id)?.ref ?? id,
+        );
         return {
           kind: "wings",
           cuts: proposal,
           roofs: Object.fromEntries(wings.map(({ ref }, index) => [ref, roofs[index]])),
-          ...(await scoreOperations(context, [...operations, ...tags, ...kept(roofs)])),
+          ...(await scoreOperations(context, [...operations, ...tags, ...shapes, ...outline])),
         };
       };
       const separate = await score(own);

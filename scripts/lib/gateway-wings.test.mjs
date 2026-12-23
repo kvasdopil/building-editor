@@ -119,6 +119,22 @@ test("a U-shaped building tries each corner and both together", async () => {
   assert.equal(read().parts.length, 3);
 });
 
+test("wings keep a base measured in the outline's levels", async () => {
+  const { api, read } = setup(
+    wings,
+    (x, y) => (inWest(x, y) ? gable(x, 10, 12, 3) : gable(y, 12, 17, 5)),
+    { height: "18", "building:levels": "6", "building:min_level": "1" },
+  );
+  const { candidates, operations, revision } = await api.split_wings({ building });
+  assert.equal(candidates[0].kind, "wings");
+  api.apply_edits({ building, revision, operations });
+  assert.equal(read().building.tags.height, "22");
+  assert.deepEqual(
+    read().parts.map(({ tags }) => tags.min_height),
+    ["3", "3"],
+  );
+});
+
 // The wings with an 8 m high annex cut off the east end of the south wing.
 const withAnnex = (tags) => {
   const { api, read } = setup(
@@ -176,14 +192,23 @@ test("a neighbour relying on the outline's roof shape keeps it", async () => {
   assert.equal(read().parts.find(({ id }) => id === annex.id).tags["roof:shape"], "flat");
 });
 
-test("a wing above the outline raises it, and a part reading its height keeps the old one", async () => {
-  const { api, read, main, annex, edit } = withAnnex();
-  edit(annex.id, { height: "" });
-  const result = await api.split_wings({ building, part: main.id });
-  api.apply_edits({ building, revision: result.revision, operations: result.operations });
-  assert.equal(read().building.tags.height, "22");
-  assert.equal(read().parts.find(({ id }) => id === annex.id).tags.height, "18");
-});
+for (const { name, outline, own, height } of [
+  { name: "reading its height", outline: { height: "18" }, own: {}, height: "18" },
+  {
+    name: "measured in its levels",
+    outline: { height: "18", "building:levels": "6" },
+    own: { "building:levels": "3" },
+    height: "9",
+  },
+])
+  test(`a wing above the outline raises it, and a part ${name} stays as high`, async () => {
+    const { api, read, main, annex, edit } = withAnnex(outline);
+    edit(annex.id, { height: "", ...own });
+    const result = await api.split_wings({ building, part: main.id });
+    api.apply_edits({ building, revision: result.revision, operations: result.operations });
+    assert.equal(read().building.tags.height, "22");
+    assert.equal(read().parts.find(({ id }) => id === annex.id).tags.height, height);
+  });
 
 test("area that no part covers does not stop a cut and stays uncovered", async () => {
   const { api, read, main, annex } = withAnnex();

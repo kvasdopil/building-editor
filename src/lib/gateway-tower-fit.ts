@@ -392,25 +392,41 @@ export function transferTowerRoof(
   return operations;
 }
 
-/** Raise a mapped outline to a taller part. Parts reading their height from it keep the old one. */
-export function raiseOutline(
+/**
+ * Set the outline's height without moving its parts. A part can read its height from the outline,
+ * and the outline's height also sets how tall one of its levels is, so write down in metres what
+ * would shift. `tagged` parts are given a height elsewhere in the batch.
+ */
+export function outlineHeight(
   { building, parts }: Analysis["model"],
   height: number,
+  tagged: string[] = [],
   name: (id: string) => string = (id) => id,
 ): GatewayOperation[] {
-  const unstated = ({ properties }: BuildingElement) =>
-    properties.height === undefined && properties.num_floors === undefined;
-  const { top } = verticalExtent(building.properties);
-  if (unstated(building) || height <= top) return [];
-  const tagged = (id: string, metres: number): GatewayOperation => ({
-    action: "set_tags",
-    id,
-    tags: { height: String(rounded(metres)) },
+  const outline = building.properties;
+  const perLevel = levelHeight(outline);
+  const pinned = parts.flatMap(({ id, properties }): GatewayOperation[] => {
+    const { top, base } = verticalExtent(properties, perLevel, outline);
+    const tags: Record<string, string> = {};
+    if (properties.height === undefined && !tagged.includes(id)) tags.height = String(rounded(top));
+    const level =
+      properties.min_floor ?? (outline.min_height === undefined ? outline.min_floor : undefined);
+    if (properties.min_height === undefined && level !== undefined)
+      tags.min_height = String(rounded(base));
+    return Object.keys(tags).length ? [{ action: "set_tags", id: name(id), tags }] : [];
   });
   return [
-    ...parts.filter(unstated).map(({ id }) => tagged(name(id), top)),
-    tagged(building.id, height),
+    ...pinned,
+    { action: "set_tags", id: building.id, tags: { height: String(rounded(height)) } },
   ];
+}
+
+/** Raise a mapped outline height that a new part exceeds. */
+export function raiseOutline(...input: Parameters<typeof outlineHeight>): GatewayOperation[] {
+  const [{ building }, height] = input;
+  const { height: metres, num_floors: floors } = building.properties;
+  if (metres === undefined && floors === undefined) return [];
+  return height > verticalExtent(building.properties).top ? outlineHeight(...input) : [];
 }
 
 function operationsForTower(

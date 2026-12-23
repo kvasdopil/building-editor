@@ -137,6 +137,9 @@ test("the tower stands on the ground and the outline rises to it", async () => {
   const floors = await plan({ "building:levels": "5" });
   assert.equal(floors.outline.height, "26");
   assert.equal(floors.base.height, "20");
+  const lifted = await plan({ "building:levels": "5", "building:min_level": "1" });
+  assert.equal(lifted.base.min_height, "4");
+  assert.equal(lifted.tower.min_height, "0");
   assert.equal((await plan({ height: "30" })).outline.height, "30");
   assert.equal((await plan({})).outline.height, undefined);
 });

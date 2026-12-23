@@ -23,8 +23,12 @@ export type { TowerInput } from "./gateway-tower-fit";
 export const fitTower = fitTowerProposal;
 export const roofShapes = ["flat", ...ROOF_SHAPES];
 const dimension = { type: "number", minimum: 1, maximum: 60 };
-export const elevation = { type: "number", minimum: 0, maximum: 2000 };
+const elevation = { type: "number", minimum: 0, maximum: 2000 };
 export const positiveElevation = { ...elevation, exclusiveMinimum: 0 };
+export const roofRise = {
+  ...elevation,
+  description: "Roof rise in metres. Required above zero for a new roofShape other than flat.",
+};
 export const common = {
   building: schema.building,
   revision: schema.revision,
@@ -67,7 +71,7 @@ export const roundCornerSchema = schema.objectSchema(
     height: positiveElevation,
     minHeight: elevation,
     roofShape: { enum: roofShapes },
-    roofHeight: elevation,
+    roofHeight: roofRise,
   },
   ["building", "node", "width", "depth"],
 );
