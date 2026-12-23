@@ -47,7 +47,7 @@ import {
 } from "./gateway-geometry";
 import { OsmBuildingLookup } from "./osm/building-lookup";
 import { sliceBuilding } from "./slice";
-import { belongsToBuilding } from "./parts";
+import { overlapFraction, PART_OVERLAP_MIN } from "./parts";
 import { combineDraftParts, resetBuildings } from "./gateway-repair";
 import { mergeAdjacentParts, UnspliceableMerge } from "./merge-parts";
 import { movePartBoundary } from "./part-boundary";
@@ -135,6 +135,12 @@ function checkedTags(input?: Tags): Tags {
   return input;
 }
 
+/** A flat roof has no ridge or slope, so making a roof flat clears both unless the caller sets them. */
+function withoutFlatRoofAxis(tags: Tags): Tags {
+  if (tags["roof:shape"] !== "flat") return tags;
+  return { "roof:orientation": "", "roof:direction": "", ...tags };
+}
+
 function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
   if (geometry?.type !== "Polygon" || geometry.coordinates.length !== 1)
     throw Error("Provide a simple GeoJSON Polygon with one ring.");
@@ -151,11 +157,13 @@ function checkedGeometry(parent: BuildingElement, geometry?: Polygon): Polygon {
     }),
   );
   const result: Polygon = { type: "Polygon", coordinates: [ring] };
-  if (
-    !ringIsSimple(ring) ||
-    !belongsToBuilding({ id: "candidate", properties: {}, polygons: toFootprints(result) }, parent)
-  )
-    throw Error("Part must be simple and belong to the selected building.");
+  if (!ringIsSimple(ring)) throw Error("The part outline crosses itself.");
+  const candidate = { id: "candidate", properties: {}, polygons: toFootprints(result) };
+  const inside = overlapFraction(candidate, parent);
+  if (inside < PART_OVERLAP_MIN)
+    throw Error(
+      `Only ${Math.floor(inside * 100)}% of this part is over the building outline; at least ${PART_OVERLAP_MIN * 100}% is needed.`,
+    );
   return result;
 }
 
@@ -266,7 +274,10 @@ export function planGatewayEdits(
         tags: mergeTags(tagsOf(building.properties), edits[building.id]?.changed),
       };
       const defaults = parts.length ? inheritedPartTags(parent) : firstPartTags(parent);
-      const tags = mergeTags({}, { ...defaults, ...(op.tags ? checkedTags(op.tags) : {}) });
+      const tags = mergeTags(
+        {},
+        { ...defaults, ...(op.tags ? withoutFlatRoofAxis(checkedTags(op.tags)) : {}) },
+      );
       createdParts[id] = createPartFeature(id, building.id, geometry, tags);
       outlines[id] = geometry;
       elements.set(id, {
@@ -283,7 +294,7 @@ export function planGatewayEdits(
     if (!element) throw Error("Unknown target in selected building: " + op.id);
     const id = element.id;
     if (op.action === "set_tags") {
-      setTags(element, checkedTags(op.tags));
+      setTags(element, withoutFlatRoofAxis(checkedTags(op.tags)));
       if (id !== building.id && op.tags?.["roof:shape"]) setTags(building, { "roof:shape": "" });
       continue;
     }
@@ -515,6 +526,12 @@ export function planGatewayBatch(
         queued.push(op);
         continue;
       }
+      // Reshapes in a row land together. Applied one by one, each would pick up the
+      // corners its neighbours are about to lose.
+      if (op.action === "reshape_part") {
+        queued.push({ action: "replace_outline", id: op.id, geometry: op.geometry });
+        continue;
+      }
       flush();
       const raw = target();
       const { building, parts } = applyEditsToBuilding(raw, state.edits);
@@ -524,9 +541,7 @@ export function planGatewayBatch(
         if (!found) throw Error("Unknown target in selected building: " + id);
         return found;
       };
-      if (op.action === "reshape_part") {
-        queued.push({ action: "replace_outline", id: op.id, geometry: op.geometry });
-      } else if (op.action === "merge_parts") {
+      if (op.action === "merge_parts") {
         if (!Array.isArray(op.ids) || op.ids.length < 2)
           throw Error("Provide at least two part IDs.");
         const keep = element(op.keep);

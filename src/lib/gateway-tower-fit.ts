@@ -476,7 +476,7 @@ export async function fitTowerProposal(context: Analysis, input: TowerInput) {
       const candidate = { id: "candidate", properties: {}, polygons: toFootprints(geometry) };
       if (overlapFraction(candidate, model.building) < 0.999)
         throw Error(
-          "The fitted tower crosses the parent boundary. Check the centre or use round_corner.",
+          "The fitted tower crosses the parent boundary. Check the centre, or use round_corner or courtyard_tower.",
         );
       if (target && overlapFraction(candidate, target) < 0.25)
         throw Error("The fitted tower is away from the requested part.");

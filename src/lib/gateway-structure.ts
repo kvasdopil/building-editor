@@ -60,8 +60,36 @@ function setback(
   };
 }
 
+/** Whole-model error of a staged proposal, measured over the building's current outline. */
+export async function scoreOperations(
+  { model, stage, cloud, grid, signal }: Analysis,
+  operations: GatewayOperation[],
+) {
+  const {
+    medianErrorM,
+    p90ErrorM,
+    sampledReturns,
+    unmatchedReturns,
+    footprint,
+    unexplainedRegions,
+  } = await evaluateGatewayModel(model, stage(operations).model, cloud, {
+    includeImage: false,
+    grid: grid(model.building.polygons),
+  });
+  signal.throwIfAborted();
+  return {
+    operations,
+    medianErrorM,
+    p90ErrorM,
+    sampledReturns,
+    unmatchedReturns,
+    footprint,
+    unexplainedRegions,
+  };
+}
+
 export async function fitStructure(context: Analysis, part?: string, edge?: string) {
-  const { model, stage, cloud, grid, signal, revision } = context;
+  const { model, cloud, grid, signal, revision } = context;
   const building = model.building.id;
   const target = model.parts.length ? model.parts.find((p) => p.id === part) : model.building;
   if (!target || (part !== undefined && target.id !== part))
@@ -85,29 +113,7 @@ export async function fitStructure(context: Analysis, part?: string, edge?: stri
     const operations: GatewayOperation[] = [...prefix, { action: "set_tags", id, tags }];
     if (prefix.length && !model.parts.length)
       operations.push({ action: "set_tags", id: building, tags: { height: tags.height } });
-    const trial = stage(operations).model;
-    const {
-      medianErrorM,
-      p90ErrorM,
-      sampledReturns,
-      unmatchedReturns,
-      footprint,
-      unexplainedRegions,
-    } = await evaluateGatewayModel(model, trial, cloud, {
-      includeImage: false,
-      grid: grid(model.building.polygons),
-    });
-    signal.throwIfAborted();
-    return {
-      tags,
-      operations,
-      medianErrorM,
-      p90ErrorM,
-      sampledReturns,
-      unmatchedReturns,
-      footprint,
-      unexplainedRegions,
-    };
+    return { tags, ...(await scoreOperations(context, operations)) };
   }
   const candidates = [];
   for (const shape of ["gabled", "gambrel"]) {
