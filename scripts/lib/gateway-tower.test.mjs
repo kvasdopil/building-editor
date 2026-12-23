@@ -309,6 +309,7 @@ test("a new corner tower over an existing part transfers the inherited gable to 
     minHeight: 14,
   };
   await assert.rejects(bridge.round_corner({ ...input, roofHeight: 3 }), /roofHeight/);
+  await assert.rejects(bridge.round_corner({ ...input, roofShape: "dome" }), /above zero/);
   const { operations } = await bridge.round_corner({ ...input, roofShape: "dome", roofHeight: 3 });
   const { refs } = bridge.apply_edits({ building, revision, operations });
   const result = read(bridge);

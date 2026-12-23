@@ -114,6 +114,33 @@ test("the base keeps the roof the outline had, and the tower takes its own", asy
   assert.equal(tagsOf("tower")["roof:orientation"], undefined);
 });
 
+test("the tower stands on the ground and the outline rises to it", async () => {
+  const plan = async (tags) => {
+    const { api, read, node } = setup(wings, tags);
+    const { operations, revision } = await api.courtyard_tower({
+      building,
+      node: node([12, 12]),
+      center: ll([12, 12]),
+      diameter: 5,
+      height: 26,
+    });
+    const { refs } = api.apply_edits({ building, revision, operations });
+    const { building: outline, parts } = read();
+    const tagsOf = (ref) => parts.find(({ id }) => id === refs[ref]).tags;
+    return { outline: outline.tags, base: tagsOf("base"), tower: tagsOf("tower") };
+  };
+  const raised = await plan({ height: "20", min_height: "4" });
+  assert.equal(raised.tower.min_height, "0");
+  assert.equal(raised.outline.height, "26");
+  assert.equal(raised.base.height, "20");
+  // The base has no height of its own to keep when the outline gives only floors.
+  const floors = await plan({ "building:levels": "5" });
+  assert.equal(floors.outline.height, "26");
+  assert.equal(floors.base.height, "20");
+  assert.equal((await plan({ height: "30" })).outline.height, "30");
+  assert.equal((await plan({})).outline.height, undefined);
+});
+
 test("courtyard_tower explains corners and circles it cannot use", async () => {
   const { api, read, node } = setup();
   const good = {
@@ -130,6 +157,7 @@ test("courtyard_tower explains corners and circles it cannot use", async () => {
   await refuses({ center: ll([17, 17]) }, /cover the corner/);
   await refuses({ diameter: Number.NaN }, /diameter/);
   await refuses({ center: ll([20, 12]), diameter: 24 }, /adjacent corner/);
+  await refuses({ roofShape: "pyramidal" }, /roofHeight above zero/);
   await refuses({ revision: "old" }, /[Ss]tale/);
   const { operations } = await api.courtyard_tower(good);
   api.apply_edits({ building, revision: good.revision, operations });

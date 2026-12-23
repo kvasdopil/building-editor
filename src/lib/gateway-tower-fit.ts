@@ -392,6 +392,27 @@ export function transferTowerRoof(
   return operations;
 }
 
+/** Raise a mapped outline to a taller part. Parts reading their height from it keep the old one. */
+export function raiseOutline(
+  { building, parts }: Analysis["model"],
+  height: number,
+  name: (id: string) => string = (id) => id,
+): GatewayOperation[] {
+  const unstated = ({ properties }: BuildingElement) =>
+    properties.height === undefined && properties.num_floors === undefined;
+  const { top } = verticalExtent(building.properties);
+  if (unstated(building) || height <= top) return [];
+  const tagged = (id: string, metres: number): GatewayOperation => ({
+    action: "set_tags",
+    id,
+    tags: { height: String(rounded(metres)) },
+  });
+  return [
+    ...parts.filter(unstated).map(({ id }) => tagged(name(id), top)),
+    tagged(building.id, height),
+  ];
+}
+
 function operationsForTower(
   context: Analysis,
   input: TowerInput,

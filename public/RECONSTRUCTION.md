@@ -118,7 +118,7 @@ check the tower count and courtyard evidence without changing the map.
   the corner, preview a merge that preserves the measured exterior.
 - **Divide an L- or U-shaped building at its corners.** Preview
   `split_wings({building, revision})`, with `part` for a divided building.
-  It cuts from each yard corner to the street corner it faces, fits a gabled
+  It cuts from each yard corner to the street corner it faces, fits a flat, gabled
   or hipped roof to each wing and ranks these against one roof over the whole
   footprint. Keep the building whole when `kind: "whole"` ranks first. Cut out
   stair bays and yard towers beforehand, since their returns distort the fit.

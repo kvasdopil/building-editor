@@ -6,8 +6,10 @@ import { boundary, metricFrame } from "./gateway-geometry";
 import * as schema from "./gateway-schema";
 import { scoreOperations } from "./gateway-structure";
 import { dot, normalized, subtract, wallCorner } from "./gateway-tower";
-import { transferTowerRoof } from "./gateway-tower-fit";
+import { raiseOutline, transferTowerRoof } from "./gateway-tower-fit";
+import { pointInElement, segmentsIntersect } from "./geometry";
 import { coordinateKey } from "./osm/precision";
+import { overlapFraction } from "./parts";
 import { lonLatToGrid } from "./surface-grid";
 
 export const wingsSchema = schema.objectSchema(
@@ -32,7 +34,7 @@ const MAX_CUTS = 4;
 const PART_COST_M = 0.1;
 /** Wings sharing one roof meet at the corner, so a slightly worse shared fit is kept. */
 const SHARED_ALLOWANCE_M = 0.05;
-const SHAPES = ["gabled", "hipped"];
+const SHAPES = ["flat", "gabled", "hipped"];
 
 interface Cut {
   inner: LngLat;
@@ -81,35 +83,82 @@ function cornerCuts(target: BuildingElement): Cut[] {
         const spare = Math.min(before - dot(back, street.p), after - dot(back, street.q));
         return { yard, length: Math.hypot(...back), fit, spare };
       })
-      .filter(({ fit }) => fit >= MAX_SKEW)
+      .filter(
+        ({ yard, fit, spare }) =>
+          fit >= MAX_SKEW &&
+          spare >= MIN_WING_M &&
+          insideFootprint(target, yard.start, street.start),
+      )
       // Around a tower several nodes face the same street corner; take the squarest.
       .sort((a, b) => b.fit - a.fit)[0];
-    return facing && facing.spare >= MIN_WING_M
-      ? [{ inner: facing.yard.start, outer: street.start, length: facing.length }]
-      : [];
+    return facing ? [{ inner: facing.yard.start, outer: street.start, length: facing.length }] : [];
   });
   return cuts.sort((a, b) => a.length - b.length).map(({ inner, outer }) => ({ inner, outer }));
+}
+
+/** Whether a diagonal runs through the footprint, touching its walls only at the two corners. */
+function insideFootprint(target: BuildingElement, inner: LngLat, outer: LngLat) {
+  const ends = new Set([inner, outer].map(coordinateKey));
+  const middle: LngLat = [(inner[0] + outer[0]) / 2, (inner[1] + outer[1]) / 2];
+  return (
+    pointInElement(middle, target) &&
+    boundary(target).every(
+      ({ start, end }) =>
+        ends.has(coordinateKey(start)) ||
+        ends.has(coordinateKey(end)) ||
+        !segmentsIntersect(inner, outer, start, end),
+    )
+  );
 }
 
 function divide(context: Analysis, target: BuildingElement, cuts: Cut[]) {
   const { model, stage } = context;
   const frame = metricFrame(model.building);
   const undivided = !model.parts.length;
-  let count = 0;
-  const operations = cuts.map(({ inner, outer }, index): GatewayOperation => ({
-    action: "split_building",
-    path: [inner, outer].map((point) => lonLatToGrid(frame, ...point)),
-    // The first cut of a building without parts makes two; any later cut adds one.
-    refs: Array.from({ length: undivided && index === 0 ? 2 : 1 }, () => `wing-${++count}`),
-  }));
-  const staged = stage(operations);
-  const names = new Map(Object.entries(staged.refs).map(([name, id]) => [id, `$${name}`]));
-  if (staged.created.length !== count)
+  const paths = cuts.map(({ inner, outer }) =>
+    [inner, outer].map((point) => lonLatToGrid(frame, ...point)),
+  );
+  const slices = (refs: string[][]) =>
+    paths.map((path, index): GatewayOperation => ({
+      action: "split_building",
+      path,
+      refs: refs[index],
+    }));
+  const plain = slices([]);
+  const draft = stage(plain);
+  // A slice also makes parts of any area the parts leave uncovered. Those lie outside the target.
+  const wingIds = new Set(
+    draft.model.parts
+      .filter((part) => draft.created.includes(part.id) && overlapFraction(part, target) > 0.5)
+      .map(({ id }) => id),
+  );
+  // The first cut of a building without parts makes two; any later cut adds one.
+  if (wingIds.size !== cuts.length + (undivided ? 1 : 0))
     throw Error(
       "The diagonals cross each other or another part, such as a roof box. Cut it by hand.",
     );
-  if (!undivided) names.set(target.id, target.id);
-  return { model: staged.model, operations, wings: [...names].map(([id, ref]) => ({ id, ref })) };
+  let [wingCount, gapCount] = [0, 0];
+  const names = new Map(
+    draft.created.map((id) => [id, wingIds.has(id) ? `wing-${++wingCount}` : `gap-${++gapCount}`]),
+  );
+  const named = (ids: string[]) => ids.map((id) => names.get(id) ?? id);
+  let known = 0;
+  const refs = plain.map((_, index) => {
+    const { created } = stage(plain.slice(0, index + 1));
+    const added = created.slice(known);
+    known = created.length;
+    return named(added);
+  });
+  const operations: GatewayOperation[] = [
+    ...slices(refs),
+    ...named(draft.created.filter((id) => !wingIds.has(id))).map((name): GatewayOperation => ({
+      action: "remove_part",
+      id: `$${name}`,
+    })),
+  ];
+  const wings = [...wingIds].map((id) => ({ id, ref: `$${names.get(id)}` }));
+  if (!undivided) wings.push({ id: target.id, ref: target.id });
+  return { model: stage(operations).model, operations, wings };
 }
 
 type Tags = Record<string, string>;
@@ -128,7 +177,7 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
     throw Error("No yard corner faces a street corner. Use fit_tags for a plain footprint.");
   const cuts = found.slice(0, MAX_CUTS);
   // A roof on one part clears the outline's shape, which the other parts may be relying on.
-  const kept = model.parts.length ? transferTowerRoof(context, target.id) : [];
+  const shapes = model.parts.length ? transferTowerRoof(context, target.id) : [];
   const roofOf = async (subject: BuildingWithParts, id: string): Promise<Tags> => {
     const fit = await fitTags(
       subject,
@@ -139,6 +188,12 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
     );
     return fit.candidates[0].tags;
   };
+  // The other parts keep the height they read from the outline when a wing raises it.
+  const others = { ...model, parts: model.parts.filter(({ id }) => id !== target.id) };
+  const kept = (roofs: Tags[]) => {
+    const height = Math.max(...roofs.map((roof) => Number(roof.height)));
+    return model.parts.length ? [...shapes, ...raiseOutline(others, height)] : [];
+  };
   const tagged = (id: string, tags: Tags): GatewayOperation => ({ action: "set_tags", id, tags });
   const whole = await roofOf(model, target.id);
   const candidates = [
@@ -146,7 +201,7 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
       kind: "whole",
       cuts: [] as Cut[],
       roofs: { [target.id]: whole },
-      ...(await scoreOperations(context, [tagged(target.id, whole), ...kept])),
+      ...(await scoreOperations(context, [tagged(target.id, whole), ...kept([whole])])),
     },
   ];
   const skipped: { cuts: Cut[]; reason: string }[] = found
@@ -169,7 +224,7 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
           kind: "wings",
           cuts: proposal,
           roofs: Object.fromEntries(wings.map(({ ref }, index) => [ref, roofs[index]])),
-          ...(await scoreOperations(context, [...operations, ...tags, ...kept])),
+          ...(await scoreOperations(context, [...operations, ...tags, ...kept(roofs)])),
         };
       };
       const separate = await score(own);

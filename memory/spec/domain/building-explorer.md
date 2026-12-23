@@ -1118,24 +1118,26 @@ A change of visibility is flagged separately and both counts are reported.
 roof and height tags. Only locally drawn parts can be reshaped by the fit.
 `round_corner` uses one tangent elliptical arc for an exterior corner and a
 new or existing drawn tower. It can also round the façade alone.
-`courtyard_tower` places a round tower of measured centre and diameter over an
-inward corner of a building without parts: the yard wall follows the circle, and
-the rest of the circle divides the tower from the base, both standing on the
-ground. It declines a convex corner, a circle that misses the corner and one
-that reaches the next corner. `split_wings` compares one gabled or hipped roof over an
-L- or U-shaped footprint with a roof for each wing. It cuts from an inward corner
-to the outward corner it faces, tries the four shortest such diagonals and all of those
-together, reports any others as skipped,
-and ignores one that would only cut off the end of a wing. Wings share one roof
-unless separate roofs lower the median or 90th-percentile error by more than 5 cm.
-Among candidates with equal unmatched returns, each cut must save 10 cm of combined
-median and 90th-percentile error to rank above fewer cuts. A divided building needs
-a part to be chosen. Its other parts keep their footprints and roofs. These tools
-return candidate operations for review. When giving one part an explicit roof,
-`fit_tower`, `round_corner` and `split_wings` transfer the parent shape to parts that relied on it and clear it from
-the outline. If a clipped part shares a pitched roof with the parent, they
-decline a transfer that would give that part its own ridge. A geometry-only
-reshape leaves roof tags intact.
+`courtyard_tower` places a round tower of measured centre and diameter over an inward
+corner of a building without parts: the yard wall follows the circle, and the rest of
+the circle divides the tower from the base. The tower stands on the ground even where
+the outline has a `min_height`. It declines a convex corner, a circle that misses the
+corner and one that reaches the next corner. `split_wings` compares one flat, gabled or
+hipped roof over an L- or U-shaped footprint with a roof for each wing. It cuts from an
+inward corner to the outward corner it faces, tries the four shortest such diagonals and
+all of those together, reports any others as skipped, and ignores one that would leave
+the footprint or only cut off the end of a wing. Area that no part covers stays
+uncovered. Wings share one roof unless separate roofs lower the median or
+90th-percentile error by more than 5 cm. Among candidates with equal unmatched returns,
+each cut must save 10 cm of combined median and 90th-percentile error to rank above
+fewer cuts. A divided building needs a part to be chosen. Its other parts keep their
+footprints, heights and roofs. Both tools raise a mapped outline height that a new tower
+or wing exceeds. A corner or courtyard tower with a pitched roof needs a `roofHeight`
+above zero. These tools return candidate operations for review. When giving one part an
+explicit roof, `fit_tower`, `round_corner` and `split_wings` transfer the parent shape
+to parts that relied on it and clear it from the outline. If a clipped part shares a
+pitched roof with the parent, they decline a transfer that would give that part its own
+ridge. A geometry-only reshape leaves roof tags intact.
 `render_comparison` compares the current or proposed model with LiDAR in a
 north-up plan and four cardinal obliques. All seven tools are read-only.
 

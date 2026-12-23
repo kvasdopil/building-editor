@@ -239,6 +239,8 @@ export function cornerTowerTags(
     (effectiveShape === "flat" && rise > 0)
   )
     throw Error("Use a roofHeight from zero to the tower's total rise.");
+  if (roofShape !== undefined && roofShape !== "flat" && rise === 0)
+    throw Error(`Provide a roofHeight above zero for a ${roofShape} roof.`);
   if (height !== undefined) tags.height = String(height);
   if (minHeight !== undefined) tags.min_height = String(minHeight);
   if (roofShape !== undefined || !tower) tags["roof:shape"] = roofShape ?? "flat";

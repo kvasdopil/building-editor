@@ -93,6 +93,7 @@ test("a level roof over the whole L stays one building", async () => {
   assert.equal(candidates[0].kind, "whole");
   assert.equal(candidates.length, 2);
   assert.ok(operations.every(({ action }) => action === "set_tags"));
+  assert.equal(candidates[0].roofs[building]["roof:shape"], "flat");
 });
 
 test("a U-shaped building tries each corner and both together", async () => {
@@ -144,16 +145,18 @@ const withAnnex = (tags) => {
   const parts = read().parts;
   const main = parts.reduce((a, b) => (area(a) > area(b) ? a : b));
   const annex = parts.find(({ id }) => id !== main.id);
-  return { api, read, main, annex };
+  const edit = (id, tags) =>
+    api.apply_edits({
+      building,
+      revision: read().revision,
+      operations: [{ action: "set_tags", id, tags }],
+    });
+  return { api, read, main, annex, edit };
 };
 
 test("an existing part can be divided, and its neighbours stay as they are", async () => {
-  const { api, read, main, annex } = withAnnex();
-  api.apply_edits({
-    building,
-    revision: read().revision,
-    operations: [{ action: "set_tags", id: annex.id, tags: { height: "8", "roof:shape": "flat" } }],
-  });
+  const { api, read, main, annex, edit } = withAnnex();
+  edit(annex.id, { height: "8", "roof:shape": "flat" });
   const result = await api.split_wings({ building, part: main.id });
   assert.equal(result.candidates[0].kind, "wings", JSON.stringify(result.skipped));
   api.apply_edits({ building, revision: result.revision, operations: result.operations });
@@ -163,13 +166,7 @@ test("an existing part can be divided, and its neighbours stay as they are", asy
 });
 
 test("a neighbour relying on the outline's roof shape keeps it", async () => {
-  const { api, read, main, annex } = withAnnex();
-  const edit = (id, tags) =>
-    api.apply_edits({
-      building,
-      revision: read().revision,
-      operations: [{ action: "set_tags", id, tags }],
-    });
+  const { api, read, main, annex, edit } = withAnnex();
   edit(annex.id, { height: "8", "roof:shape": "" });
   edit(building, { "roof:shape": "flat" });
   const result = await api.split_wings({ building, part: main.id });
@@ -177,6 +174,50 @@ test("a neighbour relying on the outline's roof shape keeps it", async () => {
     assert.ok(operations.some(({ id, tags }) => id === annex.id && tags["roof:shape"] === "flat"));
   api.apply_edits({ building, revision: result.revision, operations: result.operations });
   assert.equal(read().parts.find(({ id }) => id === annex.id).tags["roof:shape"], "flat");
+});
+
+test("a wing above the outline raises it, and a part reading its height keeps the old one", async () => {
+  const { api, read, main, annex, edit } = withAnnex();
+  edit(annex.id, { height: "" });
+  const result = await api.split_wings({ building, part: main.id });
+  api.apply_edits({ building, revision: result.revision, operations: result.operations });
+  assert.equal(read().building.tags.height, "22");
+  assert.equal(read().parts.find(({ id }) => id === annex.id).tags.height, "18");
+});
+
+test("area that no part covers does not stop a cut and stays uncovered", async () => {
+  const { api, read, main, annex } = withAnnex();
+  api.remove_part({ building, revision: read().revision, id: annex.id });
+  const result = await api.split_wings({ building, part: main.id });
+  assert.deepEqual(result.skipped, []);
+  assert.equal(result.candidates[0].kind, "wings");
+  api.apply_edits({ building, revision: result.revision, operations: result.operations });
+  assert.equal(read().parts.length, 2);
+});
+
+test("a squarer yard corner with no wing behind it does not hide a usable one", async () => {
+  // From the street corner at 0, 0 the yard corner at 28, 28 is squarer than the one at 10, 13,
+  // but the west wall ends 1 m beyond it.
+  const ring = [
+    [0, 0],
+    [50, 0],
+    [50, 28],
+    [28, 28],
+    [28, 40],
+    [20, 40],
+    [20, 13],
+    [10, 13],
+    [10, 29],
+    [0, 29],
+  ];
+  const { api } = setup(ring, (x, y) => (inWest(x, y) ? gable(x, 10, 12, 3) : 18));
+  const { candidates, skipped } = await api.split_wings({ building });
+  const cuts = [...candidates, ...skipped].flatMap((item) => item.cuts);
+  const at = ([lon, lat]) => [(lon - 18.09) * scale, (lat - 59.33) * 111320].map(Math.round);
+  assert.ok(
+    cuts.some(({ inner }) => String(at(inner)) === "10,13"),
+    JSON.stringify(cuts.map(({ inner }) => at(inner))),
+  );
 });
 
 test("the base left by a courtyard tower can be split into its wings", async () => {

@@ -19,8 +19,9 @@ import {
   subtract,
   wallCorner,
 } from "./gateway-tower";
-import { freeTowerRef } from "./gateway-tower-fit";
+import { freeTowerRef, raiseOutline } from "./gateway-tower-fit";
 import { closeRing, toFootprints } from "./geometry";
+import { verticalExtent } from "./heights";
 import { roundToOsmGrid } from "./osm/precision";
 import { overlapFraction } from "./parts";
 import { gridToLonLat, lonLatToGrid } from "./surface-grid";
@@ -115,13 +116,15 @@ export function courtyardTower(context: CornerContext, input: CourtyardTowerInpu
   if (model.parts.length)
     throw Error("Add the courtyard tower before dividing the building into parts.");
   const { roofShape, roofHeight } = input;
-  // The tower stands on the ground, so it carries no min_height.
-  const { min_height: _, ...tags } = cornerTowerTags(model, undefined, {
+  const { min_height: ground, ...own } = cornerTowerTags(model, undefined, {
     height,
     minHeight: 0,
     roofShape,
     roofHeight,
   });
+  // The tower stands on the ground, which needs saying only where the outline is raised off it.
+  const raised = verticalExtent(model.building.properties).base > 0;
+  const tags = raised ? { ...own, min_height: ground } : own;
   signal.throwIfAborted();
   const corner = circleAtCorner(model.building, input);
   const frame = metricFrame(reference.building);
@@ -151,6 +154,11 @@ export function courtyardTower(context: CornerContext, input: CourtyardTowerInpu
       // The slice hands both pieces the building's ridge and slope, which are the base's alone.
       tags: { "roof:orientation": "", "roof:direction": "", ...tags },
     },
+    ...raiseOutline(
+      { ...draft, parts: draft.parts.filter((part) => overlapFraction(part, tower) <= 0.9) },
+      height,
+      () => `$${baseRef}`,
+    ),
   ];
   stage(operations);
   signal.throwIfAborted();
