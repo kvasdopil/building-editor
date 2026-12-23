@@ -194,6 +194,7 @@ const EMPTY_TREE_STATE: TreeModeState = {
   woodland: 0,
   accepted: 0,
   edited: 0,
+  pending: { added: { unspecified: 0, broad: 0, needle: 0, palm: 0 }, edits: [] },
   selected: null,
 };
 
@@ -1547,6 +1548,10 @@ export function MapView() {
   }, 0);
   const changeCount =
     distinctTagEditCount + Object.keys(geometryEdits).length + createdPartChangeCount;
+  // The trees side of the same counter: each accepted tree, and each changed tag of one in OSM.
+  const treeChangeCount =
+    treeState.accepted + treeState.pending.edits.reduce((sum, { rows }) => sum + rows.length, 0);
+  const pendingCount = changeCount + treeChangeCount;
   const reportedEditorStartRef = useRef(false);
   const reportedChangesRef = useRef(false);
   const reportedUnderlaysRef = useRef(new Set<MapUnderlay>());
@@ -4882,10 +4887,6 @@ export function MapView() {
               else treeModeRef.current?.returnAccepted(key);
             }}
             onTreeClose={() => treeModeRef.current?.deselect()}
-            onSubmit={() => {
-              setTreeBrush(false);
-              setTreeSubmission(treeModeRef.current?.uploadCandidates() ?? null);
-            }}
           />
         )}
       </div>
@@ -4973,17 +4974,18 @@ export function MapView() {
               cancelAddPartDrawing();
               cancelHoleDrawing();
               cancelSliceDrawing();
+              setTreeBrush(false);
               setChangesOpen(true);
             }}
-            disabled={changeCount === 0}
+            disabled={pendingCount === 0}
             aria-controls="changes-sidebar"
             className={`rounded-lg px-3 py-2 text-sm font-semibold shadow-md transition-colors ${
-              changeCount > 0
+              pendingCount > 0
                 ? "bg-violet-700 text-white hover:bg-violet-800"
                 : "cursor-not-allowed bg-slate-200 text-slate-500"
             }`}
           >
-            {changeCount} {changeCount === 1 ? "change" : "changes"}
+            {pendingCount} {pendingCount === 1 ? "change" : "changes"}
           </button>
           {/* The building tools have nothing to act on while the map is about trees. */}
           {editorMode === "buildings" && (
@@ -5130,7 +5132,9 @@ export function MapView() {
 
       <ChangesSidebar
         open={changesOpen}
-        selectedId={selection?.selected.id ?? null}
+        selectedId={
+          (editorMode === "trees" ? treeState.selected?.key : selection?.selected.id) ?? null
+        }
         edits={edits.edits}
         geometryEdits={geometryEdits}
         createdParts={createdParts}
@@ -5140,7 +5144,29 @@ export function MapView() {
         onRevertEntity={revertEntity}
         onRemoveProperty={removeProperty}
         onEditProperty={editProperty}
-        onRevertAll={revertAllChanges}
+        onRevertAll={() => {
+          if (changeCount > 0) revertAllChanges();
+          treeModeRef.current?.clearAccepted();
+          treeModeRef.current?.discardAllEdits();
+        }}
+        trees={{
+          pending: treeState.pending,
+          onNavigate: (id) => {
+            // A tree's properties are open only in Trees mode.
+            applyEditorMode("trees");
+            const at = treeModeRef.current?.select(id);
+            if (!at) {
+              setNotice(`${id} is not loaded: move the map to it to see or change it`);
+              return;
+            }
+            const map = mapRef.current;
+            map?.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 18) });
+          },
+          onDiscard: (id) => treeModeRef.current?.discardEdit(id),
+          onRemoveTag: (id, tag) => treeModeRef.current?.discardEditTag(id, tag),
+          onClearAdded: () => treeModeRef.current?.clearAccepted(),
+          onSubmit: () => setTreeSubmission(treeModeRef.current?.uploadCandidates() ?? null),
+        }}
         onSubmit={() => {
           setValidationLocation(null);
           trackProductEvent("Submission Review Opened", { changes: changeCount });

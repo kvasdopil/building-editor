@@ -75,9 +75,13 @@ Related documents:
   skips the per-survey alignment. Read before changing terrain zooms or comparing Ground with 3D.
 - [0024 - Trees are uploaded on their own](0024-trees-are-uploaded-on-their-own.md):
   Why accepted trees go to OSM in a changeset of their own, what each is tagged with, and how an
-  uploaded tree is kept from being proposed again. Amended by 0025. Read before changing tree tags
+  uploaded tree is kept from being proposed again. Amended by 0025 and 0026. Read before changing tree tags
   or the upload.
 - [0025 - Trees already in OSM can be changed](0025-trees-in-osm-can-be-changed.md):
   Why a mapped tree's kind, height and crown width can be changed, why the change is kept per field
   and sent with the node's version, and why the brush leaves mapped trees alone. Read before
   widening what can be edited on a tree or touching the tile schema.
+- [0026 - Tree changes are listed with building changes](0026-tree-changes-are-listed-with-building-changes.md):
+  Why tree changes are counted and listed in the Changes sidebar, why accepted trees are one
+  group, and why the two changesets stay apart. Read before changing the sidebar or where a
+  review is opened from.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FiCheck, FiChevronDown, FiUploadCloud } from "react-icons/fi";
+import { FiCheck, FiChevronDown } from "react-icons/fi";
 import {
   type AcceptedTreePatch,
   type TreeBrushMode,
@@ -93,8 +93,6 @@ interface TreesPanelProps {
   onBrush: (brush: boolean) => void;
   onBrushMode: (mode: TreeBrushMode) => void;
   onBrushRadius: (radius: number) => void;
-  /** Open the review that uploads the accepted trees. */
-  onSubmit: () => void;
   /** Change, store, return or close the selected tree, `state.selected`. */
   onTreeChange: (key: string, patch: AcceptedTreePatch, save?: boolean) => void;
   onTreeCommit: () => void;
@@ -123,7 +121,6 @@ export function TreesPanel({
   onBrush,
   onBrushMode,
   onBrushRadius,
-  onSubmit,
   onTreeChange,
   onTreeCommit,
   onTreeReturn,
@@ -142,7 +139,7 @@ export function TreesPanel({
           ? brushMode === "approve"
             ? "Drag over proposals to accept them; hold Alt to take them back."
             : `Drag to accept proposals as ${shownMode.label.toLowerCase()} trees and retype accepted ones; hold Alt to take them back.`
-          : "Click a proposed tree to accept it, an accepted or mapped one to change it. Submit uploads the accepted and changed trees.";
+          : "Click a proposed tree to accept it, an accepted or mapped one to change it. The changes button, top left, lists them and uploads them.";
 
   return (
     <div className="flex w-64 flex-col gap-1.5 border-t border-slate-100 px-1 pt-1.5 pb-1 text-xs text-slate-700">
@@ -216,17 +213,6 @@ export function TreesPanel({
               className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
             >
               Clear
-            </button>
-          )}
-          {state.accepted + state.edited > 0 && (
-            <button
-              type="button"
-              onClick={onSubmit}
-              title="Review and upload the accepted and changed trees to OpenStreetMap"
-              className="flex items-center gap-1 rounded border border-violet-700 bg-violet-700 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-violet-800"
-            >
-              <FiUploadCloud className="h-3 w-3" aria-hidden />
-              Submit
             </button>
           )}
         </li>

@@ -201,8 +201,24 @@ Selecting a tree in OSM shows what its tags say: `leaf_type` when it is one of t
 
 ## Submitting
 
-**Submit**, beside the accepted count, is there when a tree is accepted or a tree in OSM has a
-pending change. It opens a review of both: how many of each
+Tree changes are counted and listed where building changes are. The **N changes** button, top
+left, counts each accepted tree and each changed tag of a tree in OSM, in both modes, and opens
+the Changes sidebar:
+
+- **New trees** is one group: how many accepted trees of each kind. Its bin returns them all to
+  the proposals, after a confirmation.
+- Each tree in OSM with a pending change is a group like a building's, named by its node, with a
+  row per changed tag (`height`: 12 → 14). The row's cross drops that tag from the change and the
+  group's bin drops the change. The name goes to the tree: the map switches to Trees, moves
+  there and opens its properties. A tree whose node is not loaded has rows without the old value
+  and cannot be gone to.
+- **Revert all** also returns every accepted tree and drops every tree change. None of this is
+  part of undo, and the confirmations say so.
+- **Review & submit N trees**, in the sidebar's footer, is there when a tree is accepted or a
+  tree in OSM has a pending change. With building changes pending too there are two buttons,
+  one for each changeset.
+
+The tree button opens a review of both kinds of tree change: how many of each
 kind, the OSM account, and the changeset's comment and source (prefilled, both editable). Uploading
 sends one changeset through the same `/api/osm/changeset` route and sign-in as buildings
 ([submission spec](osm-submission.md)), on the real OSM after a second, confirming press.
@@ -236,5 +252,5 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
   refuses to send again and asks the user to check their changesets first, because a second
   upload would add every tree twice.
 
-Accepted trees are not part of the edit history, the Changes sidebar or the building changeset;
-trees and buildings are uploaded separately.
+Tree changes are not part of the edit history or the building changeset: they are listed in the
+Changes sidebar, but trees and buildings are uploaded separately.

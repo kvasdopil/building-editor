@@ -437,7 +437,8 @@ Tag edits are stored per OSM element in IndexedDB, applied over the source tags 
 re-normalized so the 3D view and height rules see them immediately, revertable per tag and per
 building. The selected building, its parts, and every neighboring context building render from
 these effective properties. The live map source does too, so applying or reverting an edit
-immediately updates the building's height-data color. A global **X changes** button reports tag
+immediately updates the building's height-data color. A global **X changes** button (which also counts the pending tree changes, see
+[trees.md](trees.md#submitting)) reports tag
 and geometry overrides from the map's top-left corner and opens a left sidebar grouped by entity.
 Each group has one ordinary hash-link entity header (`#way/…`) followed by rows laid out like the
 inspector's tag table: the key on the left, then the original value, an arrow, and the pending value
