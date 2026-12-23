@@ -383,7 +383,7 @@ export function transferTowerRoof(
       (overlapFraction(model.building, part) < 0.999 ||
         overlapFraction(part, model.building) < 0.999)
     )
-      throw Error("Resolve the shared roof frame before tagging a separate tower roof.");
+      throw Error("Resolve the shared roof frame before giving one part its own roof.");
     const id =
       names.get(part.id) ?? reference.parts.find((original) => original.id === part.id)?.id;
     if (!id) throw Error("Give each staged part inheriting the parent roof a named reference.");

@@ -6,6 +6,7 @@ import { boundary, metricFrame } from "./gateway-geometry";
 import * as schema from "./gateway-schema";
 import { scoreOperations } from "./gateway-structure";
 import { dot, normalized, subtract, wallCorner } from "./gateway-tower";
+import { transferTowerRoof } from "./gateway-tower-fit";
 import { coordinateKey } from "./osm/precision";
 import { lonLatToGrid } from "./surface-grid";
 
@@ -87,7 +88,7 @@ function cornerCuts(target: BuildingElement): Cut[] {
       ? [{ inner: facing.yard.start, outer: street.start, length: facing.length }]
       : [];
   });
-  return cuts.sort((a, b) => a.length - b.length).slice(0, MAX_CUTS);
+  return cuts.sort((a, b) => a.length - b.length).map(({ inner, outer }) => ({ inner, outer }));
 }
 
 function divide(context: Analysis, target: BuildingElement, cuts: Cut[]) {
@@ -122,9 +123,12 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
   const target = model.parts.length ? model.parts.find(({ id }) => id === part) : model.building;
   if (!target || (part !== undefined && target.id !== part))
     throw Error("Choose a part for a divided building.");
-  const cuts = cornerCuts(target);
-  if (!cuts.length)
+  const found = cornerCuts(target);
+  if (!found.length)
     throw Error("No yard corner faces a street corner. Use fit_tags for a plain footprint.");
+  const cuts = found.slice(0, MAX_CUTS);
+  // A roof on one part clears the outline's shape, which the other parts may be relying on.
+  const kept = model.parts.length ? transferTowerRoof(context, target.id) : [];
   const roofOf = async (subject: BuildingWithParts, id: string): Promise<Tags> => {
     const fit = await fitTags(
       subject,
@@ -142,10 +146,12 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
       kind: "whole",
       cuts: [] as Cut[],
       roofs: { [target.id]: whole },
-      ...(await scoreOperations(context, [tagged(target.id, whole)])),
+      ...(await scoreOperations(context, [tagged(target.id, whole), ...kept])),
     },
   ];
-  const skipped: { cuts: Cut[]; reason: string }[] = [];
+  const skipped: { cuts: Cut[]; reason: string }[] = found
+    .slice(MAX_CUTS)
+    .map((cut) => ({ cuts: [cut], reason: `Only the ${MAX_CUTS} shortest diagonals are tried.` }));
   const proposals = cuts.map((cut) => [cut]);
   if (cuts.length > 1) proposals.push(cuts);
   for (const proposal of proposals) {
@@ -163,7 +169,7 @@ export async function splitWings(context: Analysis, { part }: WingsInput) {
           kind: "wings",
           cuts: proposal,
           roofs: Object.fromEntries(wings.map(({ ref }, index) => [ref, roofs[index]])),
-          ...(await scoreOperations(context, [...operations, ...tags])),
+          ...(await scoreOperations(context, [...operations, ...tags, ...kept])),
         };
       };
       const separate = await score(own);

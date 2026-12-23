@@ -145,7 +145,12 @@ export function courtyardTower(context: CornerContext, input: CourtyardTowerInpu
   const ordered = named && overlapFraction(named, tower) > 0.9;
   const operations: GatewayOperation[] = [
     ...split(ordered ? [baseRef, towerRef] : [towerRef, baseRef]),
-    { action: "set_tags", id: `$${towerRef}`, tags },
+    {
+      action: "set_tags",
+      id: `$${towerRef}`,
+      // The slice hands both pieces the building's ridge and slope, which are the base's alone.
+      tags: { "roof:orientation": "", "roof:direction": "", ...tags },
+    },
   ];
   stage(operations);
   signal.throwIfAborted();

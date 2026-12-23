@@ -38,11 +38,8 @@ function cloud(ring, height) {
   };
 }
 
-const setup = (ring, height) => {
-  const api = testGateway(
-    async () => cloud(ring, height),
-    testBuilding(ring.map(ll), { height: "18" }),
-  ).bridge;
+const setup = (ring, height, tags = { height: "18" }) => {
+  const api = testGateway(async () => cloud(ring, height), testBuilding(ring.map(ll), tags)).bridge;
   return { api, read: () => api.get_building({ building }) };
 };
 const gable = (across, width, eaves, rise) =>
@@ -121,11 +118,16 @@ test("a U-shaped building tries each corner and both together", async () => {
   assert.equal(read().parts.length, 3);
 });
 
-test("an existing part can be divided, and its neighbours stay as they are", async () => {
-  const { api, read } = setup(wings, (x, y) => {
-    if (x > 34) return 8;
-    return inWest(x, y) ? gable(x, 10, 12, 3) : gable(y, 12, 17, 5);
-  });
+// The wings with an 8 m high annex cut off the east end of the south wing.
+const withAnnex = (tags) => {
+  const { api, read } = setup(
+    wings,
+    (x, y) => {
+      if (x > 34) return 8;
+      return inWest(x, y) ? gable(x, 10, 12, 3) : gable(y, 12, 17, 5);
+    },
+    tags,
+  );
   const { frame } = read().metric;
   const uv = (point) => {
     const [lon, lat] = ll(point);
@@ -142,6 +144,11 @@ test("an existing part can be divided, and its neighbours stay as they are", asy
   const parts = read().parts;
   const main = parts.reduce((a, b) => (area(a) > area(b) ? a : b));
   const annex = parts.find(({ id }) => id !== main.id);
+  return { api, read, main, annex };
+};
+
+test("an existing part can be divided, and its neighbours stay as they are", async () => {
+  const { api, read, main, annex } = withAnnex();
   api.apply_edits({
     building,
     revision: read().revision,
@@ -153,6 +160,48 @@ test("an existing part can be divided, and its neighbours stay as they are", asy
   const after = read().parts;
   assert.equal(after.length, 3);
   assert.equal(after.find(({ id }) => id === annex.id).tags.height, "8");
+});
+
+test("a neighbour relying on the outline's roof shape keeps it", async () => {
+  const { api, read, main, annex } = withAnnex();
+  const edit = (id, tags) =>
+    api.apply_edits({
+      building,
+      revision: read().revision,
+      operations: [{ action: "set_tags", id, tags }],
+    });
+  edit(annex.id, { height: "8", "roof:shape": "" });
+  edit(building, { "roof:shape": "flat" });
+  const result = await api.split_wings({ building, part: main.id });
+  for (const { operations } of result.candidates)
+    assert.ok(operations.some(({ id, tags }) => id === annex.id && tags["roof:shape"] === "flat"));
+  api.apply_edits({ building, revision: result.revision, operations: result.operations });
+  assert.equal(read().parts.find(({ id }) => id === annex.id).tags["roof:shape"], "flat");
+});
+
+test("the base left by a courtyard tower can be split into its wings", async () => {
+  const roof = (x, y) => (inWest(x, y) ? gable(x, 10, 12, 3) : gable(y, 12, 17, 5));
+  const { api, read } = setup(wings, (x, y) =>
+    Math.hypot(x - 10, y - 12) < 2.5 ? 24 : roof(x, y),
+  );
+  const near = ([lon, lat]) => Math.hypot(lon - ll([10, 12])[0], lat - ll([10, 12])[1]) < 1e-6;
+  const tower = await api.courtyard_tower({
+    building,
+    node: read().metric.nodes.find(({ lonLat }) => near(lonLat)).id,
+    center: ll([10, 12]),
+    diameter: 5,
+    height: 24,
+  });
+  const { refs } = api.apply_edits({
+    building,
+    revision: tower.revision,
+    operations: tower.operations,
+  });
+  const result = await api.split_wings({ building, part: refs.base });
+  assert.equal(result.candidates[0].kind, "wings", JSON.stringify(result.skipped));
+  api.apply_edits({ building, revision: result.revision, operations: result.operations });
+  assert.equal(read().parts.length, 3);
+  assert.equal(read().parts.find(({ id }) => id === refs.tower).tags.height, "24");
 });
 
 test("plain footprints and stale drafts are refused", async () => {

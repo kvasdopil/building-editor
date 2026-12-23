@@ -218,6 +218,18 @@ test("making a roof flat clears its ridge and slope directions unless they are s
   assert.equal(tagsAfter({ "roof:orientation": "" }, gabled)["roof:orientation"], undefined);
   const explicit = { "roof:shape": "flat", "roof:orientation": "across" };
   assert.equal(tagsAfter(explicit, gabled)["roof:orientation"], "across");
+  const sloped = { "roof:shape": "skillion", "roof:direction": "90" };
+  const skillion = plan([{ action: "set_tags", id, tags: sloped }], state).state;
+  assert.equal(tagsAfter({ height: "12" }, skillion)["roof:direction"], "90");
+  assert.equal(tagsAfter({ "roof:shape": "flat" }, skillion)["roof:direction"], undefined);
+  // A new part would otherwise take the building's ridge along with its other roof tags.
+  const ridged = plan([
+    { action: "set_tags", id: "way/12", tags: { "roof:orientation": "across" } },
+    { ...split[0], tags: { "roof:shape": "flat" } },
+    split[1],
+  ]).state.createdParts;
+  assert.equal(ridged["way/-1"].properties.tags["roof:orientation"], undefined);
+  assert.equal(ridged["way/-2"].properties.tags["roof:orientation"], "across");
 });
 
 test("a refused part outline says whether it crosses itself or hangs too far out", () => {

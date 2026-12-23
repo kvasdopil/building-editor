@@ -88,7 +88,12 @@ for (const [name, ring, side] of [
   });
 
 test("the base keeps the roof the outline had, and the tower takes its own", async () => {
-  const roof = { height: "20", "roof:shape": "gabled", "roof:height": "4" };
+  const roof = {
+    height: "20",
+    "roof:shape": "gabled",
+    "roof:height": "4",
+    "roof:orientation": "across",
+  };
   const { api, read, node } = setup(wings, roof);
   const { operations, revision } = await api.courtyard_tower({
     building,
@@ -105,6 +110,8 @@ test("the base keeps the roof the outline had, and the tower takes its own", asy
   assert.equal(tagsOf("base")["roof:height"], "4");
   assert.equal(tagsOf("tower")["roof:shape"], "pyramidal");
   assert.equal(tagsOf("tower")["roof:height"], "3");
+  assert.equal(tagsOf("base")["roof:orientation"], "across");
+  assert.equal(tagsOf("tower")["roof:orientation"], undefined);
 });
 
 test("courtyard_tower explains corners and circles it cannot use", async () => {

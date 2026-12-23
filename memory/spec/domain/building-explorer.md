@@ -1124,14 +1124,15 @@ the rest of the circle divides the tower from the base, both standing on the
 ground. It declines a convex corner, a circle that misses the corner and one
 that reaches the next corner. `split_wings` compares one gabled or hipped roof over an
 L- or U-shaped footprint with a roof for each wing. It cuts from an inward corner
-to the outward corner it faces, tries each such diagonal and all of them together,
+to the outward corner it faces, tries the four shortest such diagonals and all of those
+together, reports any others as skipped,
 and ignores one that would only cut off the end of a wing. Wings share one roof
 unless separate roofs lower the median or 90th-percentile error by more than 5 cm.
 Among candidates with equal unmatched returns, each cut must save 10 cm of combined
 median and 90th-percentile error to rank above fewer cuts. A divided building needs
-a part to be chosen, and its other parts are left alone. These tools
-return candidate operations for review. When setting an explicit tower roof,
-they transfer the parent shape to parts that relied on it and clear it from
+a part to be chosen. Its other parts keep their footprints and roofs. These tools
+return candidate operations for review. When giving one part an explicit roof,
+`fit_tower`, `round_corner` and `split_wings` transfer the parent shape to parts that relied on it and clear it from
 the outline. If a clipped part shares a pitched roof with the parent, they
 decline a transfer that would give that part its own ridge. A geometry-only
 reshape leaves roof tags intact.
@@ -1200,8 +1201,9 @@ and restores shared perimeter nodes. A building reset clears only records owned 
 parent and refuses to separate a shared node move. These operations use the same revision checks
 and undo history as other reconstruction transactions.
 
-Consecutive reshapes in one batch land together and share corners only with each other's new
-outlines, so a corner every neighbour gives up does not return on the new wall. A part outline
+Consecutive reshapes in one batch land together. They share corners with each other's new outlines
+and with the footprints the batch leaves alone, never with the outlines being replaced, so a corner
+every neighbour gives up does not return on the new wall. A part outline
 is refused when it crosses itself, or when less than half its area lies over the building; the
 second message states the measured and required share. Making a roof flat through the gateway
 clears `roof:orientation` and `roof:direction` unless the same edit sets them.
