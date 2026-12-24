@@ -33,6 +33,11 @@ no known place, so the place the changeset had before then counts too.
 The **N changes** button opens the sidebar with nothing pending too, since saved changesets are
 listed there. The **Saved changesets** section is above the pending changes.
 
+The list of pending changes stays usable with thousands of them: only the entities near the visible
+part are built, and the rest is empty space of about their height. So the browser's own find in page
+reaches only what is on screen. Both ends are always built, so the keyboard can enter the list from
+either, and each entity tells a screen reader its place among all of them.
+
 - Signed out, it offers the same OSM sign-in as the reviews. Nothing can be saved without it.
 - **Save** with a name keeps the pending changes as a new changeset. They stay on the map, and the
   changeset becomes the open one, shown with **Saved** or **Unsaved changes**.

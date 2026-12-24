@@ -96,32 +96,67 @@ export function moveHistoryCursor(
 
 function changedKeys<T>(before: Record<string, T>, after: Record<string, T>): string[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-    (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+    // What an edit left alone is the same object before and after it.
+    (key) =>
+      before[key] !== after[key] && JSON.stringify(before[key]) !== JSON.stringify(after[key]),
   );
 }
 
-/** Kept per document, which is replaced and never changed: comparing its footprints is slow. */
+/**
+ * Kept per entry, which is never changed: comparing its footprints is slow, and
+ * every edit makes a new document out of the same entries and one more.
+ */
+const compoundEditByEntry = new WeakMap<EditHistoryEntry, CompoundEdit | null>();
+
+function compoundEditOf(entry: EditHistoryEntry): CompoundEdit | null {
+  const known = compoundEditByEntry.get(entry);
+  if (known !== undefined) return known;
+  const { before, after } = entry;
+  const affected = new Set([
+    ...changedKeys(before.geometryEdits, after.geometryEdits),
+    ...changedKeys(before.createdParts, after.createdParts).filter(
+      (id) =>
+        JSON.stringify(before.createdParts[id]?.geometry) !==
+        JSON.stringify(after.createdParts[id]?.geometry),
+    ),
+  ]);
+  const compound = affected.size > 1 ? { label: entry.label, entities: [...affected] } : null;
+  compoundEditByEntry.set(entry, compound);
+  return compound;
+}
+
+/** Kept per document, which is replaced and never changed. */
 const compoundEditsByDocument = new WeakMap<EditHistoryDocument, CompoundEdit[]>();
+/** The first of those edits for each footprint, asked for every row of the Changes sidebar. */
+const compoundByEntity = new WeakMap<EditHistoryDocument, Map<string, CompoundEdit>>();
 
 /** Every edit up to the cursor that changed more than one footprint. */
 export function compoundEditsOf(document: EditHistoryDocument | null): CompoundEdit[] {
   if (!document) return [];
   const known = compoundEditsByDocument.get(document);
   if (known) return known;
-  const made = document.entries.slice(0, document.cursor).flatMap((entry) => {
-    const affected = new Set([
-      ...changedKeys(entry.before.geometryEdits, entry.after.geometryEdits),
-      ...changedKeys(entry.before.createdParts, entry.after.createdParts).filter(
-        (id) =>
-          JSON.stringify(entry.before.createdParts[id]?.geometry) !==
-          JSON.stringify(entry.after.createdParts[id]?.geometry),
-      ),
-    ]);
-    return affected.size > 1 ? [{ label: entry.label, entities: [...affected] }] : [];
-  });
+  const made = document.entries
+    .slice(0, document.cursor)
+    .map(compoundEditOf)
+    .filter((compound) => compound !== null);
   const all = [...(document.base?.compoundEdits ?? []), ...made];
   compoundEditsByDocument.set(document, all);
   return all;
+}
+
+function compoundEditOn(
+  document: EditHistoryDocument | null,
+  entity: string,
+): CompoundEdit | undefined {
+  if (!document) return undefined;
+  let byEntity = compoundByEntity.get(document);
+  if (!byEntity) {
+    byEntity = new Map();
+    for (const compound of compoundEditsOf(document))
+      for (const id of compound.entities) if (!byEntity.has(id)) byEntity.set(id, compound);
+    compoundByEntity.set(document, byEntity);
+  }
+  return byEntity.get(entity);
 }
 
 /** A footprint cannot be discarded independently of a compound geometry edit. */
@@ -131,7 +166,7 @@ export function geometryRevertReason(
   entity: string,
 ): string | null {
   if (!state.geometryEdits[entity] && !state.createdParts[entity]) return null;
-  const compound = compoundEditsOf(document).find(({ entities }) => entities.includes(entity));
+  const compound = compoundEditOn(document, entity);
   if (compound) {
     const changed = `This footprint belongs to “${compound.label}”, which changed ${compound.entities.length} footprints together.`;
     // An edit made before the changeset was opened is not in the undo history.

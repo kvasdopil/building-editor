@@ -71,10 +71,19 @@ function fakeBlob() {
   return {
     stored,
     async get(pathname, options) {
-      assert.deepEqual(options, { access: "private", useCache: false });
+      assert.deepEqual(options, {
+        access: "private",
+        useCache: false,
+        headers: { "accept-encoding": "identity" },
+      });
       const entry = stored.get(pathname);
       return entry
-        ? { statusCode: 200, stream: new Blob([entry.text]).stream(), blob: { etag: entry.etag } }
+        ? {
+            statusCode: 200,
+            stream: new Blob([entry.text]).stream(),
+            // As the service does: a longer document is compressed, and its tag weak.
+            blob: { etag: entry.text.length > 1000 ? `W/${entry.etag}` : entry.etag },
+          }
         : null;
     },
     async put(pathname, text, options) {
@@ -84,7 +93,7 @@ function fakeBlob() {
       if (options.ifMatch !== undefined) {
         if (entry?.etag !== options.ifMatch) throw new BlobPreconditionFailedError();
       } else if (entry) throw new Error("This blob already exists");
-      stored.set(pathname, { text, etag: `v${++version}` });
+      stored.set(pathname, { text, etag: `"v${++version}"` });
     },
     async del(pathname) {
       stored.delete(pathname);
@@ -165,6 +174,16 @@ test("one account cannot see or open another's changesets", () =>
     assert.deepEqual(await other.list(), []);
     await assert.rejects(other.read(id), status(404));
     await assert.rejects(other.remove(id, 1), status(404));
+  }));
+
+test("changesets are still saved and deleted once the list is long", () =>
+  onEachStore(async (documents) => {
+    const store = changesetStore(documents, "osm/1");
+    for (let n = 1; n <= 12; n++) await store.create(input(`Block ${n} between two long streets`));
+    const listed = await store.list();
+    assert.equal(listed.length, 12);
+    await store.remove(listed[0].id, listed[0].revision);
+    assert.equal((await store.list()).length, 11);
   }));
 
 test("an unreadable list fails instead of being saved over as empty", async () => {

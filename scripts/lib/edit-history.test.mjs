@@ -122,3 +122,25 @@ test("a history that starts from an opened changeset undoes back to it", () => {
   // Still known after an edit, so saving again keeps it.
   assert.deepEqual(compoundEditsOf(edited).slice(0, 1), compoundEdits);
 });
+
+test("a footprint is held by the first edit that changed it with others, and freed by its undo", () => {
+  const changed = (...ids) => ({
+    ...empty,
+    geometryEdits: Object.fromEntries(
+      ids.map((id) => [id, { kind: "glue", geometry: { type: "Polygon", coordinates: [] } }]),
+    ),
+  });
+  const start = { schemaVersion: 1, entries: [], cursor: 0 };
+  const alone = appendHistory(start, changed("way/1"), "one", 1, "Alone");
+  const pair = appendHistory(alone, changed("way/1", "way/2", "way/3"), "two", 2, "Pair");
+  const all = appendHistory(pair, changed("way/1", "way/4", "way/5"), "three", 3, "Swap");
+  const now = historyStateAt(all, all.cursor);
+  assert.equal(geometryRevertReason(all, now, "way/1"), null);
+  assert.match(geometryRevertReason(all, now, "way/4"), /“Swap”, which changed 4 footprints/);
+
+  const undone = moveHistoryCursor(all, 2);
+  const before = historyStateAt(undone, 2);
+  assert.match(geometryRevertReason(undone, before, "way/2"), /“Pair”, which changed 2 footprints/);
+  const first = moveHistoryCursor(all, 1);
+  assert.equal(geometryRevertReason(first, before, "way/2"), null);
+});
