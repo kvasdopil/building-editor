@@ -456,7 +456,7 @@ test("a drawn wall that narrowly misses a corner of its building runs through it
   assert.ok(!meets(draw({ height: "9" }, 0.000004)), "a wall set back further stays put");
 });
 
-test("two drawn parts close the gap between them without leaving a wall they already share", () => {
+test("two drawn parts close a gap or overlap between them without leaving a wall they already share", () => {
   const drawParts = (...outlines) =>
     planGatewayBatch(features, empty, 1, [
       {
@@ -473,6 +473,14 @@ test("two drawn parts close the gap between them without leaving a wall they alr
   );
   const left = cornersOf(state, "way/-1");
   assert.ok(left.includes("0.000501,0.0003") && left.includes("0.000501,0.0006"));
+
+  // The same miss the other way round: the right part overlaps the left one by 11 cm.
+  const overlapping = drawParts(
+    rectangle(0, 0, 0.0005, 0.001),
+    rectangle(0.000499, 0.0003, 0.001, 0.0006),
+  );
+  const trimmed = cornersOf(overlapping, "way/-1");
+  assert.ok(trimmed.includes("0.000499,0.0003") && trimmed.includes("0.000499,0.0006"));
 
   // A smaller part 11 cm inside the left one must not pull it off the right one's wall.
   const shared = drawParts(

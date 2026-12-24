@@ -419,20 +419,33 @@ function isRaised(part: BuildingElement) {
   );
 }
 
-/** Whether the wall nearest to a point already follows one of the other outlines there. */
+/**
+ * Whether the wall nearest to a point already follows one of the other outlines there.
+ * An edge that only crosses the wall does not count: a part that overlaps it slightly has one.
+ */
 function wallIsShared(
   point: LngLat,
   walls: ReturnType<typeof boundary>,
   others: ReturnType<typeof boundary>,
 ) {
-  const [nearest] = walls
-    .map(({ start, end }) => closestPointOnSegment(point, start, end).closest)
-    .sort((a, b) => metersBetween(point, a) - metersBetween(point, b));
-  return others.some(
-    ({ start, end }) =>
-      metersBetween(nearest, closestPointOnSegment(nearest, start, end).closest) <=
-      NODE_REUSE_METERS,
-  );
+  const [wall] = walls
+    .map(({ start, end }) => ({ start, end, ...closestPointOnSegment(point, start, end) }))
+    .sort((a, b) => metersBetween(point, a.closest) - metersBetween(point, b.closest));
+  const alongWall = [wall.start, wall.end].map((end): LngLat => {
+    const share = Math.min(1, NEAR_MISS_METERS / metersBetween(wall.closest, end));
+    return [
+      wall.closest[0] + (end[0] - wall.closest[0]) * share,
+      wall.closest[1] + (end[1] - wall.closest[1]) * share,
+    ];
+  });
+  return others.some(({ start, end }) => {
+    const meets = (at: LngLat) =>
+      metersBetween(at, closestPointOnSegment(at, start, end).closest) <= NODE_REUSE_METERS;
+    return (
+      meets(wall.closest) &&
+      alongWall.some((at) => metersBetween(at, wall.closest) > NODE_REUSE_METERS && meets(at))
+    );
+  });
 }
 
 /**
