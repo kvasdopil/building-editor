@@ -7,7 +7,8 @@ import { MAX_NAME_LENGTH } from "@/lib/changesets/meta";
 import { type ChangesetsApi, isUnsaved, linkedIn } from "@/lib/changesets/use-changesets";
 import type { OsmAuth } from "@/lib/osm/use-osm-auth";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Account, pluralize } from "./SubmitDialog";
+import { pluralize } from "@/lib/osm/changeset-comment";
+import { Account } from "./SubmitDialog";
 
 /** A press that would lose something, waiting for a second one. */
 export type SavedChangesetQuestion =

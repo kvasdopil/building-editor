@@ -5,7 +5,7 @@ import { FiUploadCloud, FiX } from "react-icons/fi";
 import { errorIn } from "@/lib/json-request";
 import type { OsmAuth } from "@/lib/osm/use-osm-auth";
 import type { UploadResult } from "@/lib/osm/upload";
-import { isUsableComment } from "@/lib/osm/validate";
+import { changesetTagProblems } from "@/lib/osm/changeset-tags";
 import { useEscapeKey } from "@/lib/use-escape-key";
 import {
   buildTreeChangeset,
@@ -108,6 +108,7 @@ export function TreeSubmitDialog({
   useEscapeKey(!uploading, onClose);
 
   const kinds = countTreeKinds(trees.slice(0, count));
+  const tagProblems = changesetTagProblems({ comment, source });
   const blocked = unanswered
     ? "Check your changesets before uploading again."
     : total === 0
@@ -116,9 +117,7 @@ export function TreeSubmitDialog({
         ? "Checking your OpenStreetMap session…"
         : auth.status !== "signed-in"
           ? "Sign in to OpenStreetMap to upload."
-          : !isUsableComment(comment)
-            ? "Describe the changeset in a few words."
-            : null;
+          : (tagProblems.comment ?? tagProblems.source);
 
   const upload = async () => {
     if (blocked !== null || uploading) return;
