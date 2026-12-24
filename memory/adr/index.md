@@ -92,3 +92,6 @@ Related documents:
 - [0028 - The gateway bends a drawn wall to a corner it narrowly misses](0028-the-gateway-bends-a-drawn-wall-to-a-near-corner.md):
   Why the gateway may add a corner up to 15 cm off a wall the caller drew, why outlines and mapped
   parts never move for it, and which near misses stay. Read before changing how drawn corners join.
+- [0029 - Corners an upload drops are deleted](0029-corners-an-upload-drops-are-deleted.md):
+  Why an upload deletes untagged nodes its outlines stopped using, why the delete is `if-unused`, and
+  why tagged nodes stay. Read before changing what an upload deletes.
