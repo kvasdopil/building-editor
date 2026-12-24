@@ -12,7 +12,13 @@ import {
 } from "react";
 import { minimumTerrainElevation } from "@/lib/terrain";
 import { sceneCloud } from "@/lib/scene-ground";
-import { Building3D, type CameraView, type CloudStatus, type TerrainStatus } from "./Building3D";
+import {
+  Building3D,
+  type CameraView,
+  type CloudStatus,
+  type OrbitMemory,
+  type TerrainStatus,
+} from "./Building3D";
 import { ExternalMapLinks } from "./External3DLinks";
 import { Photoreal3D } from "./Photoreal3D";
 import { ValueEditDialog } from "./ValueEditDialog";
@@ -126,6 +132,9 @@ export function BuildingPanel({
   const [viewerHeight, setViewerHeight] = useState(storedViewerHeight);
   const [resizing, setResizing] = useState(false);
   const [resizingWidth, setResizingWidth] = useState(false);
+  const orbitMemory = useRef<OrbitMemory>({ view: null, bearing: null });
+  /** Where the Google view last looked, so it can wait there while nothing is selected. */
+  const [lastSelected, setLastSelected] = useState<BuildingSelection["selected"] | null>(null);
   const reportedCloudsRef = useRef(new Set<string>());
   const splitRef = useRef<HTMLDivElement>(null);
   const resizePointer = useRef<number | null>(null);
@@ -359,15 +368,20 @@ export function BuildingPanel({
     return [...extra, ...known].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
   }, [edited, effectiveTags, edit, osmTags, laserAdvice]);
 
-  if (!selection || !edited) return null;
+  if (edited && edited.selected !== lastSelected) setLastSelected(edited.selected);
+  // Deselecting hides the panel instead of removing it. Clicking empty map on the
+  // way to the next building would otherwise throw away the Google renderer with
+  // its downloaded tiles and provider session.
+  const photorealSubject = edited?.selected ?? lastSelected;
+  if (!photorealSubject) return null;
+  const photorealBounds = elementBounds(photorealSubject);
 
-  const props = edited.selected.properties;
-  const selectedIsPart = props.role === "part";
-  const parentId = edited.selected.id !== edited.building.id ? edited.building.id : null;
+  const selectedIsPart = edited?.selected.properties.role === "part";
+  const parentId = edited && edited.selected.id !== edited.building.id ? edited.building.id : null;
 
   return (
     <aside
-      className={`absolute inset-y-0 right-0 z-20 flex min-w-0 flex-col bg-white shadow-2xl max-md:inset-x-0 max-md:top-auto max-md:h-1/2 max-md:w-full ${resizingWidth ? "cursor-col-resize select-none" : ""} md:w-[var(--building-panel-width)]`}
+      className={`absolute inset-y-0 right-0 z-20 ${edited ? "flex" : "hidden"} min-w-0 flex-col bg-white shadow-2xl max-md:inset-x-0 max-md:top-auto max-md:h-1/2 max-md:w-full ${resizingWidth ? "cursor-col-resize select-none" : ""} md:w-[var(--building-panel-width)]`}
       style={{ "--building-panel-width": `${widthPercent}%` } as CSSProperties}
     >
       <div className="absolute inset-y-0 left-0 z-30 w-px max-md:hidden">
@@ -401,24 +415,28 @@ export function BuildingPanel({
           style={{ "--viewer-height": `${viewerHeight}%` } as CSSProperties}
         >
           <div className="relative min-h-0 flex-1">
-            <Building3D
-              selection={edited}
-              initialHeading={initialHeading}
-              onSelectEntity={onSelectEntity}
-              onCameraChange={setCamera}
-              onCloudStatus={setCloudStatus}
-              onCloudChange={handleCloud}
-              onCloudDifferences={onLidarDifferences}
-              wantDifferences={wantLidarDifferences}
-              onTerrainStatus={setTerrainStatus}
-            />
+            {edited && (
+              <Building3D
+                selection={edited}
+                initialHeading={initialHeading}
+                orbitMemory={orbitMemory}
+                onSelectEntity={onSelectEntity}
+                onCameraChange={setCamera}
+                onCloudStatus={setCloudStatus}
+                onCloudChange={handleCloud}
+                onCloudDifferences={onLidarDifferences}
+                wantDifferences={wantLidarDifferences}
+                onTerrainStatus={setTerrainStatus}
+              />
+            )}
           </div>
 
           <div className="max-md:hidden">
             <Photoreal3D
-              center={boundsCenter(elementBounds(edited.selected))}
+              center={boundsCenter(photorealBounds)}
               camera={camera}
-              radius={boundsRadiusMeters(elementBounds(edited.selected))}
+              radius={boundsRadiusMeters(photorealBounds)}
+              active={edited !== null}
             />
           </div>
         </div>
@@ -443,100 +461,102 @@ export function BuildingPanel({
           <hr className="pointer-events-none absolute inset-x-0 top-0 m-0 h-px border-0 bg-slate-200 peer-hover:bg-violet-400 peer-focus-visible:bg-violet-500" />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto max-md:hidden">
-          <dl className="border-b border-slate-100 text-xs">
-            <div className="flex items-start">
-              <dt className="w-2/5 px-4 py-1.5 font-medium text-slate-500">feature</dt>
-              <dd className="w-3/5 px-4 py-1.5 font-mono break-words text-slate-900">
-                {selectedId}
-              </dd>
-            </div>
-          </dl>
-          {(laserStatus || selectedTerrainStatus) && (
-            <p className="border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500">
-              {laserStatus && <span className="text-slate-400">{laserStatus}</span>}
-              {selectedTerrainStatus && (
-                <span className="text-slate-400">
-                  {laserStatus ? " · terrain: " : "terrain: "}
-                  {selectedTerrainStatus.state === "loading"
-                    ? "reading…"
-                    : !selectedTerrainStatus.terrain
-                      ? "unavailable"
-                      : `${minimumTerrainElevation(selectedTerrainStatus.terrain, edited.building).toFixed(1)} m ground · `}
-                  {selectedTerrainStatus.state === "loaded" && (
-                    <a
-                      href="https://mapterhorn.com/attribution/"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline hover:text-slate-600"
-                    >
-                      Mapterhorn z13
-                    </a>
-                  )}
-                </span>
-              )}
-            </p>
-          )}
+        {edited && (
+          <div className="min-h-0 flex-1 overflow-y-auto max-md:hidden">
+            <dl className="border-b border-slate-100 text-xs">
+              <div className="flex items-start">
+                <dt className="w-2/5 px-4 py-1.5 font-medium text-slate-500">feature</dt>
+                <dd className="w-3/5 px-4 py-1.5 font-mono break-words text-slate-900">
+                  {selectedId}
+                </dd>
+              </div>
+            </dl>
+            {(laserStatus || selectedTerrainStatus) && (
+              <p className="border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500">
+                {laserStatus && <span className="text-slate-400">{laserStatus}</span>}
+                {selectedTerrainStatus && (
+                  <span className="text-slate-400">
+                    {laserStatus ? " · terrain: " : "terrain: "}
+                    {selectedTerrainStatus.state === "loading"
+                      ? "reading…"
+                      : !selectedTerrainStatus.terrain
+                        ? "unavailable"
+                        : `${minimumTerrainElevation(selectedTerrainStatus.terrain, edited.building).toFixed(1)} m ground · `}
+                    {selectedTerrainStatus.state === "loaded" && (
+                      <a
+                        href="https://mapterhorn.com/attribution/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline hover:text-slate-600"
+                      >
+                        Mapterhorn z13
+                      </a>
+                    )}
+                  </span>
+                )}
+              </p>
+            )}
 
-          <TagRows
-            rows={rows}
-            onApply={(suggestion) =>
-              onEditTag(selectedId, suggestion.key, suggestion.value, osmTags[suggestion.key])
-            }
-            onEdit={(key, value) => onEditTag(selectedId, key, value, osmTags[key])}
-            onRevert={(key) => edits.revertTag(selectedId, key)}
-            roofDirectionForLook={roofDirectionForLook}
-            laser={laserReading}
-            onApplyLaserRoof={laserAdvice.length > 0 ? applyLaserRoof : undefined}
-            parentId={parentId}
-            onSelectParent={parentId ? () => onSelectEntity(parentId) : undefined}
-            onBeginEditGesture={onBeginEditGesture}
-            onEndEditGesture={onEndEditGesture}
-          />
-          <div className="px-4 py-2">
-            <button
-              type="button"
-              className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={() =>
-                setRounding({
-                  selected: selectedId,
-                  step: String(DEFAULT_HEIGHT_STEP),
-                  error: null,
-                })
+            <TagRows
+              rows={rows}
+              onApply={(suggestion) =>
+                onEditTag(selectedId, suggestion.key, suggestion.value, osmTags[suggestion.key])
               }
-            >
-              Round heights
-            </button>
-          </div>
-          {rounding && rounding.selected === selectedId && (
-            <ValueEditDialog
-              title={
-                selectedIsPart ? "Round heights for this part" : "Round heights for this building"
-              }
-              subtitle="Increment in metres"
-              value={rounding.step}
-              numeric
-              unchanged={false}
-              error={
-                rounding.error ??
-                (Number.isFinite(+rounding.step) && +rounding.step > 0
-                  ? null
-                  : "Enter a positive increment.")
-              }
-              onChange={(step) => setRounding({ ...rounding, step, error: null })}
-              onCancel={() => setRounding(null)}
-              onApply={() => {
-                const error = onRoundHeights(+rounding.step);
-                setRounding(error ? { ...rounding, error } : null);
-              }}
+              onEdit={(key, value) => onEditTag(selectedId, key, value, osmTags[key])}
+              onRevert={(key) => edits.revertTag(selectedId, key)}
+              roofDirectionForLook={roofDirectionForLook}
+              laser={laserReading}
+              onApplyLaserRoof={laserAdvice.length > 0 ? applyLaserRoof : undefined}
+              parentId={parentId}
+              onSelectParent={parentId ? () => onSelectEntity(parentId) : undefined}
+              onBeginEditGesture={onBeginEditGesture}
+              onEndEditGesture={onEndEditGesture}
             />
-          )}
-          <ExternalMapLinks
-            center={boundsCenter(elementBounds(edited.selected))}
-            camera={camera}
-            entityId={selectedId}
-          />
-        </div>
+            <div className="px-4 py-2">
+              <button
+                type="button"
+                className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                onClick={() =>
+                  setRounding({
+                    selected: selectedId,
+                    step: String(DEFAULT_HEIGHT_STEP),
+                    error: null,
+                  })
+                }
+              >
+                Round heights
+              </button>
+            </div>
+            {rounding && rounding.selected === selectedId && (
+              <ValueEditDialog
+                title={
+                  selectedIsPart ? "Round heights for this part" : "Round heights for this building"
+                }
+                subtitle="Increment in metres"
+                value={rounding.step}
+                numeric
+                unchanged={false}
+                error={
+                  rounding.error ??
+                  (Number.isFinite(+rounding.step) && +rounding.step > 0
+                    ? null
+                    : "Enter a positive increment.")
+                }
+                onChange={(step) => setRounding({ ...rounding, step, error: null })}
+                onCancel={() => setRounding(null)}
+                onApply={() => {
+                  const error = onRoundHeights(+rounding.step);
+                  setRounding(error ? { ...rounding, error } : null);
+                }}
+              />
+            )}
+            <ExternalMapLinks
+              center={boundsCenter(elementBounds(edited.selected))}
+              camera={camera}
+              entityId={selectedId}
+            />
+          </div>
+        )}
       </div>
     </aside>
   );
