@@ -16,16 +16,15 @@ import {
 import {
   type ChangesetEntry,
   type ChangesetInput,
-  type ChangesetPlan,
   changesetSize,
   changesetTags,
   toChangesetXml,
 } from "@/lib/osm/changeset";
 import type { Issue, IssueFix } from "@/lib/osm/issues";
 import { canIgnoreIssue, sortIssues } from "@/lib/osm/issues";
-import { COMMENT_MIN_LENGTH, commentIssues, isUsableComment } from "@/lib/osm/validate";
+import { pluralize, suggestComment } from "@/lib/osm/changeset-comment";
+import { changesetTagIssues, changesetTagProblems } from "@/lib/osm/changeset-tags";
 import { buildSubmissionReview } from "@/lib/osm/submission-review";
-import { OsmBuildingLookup } from "@/lib/osm/building-lookup";
 import type { UploadResult } from "@/lib/osm/upload";
 import type { OsmAuth } from "@/lib/osm/use-osm-auth";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -47,83 +46,10 @@ import type { FeatureCollection } from "geojson";
  */
 export const DEFAULT_SOURCE = "Lantmateriet Laserdata, skog";
 
-export function pluralize(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 /** The stale OSM element named by an upload version-conflict response. */
 function versionMismatchEntity(message: string): string | null {
   const match = message.match(/\bversion mismatch\b[\s\S]*?\b(node|way|relation)\s+(\d+)\b/i);
   return match ? `${match[1].toLowerCase()}/${match[2]}` : null;
-}
-
-type AddressTags = Record<string, string>;
-
-/** Street-address lines for the parent buildings touched by modify entries. */
-function modifiedBuildingAddresses(plan: ChangesetPlan, displayed: FeatureCollection): string[] {
-  const lookup = new OsmBuildingLookup(displayed);
-  const buildings = new Map(
-    plan.entries
-      .filter((entry) => entry.action === "modify")
-      .flatMap((entry) => {
-        const selection = lookup.select(entry.ref.split("#")[0]);
-        return selection ? [[selection.building.id, selection.building] as const] : [];
-      }),
-  );
-  const byStreet = new Map<string, Set<string>>();
-  for (const building of buildings.values()) {
-    const properties = building.properties;
-    const ownTags = (properties.tags ?? {}) as AddressTags;
-    const nodeTags = (properties.node_tags ?? {}) as Record<string, AddressTags>;
-    const memberNodeTags = (
-      Array.isArray(properties.member_ways) ? properties.member_ways : []
-    ).flatMap((member) => {
-      if (!member || typeof member !== "object") return [];
-      const tagged = (member as { node_tags?: Record<string, AddressTags> }).node_tags;
-      return tagged ? Object.values(tagged) : [];
-    });
-    for (const tags of [ownTags, ...Object.values(nodeTags), ...memberNodeTags]) {
-      const street = tags["addr:street"]?.trim();
-      if (!street) continue;
-      const numbers = byStreet.get(street) ?? new Set<string>();
-      const houseNumber = tags["addr:housenumber"]?.trim();
-      if (houseNumber) numbers.add(houseNumber);
-      byStreet.set(street, numbers);
-    }
-  }
-  return [...byStreet]
-    .sort(([first], [second]) => first.localeCompare(second))
-    .map(([street, numbers]) => {
-      const ordered = [...numbers].sort((first, second) =>
-        first.localeCompare(second, undefined, { numeric: true }),
-      );
-      return ordered.length > 0 ? `${street} ${ordered.join(", ")}` : street;
-    });
-}
-
-/** A default multiline comment that says where and what changed. */
-function suggestComment(plan: ChangesetPlan, displayed: FeatureCollection): string {
-  const created = plan.entries.filter((entry) => entry.action === "create").length;
-  const modified = plan.entries.filter((entry) => entry.action === "modify").length;
-  const keys = [
-    ...new Set(
-      plan.entries
-        .filter((entry) => entry.action === "modify")
-        .flatMap((entry) => entry.tagChanges.map((change) => change.key)),
-    ),
-  ].sort();
-  const parts: string[] = [];
-  if (created > 0) parts.push(`Add ${pluralize(created, "building part")}`);
-  if (modified > 0) {
-    const tags = keys.slice(0, 3).join(", ");
-    parts.push(
-      keys.length > 0
-        ? `Update ${tags} on ${pluralize(modified, "building")}`
-        : `Update ${pluralize(modified, "building")}`,
-    );
-  }
-  if (parts.length === 0) return "";
-  return [...modifiedBuildingAddresses(plan, displayed), ...parts].join("\n");
 }
 
 function IssueRow({
@@ -402,8 +328,8 @@ export function SubmitDialog({
   const validation = review?.validation ?? null;
   const xml = review?.xml ?? "";
   const issues = useMemo(
-    () => sortIssues([...commentIssues(comment), ...(validation?.issues ?? [])]),
-    [comment, validation],
+    () => sortIssues([...changesetTagIssues({ comment, source }), ...(validation?.issues ?? [])]),
+    [comment, source, validation],
   );
   // Stable, so the memoised element rows below are not rebuilt on every keystroke.
   const navigate = useCallback((entity: string) => onNavigate(entity.split("#")[0]), [onNavigate]);
@@ -442,7 +368,8 @@ export function SubmitDialog({
 
   if (!open || !plan || !validation) return null;
 
-  const commentOk = isUsableComment(comment);
+  const tagProblems = changesetTagProblems({ comment, source });
+  const commentOk = tagProblems.comment === null;
   const changesetXml = toChangesetXml(changesetTags({ comment, source }));
   const errors = issues.filter((found) => found.level === "error");
   const blockingErrors = errors.filter(
@@ -656,9 +583,8 @@ export function SubmitDialog({
                 id="changeset-comment-hint"
                 className={`text-xs ${commentOk ? "text-slate-500" : "font-medium text-rose-700"}`}
               >
-                {commentOk
-                  ? "Every changeset carries this; other mappers read it to understand the edit."
-                  : `Required — at least ${COMMENT_MIN_LENGTH} characters saying what changed.`}
+                {tagProblems.comment ??
+                  "Every changeset carries this; other mappers read it to understand the edit."}
               </p>
               <label
                 htmlFor="changeset-source"
@@ -671,8 +597,19 @@ export function SubmitDialog({
                 value={source}
                 onChange={(event) => setSource(event.target.value)}
                 placeholder="e.g. Lantmateriet Laserdata, skog"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
+                aria-invalid={tagProblems.source !== null}
+                aria-describedby={tagProblems.source ? "changeset-source-hint" : undefined}
+                className={`w-full rounded-lg border px-3 py-2 text-sm text-slate-900 focus:outline-none ${
+                  tagProblems.source
+                    ? "border-rose-400 bg-rose-50 focus:border-rose-500"
+                    : "border-slate-300 focus:border-violet-500"
+                }`}
               />
+              {tagProblems.source && (
+                <p id="changeset-source-hint" className="text-xs font-medium text-rose-700">
+                  {tagProblems.source}
+                </p>
+              )}
             </section>
 
             <section className="space-y-2">

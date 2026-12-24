@@ -18,6 +18,8 @@ test("a written part outside its outline can be explicitly accepted", () => {
 test("ignoring quality findings does not bypass upload prerequisites", () => {
   for (const check of [
     "changeset-comment-missing",
+    "changeset-comment-too-long",
+    "changeset-source-too-long",
     "changeset-empty",
     "changeset-too-large",
     "missing-version",

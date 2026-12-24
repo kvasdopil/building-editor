@@ -2,7 +2,7 @@
 
 Status: Active (2026-08-19)
 
-Normative rules for turning the local pending changes into an OSM changeset, and for the checks that must pass before it is uploaded. Read this before changing `src/lib/osm/changeset.ts`, `src/lib/osm/nodes.ts` or `src/lib/osm/validate.ts`.
+Normative rules for turning the local pending changes into an OSM changeset, and for the checks that must pass before it is uploaded. Read this before changing `src/lib/osm/changeset.ts`, `src/lib/osm/changeset-comment.ts`, `src/lib/osm/changeset-tags.ts`, `src/lib/osm/nodes.ts` or `src/lib/osm/validate.ts`.
 
 Related documents:
 
@@ -19,7 +19,7 @@ a confirmation.
 Trees mode is a second caller of `/api/osm/changeset`: it posts a plan of nothing but nodes, new
 `natural=tree` nodes and trees already in OSM modified at the version read, from its own small
 review. That review skips this document's review and pre-upload checks, which are about ways and
-their geometry. See [trees.md](trees.md#submitting) and
+their geometry, except the [comment and source rule](#review-before-upload). See [trees.md](trees.md#submitting) and
 [ADR 0024](../../adr/0024-trees-are-uploaded-on-their-own.md) and
 [ADR 0025](../../adr/0025-trees-in-osm-can-be-changed.md).
 
@@ -266,6 +266,14 @@ ways of a multipolygon. House numbers on the same street are deduplicated, natur
 combined on one line; each change-summary clause follows on its own line. A mapper's existing text
 is never overwritten when recalculating the review. Newlines are encoded as XML character references
 so the OSM changeset receives them rather than XML attribute normalization turning them into spaces.
+
+The default always fits the 255 characters OSM allows in a changeset tag value. The change summary is
+kept; the addresses are shortened to what is left. House numbers go first: every street shows at most
+the same number of them, as many as fit, and a street with some left out ends in `…`. When the street
+names alone are too long, the first ones that fit are listed, then `… and N more streets`. Only when
+not even a count of streets fits are the addresses left out. The summary itself drops its tag keys if
+they would make it too long. Only the default is shortened, never text the mapper typed.
+
 After a successful upload, the comment state is cleared. The next review therefore generates a fresh
 default from its own plan instead of reusing the description of the previous changeset.
 
@@ -359,6 +367,7 @@ nor contains its claimed destination.
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `changeset-empty`                                                                   | Nothing to upload, including the case where every pending change already matches OSM.                                                                                          |
 | `changeset-comment-missing`                                                         | A changeset needs a comment saying what changed.                                                                                                                               |
+| `changeset-comment-too-long`, `changeset-source-too-long`                           | OSM refuses a changeset tag value over 255 characters.                                                                                                                         |
 | `changeset-too-large`                                                               | Over the API's 10 000 elements per changeset; it has to be split.                                                                                                              |
 | `way-too-many-nodes`                                                                | Over the API's 2 000 nodes per way.                                                                                                                                            |
 | `node-version-unknown`                                                              | A dragged corner's node has no version in the loaded data, so moving it could overwrite a newer edit.                                                                          |
@@ -413,9 +422,13 @@ prevention. Run them with `node --test scripts/lib/tower-roof.test.mjs`.
 
 ## Review before upload
 
-The changeset comment is required: at least a few characters, checked by one rule that both the field
-and the blocking check use, so they cannot disagree. That rule is evaluated **apart from the rest of
-the checks**, because it is the only finding that changes while somebody types: the geometry pass walks
+The changeset comment is required: at least 5 characters and at most 255. The source may be empty and
+has the same maximum. OSM counts characters (Unicode code points, not bytes) after our trim, with each
+line break as one, and applies the limit to every changeset tag; `created_by`, the only other one, is
+fixed and short. One rule in `src/lib/osm/changeset-tags.ts` is used by the field, the blocking check,
+the tree review and `/api/osm/changeset`, so they cannot disagree. The message gives the length and how
+much to cut, and the route answers 400 with it before any request to OSM. That rule is evaluated **apart from the rest of
+the checks**, because its findings are the only ones that change while somebody types: the geometry pass walks
 every part of every touched building through boolean operations, and folding the comment into it made
 each keystroke pay for that — measured at 12 ms per keystroke on a nine-part building, before any
 rendering. A default is offered from the plan itself, but it

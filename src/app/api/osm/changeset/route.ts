@@ -7,6 +7,7 @@ import {
   isChangesetDeletion,
   type ChangesetPlan,
 } from "@/lib/osm/changeset";
+import { changesetTagProblems } from "@/lib/osm/changeset-tags";
 import { isProductionHost, OAUTH_BASE, readSession } from "@/lib/osm/oauth";
 import { UploadError, uploadChangeset } from "@/lib/osm/upload";
 
@@ -40,9 +41,9 @@ export async function POST(request: Request) {
   if (changesetSize(plan) === 0) {
     return NextResponse.json({ error: "The changeset is empty" }, { status: 400 });
   }
-  if (comment.trim().length === 0) {
-    return NextResponse.json({ error: "A changeset needs a comment" }, { status: 400 });
-  }
+  const problems = changesetTagProblems({ comment, source });
+  const problem = problems.comment ?? problems.source;
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   const analytics = {
     target: isProductionHost(new URL(OAUTH_BASE).host) ? "production" : "development",

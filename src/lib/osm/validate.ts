@@ -87,35 +87,6 @@ const PART_TOUCH_METERS = 0.05;
 const COVERAGE_GAP_FRACTION = 0.02;
 const COVERAGE_GAP_M2 = 2;
 
-/**
- * Shortest changeset comment worth having. Long enough that "ok" or a stray
- * keystroke does not pass as a description of what changed.
- */
-export const COMMENT_MIN_LENGTH = 5;
-
-/** The comment rule, shared so the field and the blocking check cannot disagree. */
-export function isUsableComment(comment: string): boolean {
-  return comment.trim().length >= COMMENT_MIN_LENGTH;
-}
-
-/**
- * The comment's own findings, kept apart from `validateChangeset` because they are
- * the only ones that change while somebody types. Folding them in would mean
- * re-running boolean geometry over every part on each keystroke.
- */
-export function commentIssues(comment: string): Issue[] {
-  return isUsableComment(comment)
-    ? []
-    : [
-        issue(
-          "error",
-          "changeset-comment-missing",
-          "A changeset needs a comment saying what changed and where the data came from.",
-          [],
-        ),
-      ];
-}
-
 interface ValidationInput {
   /** Features with the pending edits applied: what an upload would produce. */
   displayed: FeatureCollection;

@@ -221,7 +221,9 @@ the Changes sidebar:
   one for each changeset.
 
 The tree button opens a review of both kinds of tree change: how many of each
-kind, the OSM account, and the changeset's comment and source (prefilled, both editable). Uploading
+kind, the OSM account, and the changeset's comment and source (prefilled, both editable, held to the
+lengths in the [submission spec](osm-submission.md#review-before-upload); a wrong length is explained
+under its field and blocks the upload). Uploading
 sends one changeset through the same `/api/osm/changeset` route and sign-in as buildings
 ([submission spec](osm-submission.md)), on the real OSM after a second, confirming press.
 
