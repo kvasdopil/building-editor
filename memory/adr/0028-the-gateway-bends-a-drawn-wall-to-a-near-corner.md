@@ -14,8 +14,8 @@ Related documents:
 ## Context
 
 An agent reads outlines off a height map, so its walls miss real corners by centimetres. Corners
-within 3 cm of a wall were joined to it. Beyond that nothing joined them, and a thin gap between
-two outlines was uploaded to OSM. The fit score does not show such a gap, and neither does the
+within 3 cm of a wall were joined to it. Beyond that nothing joined them, and a thin gap or
+overlap between two outlines was uploaded to OSM. The fit score does not show it, and neither does the
 3D view.
 
 ## Decision
@@ -23,7 +23,8 @@ two outlines was uploaded to OSM. The fit score does not show such a gap, and ne
 - After a batch is staged, a drawn part's wall runs through a corner of the same building that it
   misses by up to 15 cm, when the two outlines follow each other there.
 - Only drawn walls bend. The building outline and mapped parts never move.
-- A wall that already meets another outline at that place does not bend.
+- A wall that already runs along another outline at that place does not bend. An outline that only
+  crosses it does not hold it back.
 - Parts raised by `min_height` or `building:min_level` are left out on both sides.
 
 ## Why

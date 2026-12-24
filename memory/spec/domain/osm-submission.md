@@ -121,9 +121,10 @@ neighbouring outline unchanged.
 Before that, the gateway runs a drawn part's wall through any corner of the same building it
 misses by up to 15 cm, when the two outlines follow each other there
 ([ADR 0028](../../adr/0028-the-gateway-bends-a-drawn-wall-to-a-near-corner.md)). Only the drawn
-wall bends: the building outline and mapped parts stay as they are. A wall that already meets
-another outline at that place stays too, since bending it would open a gap on its other side. A
-part raised by `min_height` or `building:min_level` neither bends nor is met.
+wall bends: the building outline and mapped parts stay as they are. A wall that already runs
+along another outline at that place stays too, since bending it would open a gap on its other side.
+An outline that only crosses the wall, as a part overlapping it by a few centimetres does, does not
+hold it back. A part raised by `min_height` or `building:min_level` neither bends nor is met.
 
 These near misses are left as drawn: a part's own corner beside a straight wall that cannot bend,
 such as the OSM outline; two corners close to each other; and walls of different buildings.

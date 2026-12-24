@@ -454,7 +454,7 @@ function wallIsShared(
  * Coordinates read off a height map miss a real corner by centimetres. Past the
  * node-reuse distance nothing joins them, and the gap between two outlines reaches OSM.
  * Only a drawn wall bends, only where the two outlines run along each other, and never
- * where it already meets another outline, since that would open a gap on its other side.
+ * where it already runs along another outline, since that would open a gap on its other side.
  * A raised part keeps its own outline: it hangs over the walls instead of sharing them.
  */
 function closeNearMisses(
