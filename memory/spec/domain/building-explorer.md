@@ -452,6 +452,11 @@ discard action for that entity alone, behind the same confirmation dialog: it dr
 override on the entity plus its footprint override, and for a part drawn in this session — which
 exists only as a pending change — it deletes the part itself, tag overrides included.
 
+The list stays usable with thousands of changes: only the entities near the visible part, and those at
+both ends, are built, and the rest is empty space of about their height. So the browser's own find in
+page reaches only the entities that are built. The ends are always there so that the keyboard can enter
+the list from either, and each entity carries its place among all of them for a screen reader.
+
 Every row can also be changed or dropped on its own, without leaving the panel:
 
 - **Edit** opens the same value dialog the inspector uses — one shared component, so the two cannot

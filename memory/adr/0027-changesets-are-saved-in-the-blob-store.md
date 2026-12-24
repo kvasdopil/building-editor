@@ -27,7 +27,8 @@ app had no database and no accounts of its own: only OSM sign-in and a private B
 - The owner is the signed-in OSM account, asked of OSM on every request.
 - An `index.json` per account lists the changesets. Each save writes its content under a new key,
   then replaces the index on the condition that it is still the version that was read (`ifMatch`),
-  then deletes the old content. Reads go past Blob's cache.
+  then deletes the old content. Reads go past Blob's cache, and ask for the document uncompressed:
+  the tag of a compressed answer is a weak one, which a conditional write never matches.
 - Unlike the tile cache in the same store, nothing expires, and a failed read or write is an error
   rather than a miss.
 - One changeset holds buildings and trees, though they are uploaded separately. An upload rewrites

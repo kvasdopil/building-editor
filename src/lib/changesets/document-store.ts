@@ -34,9 +34,17 @@ export function blobDocumentStore(client: DocumentBlobClient = { get, put, del }
   const pathname = (key: string) => `${BLOB_PREFIX}/${key}`;
   const read: DocumentStore["read"] = async (key) => {
     // Past the CDN, which may answer with an overwritten blob for a minute.
-    const result = await client.get(pathname(key), { access: "private", useCache: false });
+    const result = await client.get(pathname(key), {
+      access: "private",
+      useCache: false,
+      headers: { "accept-encoding": "identity" },
+    });
     if (!result || result.statusCode !== 200) return null;
-    return { text: await new Response(result.stream).text(), etag: result.blob.etag };
+    // A compressed answer, sent once a document passes about 1 KB, has a weak
+    // tag (`W/"…"`), and a conditional write never matches one. So none is asked
+    // for, and the mark is dropped if the tag comes with it all the same.
+    const etag = result.blob.etag.replace(/^W\//, "");
+    return { text: await new Response(result.stream).text(), etag };
   };
   return {
     read,

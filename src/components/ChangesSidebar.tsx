@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { FiArrowRight, FiEdit2, FiTrash2, FiX, FiXCircle } from "react-icons/fi";
 import type { EditMap } from "@/lib/edits";
 import type { CreatedPartMap, GeometryEditMap } from "@/lib/geometry-edits";
@@ -13,6 +13,7 @@ import {
   type SavedChangesetsProps,
 } from "./SavedChangesets";
 import { ValueEditDialog } from "./ValueEditDialog";
+import { WhenNear } from "./WhenNear";
 
 interface ChangeEntry {
   entity: string;
@@ -53,6 +54,9 @@ function treeEntries(trees: PendingTreeChanges): ChangeEntry[] {
     })),
   );
 }
+
+/** `localeCompare` sets this up again on every call, which thousands of rows add up. */
+const { compare: compareText } = new Intl.Collator();
 
 function changeEntries(
   edits: EditMap,
@@ -122,9 +126,22 @@ function changeEntries(
     merged.set(key, { ...entry, original: previous ? previous.original : entry.original });
   }
   return [...merged.values()].sort(
-    (a, b) => a.entity.localeCompare(b.entity) || a.property.localeCompare(b.property),
+    (a, b) => compareText(a.entity, b.entity) || compareText(a.property, b.property),
   );
 }
+
+/** Entities built together as the list scrolls. A few screens of rows, never thousands. */
+const BLOCK_ENTITIES = 15;
+
+function inBlocks(groups: ChangeGroup[]): ChangeGroup[][] {
+  return Array.from({ length: Math.ceil(groups.length / BLOCK_ENTITIES) }, (_, index) =>
+    groups.slice(index * BLOCK_ENTITIES, (index + 1) * BLOCK_ENTITIES),
+  );
+}
+
+/** About how tall a block's entities are, in the row heights the styles below give. */
+const estimatedHeight = (block: ChangeGroup[]) =>
+  block.reduce((height, { changes }) => height + 26 + 29 * changes.length, 0);
 
 function groupChanges(entries: ChangeEntry[]): ChangeGroup[] {
   const groups = new Map<string, ChangeGroup["changes"]>();
@@ -234,6 +251,8 @@ export function ChangesSidebar({
     [buildingEntries, trees.pending],
   );
   const groups = useMemo(() => groupChanges(entries), [entries]);
+  const blocks = useMemo(() => inBlocks(groups), [groups]);
+  const listRef = useRef<HTMLDivElement>(null);
   const entityCount = groups.length;
   const treeIds = useMemo(() => new Set(trees.pending.edits.map(({ id }) => id)), [trees.pending]);
   /** The changed trees whose node is loaded, which are the ones the map can go to. */
@@ -261,6 +280,193 @@ export function ChangesSidebar({
   );
 
   if (!open) return null;
+
+  const renderGroup = (group: ChangeGroup, place: number) => {
+    const selected = group.entity === selectedId;
+    const revertBlocked = geometryRevertReason(group.entity);
+    return (
+      <li
+        key={group.entity}
+        aria-posinset={place}
+        aria-setsize={entityCount}
+        className={`border-b border-slate-200 ${
+          selected ? "border-l-4 border-l-violet-700 bg-violet-50" : ""
+        }`}
+      >
+        <div
+          className={`flex items-stretch border-b ${
+            selected ? "border-violet-300 bg-violet-200" : "border-slate-200 bg-slate-50"
+          }`}
+        >
+          <a
+            href={`#${group.entity}`}
+            title={
+              treeIds.has(group.entity) && !loadedTreeIds.has(group.entity)
+                ? "Not loaded: move the map to this tree to see or change it"
+                : undefined
+            }
+            onClick={(event) => {
+              // A tree is a node, which the hash resolver does not open:
+              // its link never leaves the page, and goes nowhere while
+              // the node is not loaded.
+              if (treeIds.has(group.entity)) {
+                event.preventDefault();
+                if (!loadedTreeIds.has(group.entity)) return;
+                onClose();
+                trees.onNavigate(group.entity);
+                return;
+              }
+              if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              onClose();
+              // Real OSM ids follow their ordinary hash link. A newly
+              // drawn part has no upstream id for the hash resolver, so
+              // select that local entity directly as well.
+              if (group.entity in createdParts) {
+                event.preventDefault();
+                onNavigate(group.entity);
+              }
+            }}
+            aria-current={selected ? "location" : undefined}
+            className="group flex min-w-0 flex-1 items-center gap-1.5 px-4 py-1 text-[11px] transition-colors hover:bg-violet-50"
+          >
+            <span
+              className={`truncate font-mono font-medium decoration-violet-300 underline-offset-2 group-hover:text-violet-900 group-hover:underline ${
+                selected ? "text-violet-950" : "text-violet-700"
+              }`}
+            >
+              {group.entity}
+            </span>
+            <span className="shrink-0 text-slate-400" aria-hidden>
+              ·
+            </span>
+            <span className="shrink-0 text-slate-500">
+              {group.changes.length} {group.changes.length === 1 ? "change" : "changes"}
+            </span>
+            {selected && (
+              <span className="rounded bg-violet-700 px-1 py-px text-[10px] font-semibold tracking-wide text-white uppercase">
+                Selected
+              </span>
+            )}
+            <FiArrowRight
+              className="ml-auto h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-violet-700"
+              aria-hidden
+            />
+          </a>
+          <button
+            type="button"
+            onClick={() => setConfirmTarget({ entity: group.entity })}
+            disabled={revertBlocked !== null}
+            aria-label={`${entityAction(group.entity, createdParts)} ${group.entity}`}
+            title={revertBlocked ?? `${entityAction(group.entity, createdParts)} ${group.entity}`}
+            className={`border-l px-2 text-slate-400 transition-colors enabled:hover:bg-rose-50 enabled:hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 ${
+              selected ? "border-violet-300" : "border-slate-200"
+            }`}
+          >
+            <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+        {revertBlocked && <p className="px-4 py-1.5 text-[11px] text-slate-500">{revertBlocked}</p>}
+        <table className="w-full table-fixed text-xs">
+          <tbody>
+            {group.changes.map((change) => (
+              <tr
+                key={change.property}
+                className="group border-b border-slate-100 align-top last:border-0"
+              >
+                <th
+                  scope="row"
+                  className="w-2/5 px-4 py-1.5 text-left font-medium break-words text-slate-500"
+                  title={change.property}
+                >
+                  {change.property}
+                </th>
+                <td className="px-4 py-1.5 break-words text-slate-900">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    {!change.originalUnknown && (
+                      <>
+                        <Value value={change.original} muted />
+                        <span className="text-slate-400" aria-hidden>
+                          →
+                        </span>
+                      </>
+                    )}
+                    <span
+                      className="rounded bg-amber-100 px-1 font-semibold text-amber-900"
+                      title={
+                        change.originalUnknown
+                          ? "Pending — the tree is not loaded, so what OSM has is not known"
+                          : `Pending — OSM has ${change.original ?? "no value"}`
+                      }
+                    >
+                      {change.pending === "" ? (
+                        <span className="italic">not set</span>
+                      ) : (
+                        change.pending
+                      )}
+                    </span>
+                    {change.editable && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing({
+                            entity: group.entity,
+                            property: change.property,
+                            value: change.pending,
+                            original: change.pending,
+                          })
+                        }
+                        aria-label={`Edit ${change.property}`}
+                        title={`Edit ${change.property}`}
+                        className="text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-violet-700 focus:opacity-100"
+                      >
+                        <FiEdit2 className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        change.locked !== null ||
+                        (change.property === "geometry" && revertBlocked !== null)
+                      }
+                      onClick={() =>
+                        treeIds.has(group.entity)
+                          ? trees.onRemoveTag(group.entity, change.property)
+                          : onRemoveProperty(group.entity, change.property)
+                      }
+                      aria-label={`Remove ${change.property} from the changeset`}
+                      title={
+                        change.property === "geometry" && revertBlocked
+                          ? revertBlocked
+                          : change.locked
+                            ? `Cannot be removed on its own — it is ${change.locked}. Use the entity action instead.`
+                            : change.original === undefined
+                              ? `Drop ${change.property} from the changeset`
+                              : `Revert to ${change.original}`
+                      }
+                      className={
+                        change.locked !== null
+                          ? "cursor-not-allowed text-slate-200"
+                          : "text-slate-400 transition-colors hover:text-rose-600"
+                      }
+                    >
+                      <FiXCircle className="h-4 w-4" aria-hidden />
+                    </button>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </li>
+    );
+  };
 
   return (
     <aside
@@ -308,7 +514,7 @@ export function ChangesSidebar({
 
       <SavedChangesets {...saved} question={savedQuestion} onAsk={setSavedQuestion} />
 
-      <div className="flex-1 overflow-y-auto">
+      <div ref={listRef} className="flex-1 overflow-y-auto">
         {groups.length === 0 && newTreeCount === 0 && (
           <p className="px-4 py-1.5 text-[11px] text-slate-500">Nothing is pending.</p>
         )}
@@ -355,194 +561,21 @@ export function ChangesSidebar({
             </table>
           </section>
         )}
-        {groups.map((group) => {
-          const selected = group.entity === selectedId;
-          const revertBlocked = geometryRevertReason(group.entity);
-          return (
-            <section
-              key={group.entity}
-              className={`border-b border-slate-200 last:border-0 ${
-                selected ? "border-l-4 border-l-violet-700 bg-violet-50" : ""
-              }`}
-            >
-              <div
-                className={`flex items-stretch border-b ${
-                  selected ? "border-violet-300 bg-violet-200" : "border-slate-200 bg-slate-50"
-                }`}
-              >
-                <a
-                  href={`#${group.entity}`}
-                  title={
-                    treeIds.has(group.entity) && !loadedTreeIds.has(group.entity)
-                      ? "Not loaded: move the map to this tree to see or change it"
-                      : undefined
-                  }
-                  onClick={(event) => {
-                    // A tree is a node, which the hash resolver does not open:
-                    // its link never leaves the page, and goes nowhere while
-                    // the node is not loaded.
-                    if (treeIds.has(group.entity)) {
-                      event.preventDefault();
-                      if (!loadedTreeIds.has(group.entity)) return;
-                      onClose();
-                      trees.onNavigate(group.entity);
-                      return;
-                    }
-                    if (
-                      event.button !== 0 ||
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey
-                    )
-                      return;
-                    onClose();
-                    // Real OSM ids follow their ordinary hash link. A newly
-                    // drawn part has no upstream id for the hash resolver, so
-                    // select that local entity directly as well.
-                    if (group.entity in createdParts) {
-                      event.preventDefault();
-                      onNavigate(group.entity);
-                    }
-                  }}
-                  aria-current={selected ? "location" : undefined}
-                  className="group flex min-w-0 flex-1 items-center gap-1.5 px-4 py-1 text-[11px] transition-colors hover:bg-violet-50"
-                >
-                  <span
-                    className={`truncate font-mono font-medium decoration-violet-300 underline-offset-2 group-hover:text-violet-900 group-hover:underline ${
-                      selected ? "text-violet-950" : "text-violet-700"
-                    }`}
-                  >
-                    {group.entity}
-                  </span>
-                  <span className="shrink-0 text-slate-400" aria-hidden>
-                    ·
-                  </span>
-                  <span className="shrink-0 text-slate-500">
-                    {group.changes.length} {group.changes.length === 1 ? "change" : "changes"}
-                  </span>
-                  {selected && (
-                    <span className="rounded bg-violet-700 px-1 py-px text-[10px] font-semibold tracking-wide text-white uppercase">
-                      Selected
-                    </span>
-                  )}
-                  <FiArrowRight
-                    className="ml-auto h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-violet-700"
-                    aria-hidden
-                  />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setConfirmTarget({ entity: group.entity })}
-                  disabled={revertBlocked !== null}
-                  aria-label={`${entityAction(group.entity, createdParts)} ${group.entity}`}
-                  title={
-                    revertBlocked ?? `${entityAction(group.entity, createdParts)} ${group.entity}`
-                  }
-                  className={`border-l px-2 text-slate-400 transition-colors enabled:hover:bg-rose-50 enabled:hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 ${
-                    selected ? "border-violet-300" : "border-slate-200"
-                  }`}
-                >
-                  <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
-                </button>
-              </div>
-              {revertBlocked && (
-                <p className="px-4 py-1.5 text-[11px] text-slate-500">{revertBlocked}</p>
-              )}
-              <table className="w-full table-fixed text-xs">
-                <tbody>
-                  {group.changes.map((change) => (
-                    <tr
-                      key={change.property}
-                      className="group border-b border-slate-100 align-top last:border-0"
-                    >
-                      <th
-                        scope="row"
-                        className="w-2/5 px-4 py-1.5 text-left font-medium break-words text-slate-500"
-                        title={change.property}
-                      >
-                        {change.property}
-                      </th>
-                      <td className="px-4 py-1.5 break-words text-slate-900">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          {!change.originalUnknown && (
-                            <>
-                              <Value value={change.original} muted />
-                              <span className="text-slate-400" aria-hidden>
-                                →
-                              </span>
-                            </>
-                          )}
-                          <span
-                            className="rounded bg-amber-100 px-1 font-semibold text-amber-900"
-                            title={
-                              change.originalUnknown
-                                ? "Pending — the tree is not loaded, so what OSM has is not known"
-                                : `Pending — OSM has ${change.original ?? "no value"}`
-                            }
-                          >
-                            {change.pending === "" ? (
-                              <span className="italic">not set</span>
-                            ) : (
-                              change.pending
-                            )}
-                          </span>
-                          {change.editable && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditing({
-                                  entity: group.entity,
-                                  property: change.property,
-                                  value: change.pending,
-                                  original: change.pending,
-                                })
-                              }
-                              aria-label={`Edit ${change.property}`}
-                              title={`Edit ${change.property}`}
-                              className="text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-violet-700 focus:opacity-100"
-                            >
-                              <FiEdit2 className="h-3.5 w-3.5" aria-hidden />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={
-                              change.locked !== null ||
-                              (change.property === "geometry" && revertBlocked !== null)
-                            }
-                            onClick={() =>
-                              treeIds.has(group.entity)
-                                ? trees.onRemoveTag(group.entity, change.property)
-                                : onRemoveProperty(group.entity, change.property)
-                            }
-                            aria-label={`Remove ${change.property} from the changeset`}
-                            title={
-                              change.property === "geometry" && revertBlocked
-                                ? revertBlocked
-                                : change.locked
-                                  ? `Cannot be removed on its own — it is ${change.locked}. Use the entity action instead.`
-                                  : change.original === undefined
-                                    ? `Drop ${change.property} from the changeset`
-                                    : `Revert to ${change.original}`
-                            }
-                            className={
-                              change.locked !== null
-                                ? "cursor-not-allowed text-slate-200"
-                                : "text-slate-400 transition-colors hover:text-rose-600"
-                            }
-                          >
-                            <FiXCircle className="h-4 w-4" aria-hidden />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          );
-        })}
+        {/* Each entity says its place among all of them, since not all are built. */}
+        {blocks.map((block, index) => (
+          // By place, not by entity: a discarded entity moves the rest up one.
+          <WhenNear
+            key={index}
+            scroller={listRef}
+            estimatedHeight={estimatedHeight(block)}
+            contents={block.map(({ entity, changes }) => `${entity} ${changes.length}`).join()}
+            always={index === 0 || index === blocks.length - 1}
+          >
+            {() =>
+              block.map((group, place) => renderGroup(group, index * BLOCK_ENTITIES + place + 1))
+            }
+          </WhenNear>
+        ))}
       </div>
 
       <footer className="flex flex-col gap-1.5 border-t border-slate-200 bg-slate-50 px-3 py-2">
