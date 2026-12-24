@@ -89,3 +89,6 @@ Related documents:
   Why pending changes saved without submitting are documents in the private Blob store, owned by the
   OSM account and replaced only at the revision read. Read before changing how or where they are
   stored, or adding a database.
+- [0028 - The gateway bends a drawn wall to a corner it narrowly misses](0028-the-gateway-bends-a-drawn-wall-to-a-near-corner.md):
+  Why the gateway may add a corner up to 15 cm off a wall the caller drew, why outlines and mapped
+  parts never move for it, and which near misses stay. Read before changing how drawn corners join.

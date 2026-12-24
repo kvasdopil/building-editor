@@ -1,11 +1,12 @@
 import { MAX_BUILDINGS } from "./gateway-limits";
 import { addPartToBuilding } from "./add-part";
 import type { FeatureCollection, Polygon } from "geojson";
-import { tagsOf, type BuildingElement, type BuildingWithParts } from "./buildings";
+import { tagsOf, type BuildingElement, type BuildingWithParts, type LngLat } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToBuilding } from "./edits";
 import {
   boundsOverlap,
+  closestPointOnSegment,
   elementBounds,
   padBounds,
   closeRing,
@@ -29,6 +30,7 @@ import {
   planAddPartGeometry,
   planSliceGeometry,
 } from "./geometry-transaction";
+import { metersBetween } from "./osm/precision";
 import { mergeTags } from "./osm/changeset";
 import { hasWritableMembers } from "./osm/member-way";
 import { NODE_REUSE_METERS } from "./osm/nodes";
@@ -410,13 +412,37 @@ function cornersAlongWalls(
 /** How far a drawn part's wall may miss a corner of its own building and still be meant to meet it. */
 const NEAR_MISS_METERS = 0.15;
 
+function isRaised(part: BuildingElement) {
+  const tags = tagsOf(part.properties);
+  return [tags.min_height, tags["building:min_level"]].some(
+    (value) => (parseMeters(value) ?? 0) > 0,
+  );
+}
+
+/** Whether the wall nearest to a point already follows one of the other outlines there. */
+function wallIsShared(
+  point: LngLat,
+  walls: ReturnType<typeof boundary>,
+  others: ReturnType<typeof boundary>,
+) {
+  const [nearest] = walls
+    .map(({ start, end }) => closestPointOnSegment(point, start, end).closest)
+    .sort((a, b) => metersBetween(point, a) - metersBetween(point, b));
+  return others.some(
+    ({ start, end }) =>
+      metersBetween(nearest, closestPointOnSegment(nearest, start, end).closest) <=
+      NODE_REUSE_METERS,
+  );
+}
+
 /**
  * Run a drawn part's wall through the corners of its building that it narrowly misses.
  *
  * Coordinates read off a height map miss a real corner by centimetres. Past the
- * node-reuse distance nothing joins them, and a sliver between two parts reaches OSM.
- * Only a drawn wall bends, and only where the two outlines run along each other. A
- * raised part keeps its own outline: it hangs over the walls instead of sharing them.
+ * node-reuse distance nothing joins them, and the gap between two outlines reaches OSM.
+ * Only a drawn wall bends, only where the two outlines run along each other, and never
+ * where it already meets another outline, since that would open a gap on its other side.
+ * A raised part keeps its own outline: it hangs over the walls instead of sharing them.
  */
 function closeNearMisses(
   features: FeatureCollection,
@@ -430,18 +456,20 @@ function closeNearMisses(
   const createdParts = { ...state.createdParts };
   for (const id of buildings) {
     const { building, parts } = applyEditsToBuilding(gatewayTarget(lookup, id), state.edits);
-    const grounded = parts.filter(
-      (part) => !((parseMeters(tagsOf(part.properties).min_height) ?? 0) > 0),
-    );
     // The outline comes first: of two corners this close together, OSM's is the one to meet.
-    const group = [building, ...grounded];
-    for (const host of grounded) {
+    const group = [building, ...parts.filter((part) => !isRaised(part))].map((element) => ({
+      id: element.id,
+      edges: boundary(element),
+    }));
+    for (const host of group) {
       const drawn = createdParts[host.id];
       if (!drawn) continue;
-      const walls = boundary(host);
-      const points = group
-        .filter((other) => other !== host && (changed.has(host.id) || changed.has(other.id)))
-        .flatMap((other) => cornersAlongWalls(boundary(other), walls, NEAR_MISS_METERS));
+      const others = group.filter((other) => other !== host);
+      const otherEdges = others.flatMap((other) => other.edges);
+      const points = others
+        .filter((other) => changed.has(host.id) || changed.has(other.id))
+        .flatMap((other) => cornersAlongWalls(other.edges, host.edges, NEAR_MISS_METERS))
+        .filter((point) => !wallIsShared(point, host.edges, otherEdges));
       const geometry = weldVerticesIntoGeometries({
         candidates: { [host.id]: drawn.geometry },
         points,

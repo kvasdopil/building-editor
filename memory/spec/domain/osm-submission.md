@@ -119,11 +119,14 @@ incident edge follows the neighbouring wall. An isolated point touching that wal
 neighbouring outline unchanged.
 
 Before that, the gateway runs a drawn part's wall through any corner of the same building it
-misses by up to 15 cm, when the two outlines follow each other there. Left past the 3 cm reuse
-distance, nothing joins them and the sliver between two parts reaches OSM. Only the drawn wall
-bends: the building outline and mapped parts stay as they are. A part with a `min_height` above
-zero neither bends nor is met, since it hangs over the walls instead of sharing them. Two corners
-that lie close to each other, and near misses between different buildings, are left as drawn.
+misses by up to 15 cm, when the two outlines follow each other there
+([ADR 0028](../../adr/0028-the-gateway-bends-a-drawn-wall-to-a-near-corner.md)). Only the drawn
+wall bends: the building outline and mapped parts stay as they are. A wall that already meets
+another outline at that place stays too, since bending it would open a gap on its other side. A
+part raised by `min_height` or `building:min_level` neither bends nor is met.
+
+These near misses are left as drawn: a part's own corner beside a straight wall that cannot bend,
+such as the OSM outline; two corners close to each other; and walls of different buildings.
 
 The changeset pass stays as the backstop, and it is narrower in one way that matters: it can only
 insert into ways it loaded from OSM, so a part drawn in this session is out of its reach. The local

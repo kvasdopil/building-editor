@@ -452,7 +452,41 @@ test("a drawn wall that narrowly misses a corner of its building runs through it
   assert.ok(meets(state));
   assert.equal(outline(state), undefined, "the OSM outline does not bend");
   assert.ok(!meets(draw({ height: "9", min_height: "4" })), "a raised part keeps its outline");
+  assert.ok(!meets(draw({ height: "9", "building:min_level": "2" })), "raised by level too");
   assert.ok(!meets(draw({ height: "9" }, 0.000004)), "a wall set back further stays put");
+});
+
+test("two drawn parts close the gap between them without leaving a wall they already share", () => {
+  const drawParts = (...outlines) =>
+    planGatewayBatch(features, empty, 1, [
+      {
+        building: "way/12",
+        operations: outlines.map((geometry) => ({ action: "create_part", geometry })),
+      },
+    ]).state;
+  const cornersOf = (state, id) =>
+    state.createdParts[id].geometry.coordinates[0].map((point) => point.join());
+  // The right part stops 11 cm short of the left one's wall.
+  const state = drawParts(
+    rectangle(0, 0, 0.0005, 0.001),
+    rectangle(0.000501, 0.0003, 0.001, 0.0006),
+  );
+  const left = cornersOf(state, "way/-1");
+  assert.ok(left.includes("0.000501,0.0003") && left.includes("0.000501,0.0006"));
+
+  // A smaller part 11 cm inside the left one must not pull it off the right one's wall.
+  const shared = drawParts(
+    rectangle(0, 0, 0.0005, 0.001),
+    rectangle(0.0005, 0, 0.001, 0.001),
+    rectangle(0.0002, 0.0003, 0.000499, 0.0006),
+  );
+  const wall = (id) =>
+    [...new Set(cornersOf(shared, id))]
+      .filter((point) => point.startsWith("0.0005,"))
+      .sort((a, b) => a.localeCompare(b));
+  assert.deepEqual(wall("way/-1"), ["0.0005,0", "0.0005,0.001"]);
+  assert.deepEqual(wall("way/-2"), wall("way/-1"));
+  assert.ok(!cornersOf(shared, "way/-1").some((point) => point.startsWith("0.000499,")));
 });
 
 test("inserting an offset corner shares the new coordinate between both sides of a wall", () => {
