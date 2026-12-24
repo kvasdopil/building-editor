@@ -1,11 +1,12 @@
 import { MAX_BUILDINGS } from "./gateway-limits";
 import { addPartToBuilding } from "./add-part";
 import type { FeatureCollection, Polygon } from "geojson";
-import { tagsOf, type BuildingElement, type BuildingWithParts } from "./buildings";
+import { tagsOf, type BuildingElement, type BuildingWithParts, type LngLat } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
 import { applyEditsToBuilding } from "./edits";
 import {
   boundsOverlap,
+  closestPointOnSegment,
   elementBounds,
   padBounds,
   closeRing,
@@ -29,7 +30,9 @@ import {
   planAddPartGeometry,
   planSliceGeometry,
 } from "./geometry-transaction";
+import { metersBetween } from "./osm/precision";
 import { mergeTags } from "./osm/changeset";
+import { hasWritableMembers } from "./osm/member-way";
 import { NODE_REUSE_METERS } from "./osm/nodes";
 import { normalizeOsmTags, parseMeters } from "./osm/parse";
 import { roundToOsmGrid } from "./osm/precision";
@@ -43,6 +46,7 @@ import {
   exteriorPath,
   metricFrame,
   reshapeOutline,
+  validFootprint,
   type OutlineChange,
 } from "./gateway-geometry";
 import { OsmBuildingLookup } from "./osm/building-lookup";
@@ -378,18 +382,125 @@ function isPartOperation(op: GatewayOperation): op is PartOperation {
   return ["create_part", "replace_outline", "remove_part", "set_tags"].includes(op.action);
 }
 
-/** Join a new part junction to a neighbouring way only along a common wall.
- * Relation member ownership is resolved by the changeset planner. */
+/** Drawn parts whose outline this batch changed. */
+function reshapedParts(before: MaterializedEditState, state: MaterializedEditState) {
+  return new Set(
+    Object.keys(state.createdParts).filter(
+      (id) => state.createdParts[id].geometry !== before.createdParts[id]?.geometry,
+    ),
+  );
+}
+
+/** Corners on one of the walls, with an incident edge that follows that wall. */
+function cornersAlongWalls(
+  corners: ReturnType<typeof boundary>,
+  walls: ReturnType<typeof boundary>,
+  tolerance: number,
+) {
+  return corners
+    .filter(({ start, end, vertices, index }) => {
+      const prior = vertices[(index + vertices.length - 1) % vertices.length];
+      return walls.some(
+        ({ start: a, end: b }) =>
+          positionOnSegment(start, a, b, tolerance) !== null &&
+          continuesAlongWall(start, [prior, end], a, b, tolerance),
+      );
+    })
+    .map((corner) => corner.start);
+}
+
+/** How far a drawn part's wall may miss a corner of its own building and still be meant to meet it. */
+const NEAR_MISS_METERS = 0.15;
+
+function isRaised(part: BuildingElement) {
+  const tags = tagsOf(part.properties);
+  return [tags.min_height, tags["building:min_level"]].some(
+    (value) => (parseMeters(value) ?? 0) > 0,
+  );
+}
+
+/**
+ * Whether the wall nearest to a point already follows one of the other outlines there.
+ * An edge that only crosses the wall does not count: a part that overlaps it slightly has one.
+ */
+function wallIsShared(
+  point: LngLat,
+  walls: ReturnType<typeof boundary>,
+  others: ReturnType<typeof boundary>,
+) {
+  const [wall] = walls
+    .map(({ start, end }) => ({ start, end, ...closestPointOnSegment(point, start, end) }))
+    .sort((a, b) => metersBetween(point, a.closest) - metersBetween(point, b.closest));
+  const alongWall = [wall.start, wall.end].map((end): LngLat => {
+    const share = Math.min(1, NEAR_MISS_METERS / metersBetween(wall.closest, end));
+    return [
+      wall.closest[0] + (end[0] - wall.closest[0]) * share,
+      wall.closest[1] + (end[1] - wall.closest[1]) * share,
+    ];
+  });
+  return others.some(({ start, end }) => {
+    const meets = (at: LngLat) =>
+      metersBetween(at, closestPointOnSegment(at, start, end).closest) <= NODE_REUSE_METERS;
+    return (
+      meets(wall.closest) &&
+      alongWall.some((at) => metersBetween(at, wall.closest) > NODE_REUSE_METERS && meets(at))
+    );
+  });
+}
+
+/**
+ * Run a drawn part's wall through the corners of its building that it narrowly misses.
+ *
+ * Coordinates read off a height map miss a real corner by centimetres. Past the
+ * node-reuse distance nothing joins them, and the gap between two outlines reaches OSM.
+ * Only a drawn wall bends, only where the two outlines run along each other, and never
+ * where it already runs along another outline, since that would open a gap on its other side.
+ * A raised part keeps its own outline: it hangs over the walls instead of sharing them.
+ */
+function closeNearMisses(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  state: MaterializedEditState,
+  buildings: string[],
+) {
+  const changed = reshapedParts(before, state);
+  if (!changed.size) return state;
+  const lookup = gatewayLookup(features, state);
+  const createdParts = { ...state.createdParts };
+  for (const id of buildings) {
+    const { building, parts } = applyEditsToBuilding(gatewayTarget(lookup, id), state.edits);
+    // The outline comes first: of two corners this close together, OSM's is the one to meet.
+    const group = [building, ...parts.filter((part) => !isRaised(part))].map((element) => ({
+      id: element.id,
+      edges: boundary(element),
+    }));
+    for (const host of group) {
+      const drawn = createdParts[host.id];
+      if (!drawn) continue;
+      const others = group.filter((other) => other !== host);
+      const otherEdges = others.flatMap((other) => other.edges);
+      const points = others
+        .filter((other) => changed.has(host.id) || changed.has(other.id))
+        .flatMap((other) => cornersAlongWalls(other.edges, host.edges, NEAR_MISS_METERS))
+        .filter((point) => !wallIsShared(point, host.edges, otherEdges));
+      const geometry = weldVerticesIntoGeometries({
+        candidates: { [host.id]: drawn.geometry },
+        points,
+        tolerance: NEAR_MISS_METERS,
+      })[host.id];
+      if (geometry && validFootprint(geometry)) createdParts[host.id] = { ...drawn, geometry };
+    }
+  }
+  return { ...state, createdParts };
+}
+
+/** Join a new part junction to a neighbouring outline only along a common wall. */
 function shareJunctions(
   features: FeatureCollection,
   before: MaterializedEditState,
   state: MaterializedEditState,
 ) {
-  const changed = new Set(
-    Object.keys(state.createdParts).filter(
-      (id) => state.createdParts[id].geometry !== before.createdParts[id]?.geometry,
-    ),
-  );
+  const changed = reshapedParts(before, state);
   if (!changed.size) return state;
   const applied = applyGeometryEdits(features, state.geometryEdits, state.createdParts);
   const lookup = new OsmBuildingLookup(applied);
@@ -412,22 +523,14 @@ function shareJunctions(
     createdParts: { ...state.createdParts },
   };
   for (const host of [...lookup.buildings, ...lookup.parts]) {
-    if (host.properties.osm_type !== "way") continue;
+    // An outline edit on a relation whose rings cannot be written would block the upload.
+    if (host.properties.osm_type !== "way" && !hasWritableMembers(host.properties)) continue;
     const box = elementBounds(host);
     const nearby = sources.filter((s) => s.id !== host.id && boundsOverlap(s.box, box));
     if (!nearby.length) continue;
     const walls = boundary(host);
     const points = nearby.flatMap(({ corners }) =>
-      corners
-        .filter(({ start, end, vertices, index }) => {
-          const prior = vertices[(index + vertices.length - 1) % vertices.length];
-          return walls.some(
-            ({ start: a, end: b }) =>
-              positionOnSegment(start, a, b, NODE_REUSE_METERS) !== null &&
-              continuesAlongWall(start, [prior, end], a, b, NODE_REUSE_METERS),
-          );
-        })
-        .map((c) => c.start),
+      cornersAlongWalls(corners, walls, NODE_REUSE_METERS),
     );
     if (points.length)
       applyWelds(
@@ -654,6 +757,8 @@ export function planGatewayBatch(
       refs: Object.fromEntries([...refs].filter(([, id]) => state.createdParts[id])),
     });
   }
+  const edited = batches.map(({ building }) => building);
+  state = closeNearMisses(features, before, state, edited);
   state = shareJunctions(features, before, state);
   checkFinalTags(features, state, tagged);
   const problem = geometryTransactionIssue(features, before, state);

@@ -331,6 +331,7 @@ cut's untagged straight-line nodes, so the parent outline is left as OSM has it.
 `{action: "remove_part", id}`. To redraw one local part use
 `{action: "reshape_part", id, geometry}`. Put the reshapes of adjoining parts next to
 each other in one batch: they are applied together, so old shared corners don't linger.
+A drawn wall that misses a corner of its building by up to 15 cm comes back running through it.
 An outline edit also moves the parts that share its corner. Check gaps and shared edges after reshaping.
 To remove a tag, set it to an empty string. Setting `roof:shape` to `flat` clears
 `roof:orientation` and `roof:direction` unless the same call sets them.

@@ -22,7 +22,7 @@ import {
 import { coordinateKey, formatCoordinate, metersBetween, roundToOsmGrid } from "./precision";
 import { drawnId } from "./ref";
 import { OsmBuildingLookup } from "./building-lookup";
-import { relationMemberWays } from "./member-way";
+import { hasWritableMembers, relationMemberWays } from "./member-way";
 
 /**
  * Turn the local pending changes into the elements an OSM changeset would carry.
@@ -1024,15 +1024,8 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
       if (
         raw &&
         (raw.geometry.type === "Polygon" || raw.geometry.type === "MultiPolygon") &&
-        memberWays.length > 0 &&
         Array.isArray(members) &&
-        members.length > 0 &&
-        members.every(
-          (member) =>
-            member.type !== "way" ||
-            !["", "outer", "inner"].includes(member.role) ||
-            memberWays.some((way) => way.id === member.ref && way.version > 0),
-        )
+        hasWritableMembers(properties)
       ) {
         const rawRings = roleRingsOf(raw.geometry);
         const editedRings = roleRingsOf(override.geometry);

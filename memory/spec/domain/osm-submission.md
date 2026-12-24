@@ -112,9 +112,22 @@ into every existing, edited, or newly created base-part ring whose segment share
 This includes a snap that already existed as a node of another element: sharing its coordinate does
 not make it part of the sibling way until that sibling's node list also includes it.
 
-The gateway also checks new draft part corners against adjacent plain ways and drawn parts.
-A junction is shared locally when an incident edge follows the neighbouring wall. An isolated
-point touching that wall leaves the neighbouring way unchanged.
+The gateway also checks new draft part corners against adjacent outlines and parts. A
+multipolygon takes part when every member way was loaded with a version; otherwise its outline
+is left alone, because an edit to it could not be written. A junction is shared locally when an
+incident edge follows the neighbouring wall. An isolated point touching that wall leaves the
+neighbouring outline unchanged.
+
+Before that, the gateway runs a drawn part's wall through any corner of the same building it
+misses by up to 15 cm, when the two outlines follow each other there
+([ADR 0028](../../adr/0028-the-gateway-bends-a-drawn-wall-to-a-near-corner.md)). Only the drawn
+wall bends: the building outline and mapped parts stay as they are. A wall that already runs
+along another outline at that place stays too, since bending it would open a gap on its other side.
+An outline that only crosses the wall, as a part overlapping it by a few centimetres does, does not
+hold it back. A part raised by `min_height` or `building:min_level` neither bends nor is met.
+
+These near misses are left as drawn: a part's own corner beside a straight wall that cannot bend,
+such as the OSM outline; two corners close to each other; and walls of different buildings.
 
 The changeset pass stays as the backstop, and it is narrower in one way that matters: it can only
 insert into ways it loaded from OSM, so a part drawn in this session is out of its reach. The local
