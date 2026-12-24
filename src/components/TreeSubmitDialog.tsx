@@ -263,18 +263,32 @@ export function TreeSubmitDialog({
                 type="text"
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900"
+                aria-invalid={tagProblems.comment !== null}
+                aria-describedby={tagProblems.comment ? "tree-comment-problem" : undefined}
+                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900 aria-invalid:border-rose-400 aria-invalid:bg-rose-50"
               />
             </label>
+            {tagProblems.comment && (
+              <p id="tree-comment-problem" className="text-xs font-medium text-rose-700">
+                {tagProblems.comment}
+              </p>
+            )}
             <label className="block text-xs font-semibold text-slate-600">
               Source
               <input
                 type="text"
                 value={source}
                 onChange={(event) => setSource(event.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900"
+                aria-invalid={tagProblems.source !== null}
+                aria-describedby={tagProblems.source ? "tree-source-problem" : undefined}
+                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm font-normal text-slate-900 aria-invalid:border-rose-400 aria-invalid:bg-rose-50"
               />
             </label>
+            {tagProblems.source && (
+              <p id="tree-source-problem" className="text-xs font-medium text-rose-700">
+                {tagProblems.source}
+              </p>
+            )}
             {unanswered && (
               <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 The upload was sent, but no answer came back, so it may or may not have landed. Look

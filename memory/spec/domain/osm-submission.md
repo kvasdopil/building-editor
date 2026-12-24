@@ -2,7 +2,7 @@
 
 Status: Active (2026-08-19)
 
-Normative rules for turning the local pending changes into an OSM changeset, and for the checks that must pass before it is uploaded. Read this before changing `src/lib/osm/changeset.ts`, `src/lib/osm/nodes.ts` or `src/lib/osm/validate.ts`.
+Normative rules for turning the local pending changes into an OSM changeset, and for the checks that must pass before it is uploaded. Read this before changing `src/lib/osm/changeset.ts`, `src/lib/osm/changeset-comment.ts`, `src/lib/osm/changeset-tags.ts`, `src/lib/osm/nodes.ts` or `src/lib/osm/validate.ts`.
 
 Related documents:
 
@@ -19,7 +19,7 @@ a confirmation.
 Trees mode is a second caller of `/api/osm/changeset`: it posts a plan of nothing but nodes, new
 `natural=tree` nodes and trees already in OSM modified at the version read, from its own small
 review. That review skips this document's review and pre-upload checks, which are about ways and
-their geometry. See [trees.md](trees.md#submitting) and
+their geometry, except the [comment and source rule](#review-before-upload). See [trees.md](trees.md#submitting) and
 [ADR 0024](../../adr/0024-trees-are-uploaded-on-their-own.md) and
 [ADR 0025](../../adr/0025-trees-in-osm-can-be-changed.md).
 
