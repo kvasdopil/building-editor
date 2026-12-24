@@ -1184,9 +1184,17 @@ therefore leaves no pending change on the existing ways. The merge is one undo s
 "Merge parts". Two parts that both exist in OSM cannot be merged, because merging would mean
 deleting an upstream way. The gateway's `merge_parts` operation uses the same merge when it names
 two parts that share one outer wall, with `keep` as the survivor, so a slice merged back by an
-agent leaves no pending outline change either. Any other merge (three or more parts, or two that
+agent agent leaves no pending outline change either. Any other merge (three or more parts, or two that
 do not share exactly one wall node for node) is unioned instead: the former walls' nodes stay as
 vertices of the result.
+
+The "Merge parts" toolbar button makes the same merge without finding the wall. It is enabled while
+the selected part has a neighbour to merge with: a part of the same building that shares an outer
+wall with it from the other side, where at least one of the two is drawn in this session. A part
+standing on the selected one is not a neighbour, even where their walls coincide. Where two parts
+share the same wall from the far side, as a base and a tower on it do, neither is offered. With one neighbour
+the button merges at once. With several it waits for a click on one of them; Escape, the button,
+another tool, or a change of selection cancels. Disabled, its tooltip says what to select.
 
 A shared part wall slides along its normal. The ends slide where they meet straight stretches
 of the pair's combined perimeter. Both sides receive the same coordinates and share the same
