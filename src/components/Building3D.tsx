@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
@@ -53,6 +53,16 @@ export interface CameraView {
   range: number;
   /** Camera height above the selected building's Mapterhorn reference, meters. */
   eyeHeight: number;
+}
+
+/**
+ * The last orbit the user set, owned by the inspector rather than the viewer so
+ * it outlives a deselection, which unmounts the viewer.
+ */
+export interface OrbitMemory {
+  view: CameraView | null;
+  /** Map bearing behind the last scene, to tell a map rotation from a reselect. */
+  bearing: number | null;
 }
 
 interface SceneRuntime {
@@ -117,6 +127,7 @@ function pointCloudProfileChanged(previous: BuildingSelection, next: BuildingSel
 export function Building3D({
   selection,
   initialHeading = 315,
+  orbitMemory,
   onSelectEntity,
   onCameraChange,
   onCloudStatus,
@@ -128,6 +139,12 @@ export function Building3D({
   selection: BuildingSelection;
   /** Initial compass direction, copied from the map when selection changes. */
   initialHeading?: number;
+  /**
+   * Switching building or part rebuilds the scene, and restoring this keeps the
+   * viewpoint instead of snapping back to the default three-quarter view — the
+   * Google pane follows it too, since it mirrors this camera.
+   */
+  orbitMemory: RefObject<OrbitMemory>;
   /** Select a visible building or part by clicking its extrusion. */
   onSelectEntity?: (entityId: string) => void;
   onCameraChange?: (view: CameraView) => void;
@@ -160,17 +177,8 @@ export function Building3D({
   // added to it — and so a camera-only rebuild reuses it instead of refetching.
   const cloudRef = useRef<{ key: string; cloud: LidarCloud } | null>(null);
   const terrainRef = useRef<{ key: string; terrain: TerrainModel } | null>(null);
-  /**
-   * Last orbit the user set. Switching building or part rebuilds the scene, and
-   * restoring this keeps the viewpoint instead of snapping back to the default
-   * three-quarter view — the Google pane follows it too, since it mirrors this
-   * camera.
-   */
   const wantDifferencesRef = useRef(wantDifferences);
   wantDifferencesRef.current = wantDifferences;
-  const orbitRef = useRef<CameraView | null>(null);
-  /** Map bearing behind the last render, to tell a map rotation from a reselect. */
-  const bearingRef = useRef(initialHeading);
 
   // Turning the difference view on has to produce them once; while it is off
   // nothing has been computing them.
@@ -396,11 +404,11 @@ export function Building3D({
     const maxDistance = radius * 12;
     const maxTilt = 90 - 0.03 * (180 / Math.PI);
 
-    const orbit = orbitRef.current;
+    const { view: orbit, bearing: lastBearing } = orbitMemory.current;
     // Rotating the map is an explicit request to re-aim, so it wins over the
     // preserved orbit; merely picking another building does not.
-    const mapRotated = bearingRef.current !== initialHeading;
-    bearingRef.current = initialHeading;
+    const mapRotated = lastBearing !== null && lastBearing !== initialHeading;
+    orbitMemory.current.bearing = initialHeading;
     const heading =
       ((mapRotated ? initialHeading : (orbit?.heading ?? initialHeading)) * Math.PI) / 180;
     // A preserved distance can fall outside what the new building allows, so it
@@ -436,7 +444,7 @@ export function Building3D({
       const nextRadius = Math.max(nextSize.length() / 2, 18);
       const nextMinDistance = nextRadius * 0.3;
       const nextMaxDistance = nextRadius * 12;
-      const view = orbitRef.current;
+      const { view } = orbitMemory.current;
       const nextDistance = view
         ? Math.min(Math.max(view.range, nextMinDistance), nextMaxDistance)
         : Math.hypot(nextRadius * 1.8 * Math.SQRT2, nextRadius * 2.0);
@@ -474,7 +482,7 @@ export function Building3D({
       const key = `${view.heading}/${view.tilt}/${view.range}/${view.eyeHeight}`;
       if (key === lastReported) return;
       lastReported = key;
-      orbitRef.current = view;
+      orbitMemory.current.view = view;
       onCameraChange?.(view);
     };
     controls.addEventListener("change", reportCamera);
@@ -572,6 +580,7 @@ export function Building3D({
     onCloudDifferences,
     onCloudStatus,
     onTerrainStatus,
+    orbitMemory,
     hippedRoofsReady,
     selection.building.id,
   ]);

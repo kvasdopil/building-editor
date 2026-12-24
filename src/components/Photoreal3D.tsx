@@ -27,9 +27,9 @@ const CESIUM_TOKEN = process.env.NEXT_PUBLIC_CESIUM_TOKEN;
 const HAS_TILE_SOURCE = Boolean(CESIUM_TOKEN);
 
 const OPEN_STORAGE_KEY = "building-explorer:google-3d-open";
-/** Keeps remounts during selection changes from flashing the panel closed. */
+/** Keeps a remount from flashing the panel closed. */
 let rememberedOpen: boolean | null = null;
-/** One event per page visit, even when selection changes remount this section. */
+/** One event per page visit, even when this section remounts. */
 let reportedOpen = false;
 
 function reportOpen(): void {
@@ -153,7 +153,15 @@ function MissingKey() {
   );
 }
 
-export function Photoreal3D({ center, camera: view, radius }: Viewpoint) {
+export function Photoreal3D({
+  center,
+  camera: view,
+  radius,
+  active,
+}: Viewpoint & {
+  /** False while nothing is selected: the renderer stays alive but draws nothing. */
+  active: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(() => rememberedOpen ?? false);
   /**
@@ -167,11 +175,11 @@ export function Photoreal3D({ center, camera: view, radius }: Viewpoint) {
   /** Latest viewpoint, read by the render loop rather than re-creating it. */
   const viewpointRef = useRef<Viewpoint>({ center, camera: view, radius });
   const aimRef = useRef<(() => void) | null>(null);
-  /** Read inside the render loop so a collapsed section does no work. */
-  const visibleRef = useRef(open);
+  /** Read inside the render loop so a collapsed or hidden section does no work. */
+  const visibleRef = useRef(open && active);
 
   viewpointRef.current = { center, camera: view, radius };
-  visibleRef.current = open;
+  visibleRef.current = open && active;
 
   useEffect(() => {
     if (rememberedOpen !== null) return;
@@ -226,7 +234,7 @@ export function Photoreal3D({ center, camera: view, radius }: Viewpoint) {
     let lastAttribution = 0;
     let lastProbe = 0;
     canvas.start(() => {
-      // Paused while collapsed: keeps the cache warm without spending frames.
+      // Paused while collapsed or deselected: keeps the cache warm without spending frames.
       if (!visibleRef.current) return;
 
       // Tiles stream coarse-to-fine, so the surface keeps improving; re-probe

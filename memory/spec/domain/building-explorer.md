@@ -115,9 +115,11 @@ The embedded Google photorealistic section authenticates exclusively through Ces
 `2275207` when a Cesium browser token is configured. Direct Google Map Tiles keys are not supported
 because affected EEA Google Cloud projects cannot request the 3D tiles. The section remembers its
 expanded state in local storage. Once the mapper opens it, it stays expanded while switching
-buildings and after reloads until the mapper explicitly hides it. An in-memory copy supplies the
-same state immediately when selection changes temporarily unmount and remount the section, avoiding
-a closed-panel flash.
+buildings and after reloads until the mapper explicitly hides it. Deselecting (clicking empty map,
+zooming out, entering trees mode) hides the inspector rather than removing it: the Google renderer,
+its downloaded tiles, and its provider session wait, drawing nothing, for the next selection. The
+local viewer is torn down, but the orbit both views share is kept, so the next building opens at the
+same angle and range (clamped to its size). Rotating the map in between replaces only the heading.
 
 Pending-change links for existing OSM ways and relations resolve the entity through the cached
 element route, fit its geometry without landing below the z15.5 live-data threshold, and select it
