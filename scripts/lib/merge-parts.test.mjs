@@ -237,3 +237,17 @@ test("the merge button offers neither two OSM parts nor a tower over the selecte
   const parts = [...selection.parts, drawn];
   assert.deepEqual(mergeableParts({ ...selection, parts }, { "way/-1": {} }), []);
 });
+
+test("the merge button offers neither a base nor the tower on it across their common wall", () => {
+  const selection = selectFromOsm(twoOsmParts(), "way/2");
+  const drawn = (id, outer) => ({ id, properties: {}, polygons: [{ outer, holes: [] }] });
+  // Both stand across way/2's wall towards way/3, which way/3 also has.
+  const tower = drawn("way/-1", [bottom, [0.0008, 0.0005], top, bottom]);
+  const parts = [...selection.parts, tower];
+  assert.deepEqual(mergeableParts({ ...selection, parts }, { "way/-1": {} }), []);
+  // Without the base the same part is an ordinary neighbour.
+  assert.deepEqual(
+    mergeableParts({ ...selection, parts: [selection.selected, tower] }, { "way/-1": {} }),
+    ["way/-1"],
+  );
+});

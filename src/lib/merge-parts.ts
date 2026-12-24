@@ -195,23 +195,32 @@ function outerWalls({ polygons }: BuildingSelection["selected"]): [string, strin
  * share an outer wall and at least one of the two was drawn in this session.
  * Neighbours run a shared wall in opposite directions. A part running it in the
  * same direction lies on the same side of it, as a tower does on its base, and
- * is not a neighbour.
+ * is not a neighbour. Where two parts stand on the far side of a shared wall,
+ * one lies over the other, and merging either would leave the result
+ * overlapping the one left out, so neither is offered.
  */
 export function mergeableParts(
   { selected, parts }: Pick<BuildingSelection, "selected" | "parts">,
   createdParts: MaterializedEditState["createdParts"],
 ): string[] {
   const walls = new Set(outerWalls(selected).map(([from, to]) => `${from}|${to}`));
-  return parts
-    .filter(({ id }) => id !== selected.id && (id in createdParts || selected.id in createdParts))
-    .filter((part) => {
-      const theirs = outerWalls(part);
-      return (
-        theirs.some(([from, to]) => walls.has(`${to}|${from}`)) &&
-        !theirs.some(([from, to]) => walls.has(`${from}|${to}`))
-      );
-    })
-    .map(({ id }) => id);
+  /** The parts on the far side of each of the selected part's walls. */
+  const across = new Map<string, string[]>();
+  const sameSide = new Set<string>();
+  for (const part of parts) {
+    if (part.id === selected.id) continue;
+    for (const [from, to] of outerWalls(part)) {
+      if (walls.has(`${from}|${to}`)) sameSide.add(part.id);
+      const facing = `${to}|${from}`;
+      if (walls.has(facing)) across.set(facing, [...(across.get(facing) ?? []), part.id]);
+    }
+  }
+  const facing = [...across.values()];
+  const stacked = new Set(facing.filter((ids) => ids.length > 1).flat());
+  return [...new Set(facing.flat())].filter(
+    (id) =>
+      !sameSide.has(id) && !stacked.has(id) && (id in createdParts || selected.id in createdParts),
+  );
 }
 
 /** Merge the selected part with a neighbour from `mergeableParts`. */

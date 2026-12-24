@@ -3321,17 +3321,19 @@ export function MapView() {
     const map = mapRef.current;
     if (!map) return;
     const canvas = map.getCanvas();
-    const neighbourAt = (event: MapMouseEvent) =>
-      map
+    const neighboursAt = (event: MapMouseEvent) => {
+      const ids = map
         .queryRenderedFeatures(event.point, { layers: ["live-part-fill"] })
-        .map((feature): unknown => feature.properties.id)
-        .find((id): id is string => typeof id === "string" && mergeNeighbours.includes(id));
+        .map((feature): unknown => feature.properties.id);
+      return mergeNeighbours.filter((id) => ids.includes(id));
+    };
     const onMove = (event: MapMouseEvent) => {
-      canvas.style.cursor = neighbourAt(event) ? "pointer" : "not-allowed";
+      canvas.style.cursor = neighboursAt(event).length === 1 ? "pointer" : "not-allowed";
     };
     const onClick = (event: MapMouseEvent) => {
-      const neighbour = neighbourAt(event);
-      if (neighbour) mergeWith(neighbour);
+      const under = neighboursAt(event);
+      if (under.length === 1) mergeWith(under[0]);
+      else if (under.length > 1) setNotice("Parts overlap here. Click where only one of them is");
       else setNotice("Click a part that shares a wall with the selected one");
     };
     map.on("mousemove", onMove);
