@@ -30,3 +30,24 @@ export function relationMemberWays(value: unknown): RelationMemberWay[] {
       Array.isArray((candidate as RelationMemberWay).coordinates),
   );
 }
+
+/** Whether every ring's way was loaded with a version, so an outline edit can be written to it. */
+export function hasWritableMembers(properties: Record<string, unknown>) {
+  const { members } = properties;
+  const versioned = new Set(
+    relationMemberWays(properties.member_ways)
+      .filter((way) => way.version > 0)
+      .map((way) => way.id),
+  );
+  return (
+    versioned.size > 0 &&
+    Array.isArray(members) &&
+    members.length > 0 &&
+    members.every(
+      (member: { type: string; ref: number; role: string }) =>
+        member.type !== "way" ||
+        !["", "outer", "inner"].includes(member.role) ||
+        versioned.has(member.ref),
+    )
+  );
+}

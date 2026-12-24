@@ -377,6 +377,84 @@ test("a new part junction joins the adjacent way only for a shared stretch of wa
   assert.ok(host.nodes.some((id) => id < 0 && part.nodes.includes(id)));
 });
 
+test("a new part junction joins an adjacent relation only when its member ways can be written", () => {
+  const source = adjacentBuildings();
+  const neighbour = source.features.find((feature) => feature.properties.id === "way/22");
+  const { node_ids: nodeIds, ...properties } = neighbour.properties;
+  const joined = (version) => {
+    const relation = {
+      ...neighbour,
+      id: "relation/7",
+      properties: {
+        ...properties,
+        id: "relation/7",
+        osm_type: "relation",
+        osm_id: 7,
+        members: [{ type: "way", ref: 22, role: "outer" }],
+        member_ways: [
+          {
+            id: 22,
+            version,
+            role: "outer",
+            nodes: nodeIds,
+            coordinates: neighbour.geometry.coordinates[0],
+            node_versions: nodeIds.map(() => 1),
+            tags: {},
+          },
+        ],
+      },
+    };
+    const withRelation = {
+      ...source,
+      features: source.features.map((feature) => (feature === neighbour ? relation : feature)),
+    };
+    const { state } = planGatewayBatch(withRelation, empty, 1, [
+      {
+        building: "way/12",
+        operations: [{ action: "create_part", geometry: rectangle(0, 0, 0.001, 0.0005) }],
+      },
+    ]);
+    const plan = buildChangeset({
+      features: withRelation,
+      tagEdits: state.edits,
+      geometryEdits: state.geometryEdits,
+      createdParts: state.createdParts,
+    });
+    return { ring: state.geometryEdits["relation/7"]?.geometry.coordinates[0], plan };
+  };
+  const { ring, plan } = joined(1);
+  assert.ok(ring.some(([x, y]) => x === 0.001 && y === 0.0005));
+  const member = plan.ways.find((way) => way.ref === "way/22");
+  const part = plan.ways.find((way) => way.ref === "way/-1");
+  assert.ok(member.nodes.some((id) => id < 0 && part.nodes.includes(id)));
+  assert.equal(plan.relations.length, 0);
+  assert.ok(!plan.issues.some((issue) => issue.level === "error"));
+  assert.equal(joined(0).ring, undefined);
+});
+
+test("a drawn wall that narrowly misses a corner of its building runs through it", () => {
+  // The outline steps out at [0.0005, -0.000001], 11 cm off a straight south wall.
+  const step = [0.0005, -0.000001];
+  const source = testBuilding([[0, 0], step, [0.001, 0], [0.001, 0.001], [0, 0.001]]);
+  const draw = (tags, south = 0) =>
+    planGatewayBatch(source, empty, 1, [
+      {
+        building: "way/12",
+        operations: [{ action: "create_part", geometry: rectangle(0, south, 0.001, 0.001), tags }],
+      },
+    ]).state;
+  const meets = (state) =>
+    state.createdParts["way/-1"].geometry.coordinates[0].some(
+      (point) => point.join() === step.join(),
+    );
+  const outline = ({ geometryEdits }) => geometryEdits["way/12"];
+  const state = draw({ height: "9" });
+  assert.ok(meets(state));
+  assert.equal(outline(state), undefined, "the OSM outline does not bend");
+  assert.ok(!meets(draw({ height: "9", min_height: "4" })), "a raised part keeps its outline");
+  assert.ok(!meets(draw({ height: "9" }, 0.000004)), "a wall set back further stays put");
+});
+
 test("inserting an offset corner shares the new coordinate between both sides of a wall", () => {
   const source = adjacentBuildings();
   const group = gatewayTarget(gatewayLookup(source, empty), "way/12");

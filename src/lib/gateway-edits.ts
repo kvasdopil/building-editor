@@ -30,6 +30,7 @@ import {
   planSliceGeometry,
 } from "./geometry-transaction";
 import { mergeTags } from "./osm/changeset";
+import { hasWritableMembers } from "./osm/member-way";
 import { NODE_REUSE_METERS } from "./osm/nodes";
 import { normalizeOsmTags, parseMeters } from "./osm/parse";
 import { roundToOsmGrid } from "./osm/precision";
@@ -43,6 +44,7 @@ import {
   exteriorPath,
   metricFrame,
   reshapeOutline,
+  validFootprint,
   type OutlineChange,
 } from "./gateway-geometry";
 import { OsmBuildingLookup } from "./osm/building-lookup";
@@ -378,18 +380,86 @@ function isPartOperation(op: GatewayOperation): op is PartOperation {
   return ["create_part", "replace_outline", "remove_part", "set_tags"].includes(op.action);
 }
 
-/** Join a new part junction to a neighbouring way only along a common wall.
- * Relation member ownership is resolved by the changeset planner. */
+/** Drawn parts whose outline this batch changed. */
+function reshapedParts(before: MaterializedEditState, state: MaterializedEditState) {
+  return new Set(
+    Object.keys(state.createdParts).filter(
+      (id) => state.createdParts[id].geometry !== before.createdParts[id]?.geometry,
+    ),
+  );
+}
+
+/** Corners on one of the walls, with an incident edge that follows that wall. */
+function cornersAlongWalls(
+  corners: ReturnType<typeof boundary>,
+  walls: ReturnType<typeof boundary>,
+  tolerance: number,
+) {
+  return corners
+    .filter(({ start, end, vertices, index }) => {
+      const prior = vertices[(index + vertices.length - 1) % vertices.length];
+      return walls.some(
+        ({ start: a, end: b }) =>
+          positionOnSegment(start, a, b, tolerance) !== null &&
+          continuesAlongWall(start, [prior, end], a, b, tolerance),
+      );
+    })
+    .map((corner) => corner.start);
+}
+
+/** How far a drawn part's wall may miss a corner of its own building and still be meant to meet it. */
+const NEAR_MISS_METERS = 0.15;
+
+/**
+ * Run a drawn part's wall through the corners of its building that it narrowly misses.
+ *
+ * Coordinates read off a height map miss a real corner by centimetres. Past the
+ * node-reuse distance nothing joins them, and a sliver between two parts reaches OSM.
+ * Only a drawn wall bends, and only where the two outlines run along each other. A
+ * raised part keeps its own outline: it hangs over the walls instead of sharing them.
+ */
+function closeNearMisses(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  state: MaterializedEditState,
+  buildings: string[],
+) {
+  const changed = reshapedParts(before, state);
+  if (!changed.size) return state;
+  const lookup = gatewayLookup(features, state);
+  const createdParts = { ...state.createdParts };
+  for (const id of buildings) {
+    const { building, parts } = applyEditsToBuilding(gatewayTarget(lookup, id), state.edits);
+    const grounded = parts.filter(
+      (part) => !((parseMeters(tagsOf(part.properties).min_height) ?? 0) > 0),
+    );
+    // The outline comes first: of two corners this close together, OSM's is the one to meet.
+    const group = [building, ...grounded];
+    for (const host of grounded) {
+      const drawn = createdParts[host.id];
+      if (!drawn) continue;
+      const walls = boundary(host);
+      const points = group
+        .filter((other) => other !== host && (changed.has(host.id) || changed.has(other.id)))
+        .flatMap((other) => cornersAlongWalls(boundary(other), walls, NEAR_MISS_METERS));
+      const geometry = weldVerticesIntoGeometries({
+        candidates: { [host.id]: drawn.geometry },
+        points,
+        tolerance: NEAR_MISS_METERS,
+      })[host.id];
+      if (geometry && validFootprint(geometry)) createdParts[host.id] = { ...drawn, geometry };
+    }
+  }
+  return { ...state, createdParts };
+}
+
+/** Join a new part junction to a neighbouring outline only along a common wall. */
 function shareJunctions(
   features: FeatureCollection,
   before: MaterializedEditState,
   state: MaterializedEditState,
 ) {
-  const changed = new Set(
-    Object.keys(state.createdParts).filter(
-      (id) => state.createdParts[id].geometry !== before.createdParts[id]?.geometry,
-    ),
-  );
+  const changed = reshapedParts(before, state);
   if (!changed.size) return state;
   const applied = applyGeometryEdits(features, state.geometryEdits, state.createdParts);
   const lookup = new OsmBuildingLookup(applied);
@@ -412,22 +482,14 @@ function shareJunctions(
     createdParts: { ...state.createdParts },
   };
   for (const host of [...lookup.buildings, ...lookup.parts]) {
-    if (host.properties.osm_type !== "way") continue;
+    // An outline edit on a relation whose rings cannot be written would block the upload.
+    if (host.properties.osm_type !== "way" && !hasWritableMembers(host.properties)) continue;
     const box = elementBounds(host);
     const nearby = sources.filter((s) => s.id !== host.id && boundsOverlap(s.box, box));
     if (!nearby.length) continue;
     const walls = boundary(host);
     const points = nearby.flatMap(({ corners }) =>
-      corners
-        .filter(({ start, end, vertices, index }) => {
-          const prior = vertices[(index + vertices.length - 1) % vertices.length];
-          return walls.some(
-            ({ start: a, end: b }) =>
-              positionOnSegment(start, a, b, NODE_REUSE_METERS) !== null &&
-              continuesAlongWall(start, [prior, end], a, b, NODE_REUSE_METERS),
-          );
-        })
-        .map((c) => c.start),
+      cornersAlongWalls(corners, walls, NODE_REUSE_METERS),
     );
     if (points.length)
       applyWelds(
@@ -654,6 +716,8 @@ export function planGatewayBatch(
       refs: Object.fromEntries([...refs].filter(([, id]) => state.createdParts[id])),
     });
   }
+  const edited = batches.map(({ building }) => building);
+  state = closeNearMisses(features, before, state, edited);
   state = shareJunctions(features, before, state);
   checkFinalTags(features, state, tagged);
   const problem = geometryTransactionIssue(features, before, state);
