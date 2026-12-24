@@ -77,3 +77,15 @@ test("an edit that keeps every corner deletes nothing", () => {
   assert.equal(plan.ways.length, 1);
   assert.deepEqual(plan.deletions, []);
 });
+
+test("a corner merged into another is deleted and the one it joined stays", () => {
+  const geometry = {
+    type: "Polygon",
+    coordinates: [[corners[0], corners[1], corners[2], corners[3], corners[0]]],
+  };
+  const movedNodes = [{ nodeId: 5, targetNodeId: 2, from: corners[4], to: corners[1] }];
+  const plan = upload(load([outline]), { "way/12": { geometry, kind: "reshape", movedNodes } });
+  assert.deepEqual(plan.deletions, [{ type: "node", id: 5, version: 2 }]);
+  assert.deepEqual(plan.ways[0].nodes, [1, 2, 3, 4, 1]);
+  assert.ok(!plan.nodes.some(({ id }) => id === 5), "it is not moved as well");
+});
