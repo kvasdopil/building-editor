@@ -312,7 +312,7 @@ export function upstreamNodeKeepReason(
   return null;
 }
 
-/** Remove one way reference. The upload planner never deletes the upstream node itself. */
+/** Remove one way reference. The upload deletes the node when no loaded way keeps it. */
 export function deleteOutlineNode(
   features: FeatureCollection,
   before: MaterializedEditState,

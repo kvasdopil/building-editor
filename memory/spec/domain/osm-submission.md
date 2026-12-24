@@ -66,8 +66,7 @@ all of them, loaded or not. It is also what JOSM does, and why OSM node history 
   member node lists use the target node id instead of moving the source node onto it, so no stacked
   nodes are written. An adjacent duplicate in one ring collapses to the surviving corner. Owners not
   present in the loaded building/part collection are not rewritten and may continue to reference the
-  source node; the editor never deletes a source node whose complete upstream ownership it has not
-  loaded. A recorded merge retains its surviving node id when that corner is dragged again, so the
+  source node, and OSM then keeps it (see [Unused nodes](#unused-nodes)). A recorded merge retains its surviving node id when that corner is dragged again, so the
   source is not accidentally resurrected as a second node at the survivor's new position.
 - **A node that has been dragged away is no longer at its old position.** Another vertex landing on
   the vacated spot resolves as a new node, not as the one that left.
@@ -290,12 +289,28 @@ they would make it too long. Only the default is shortened, never text the mappe
 After a successful upload, the comment state is cleared. The next review therefore generates a fresh
 default from its own plan instead of reusing the description of the previous changeset.
 
+## Unused nodes
+
+A way that stops listing a node does not remove it from OSM, so every corner taken off an outline
+would stay behind as a loose point. The upload deletes such a node
+([ADR 0029](../../adr/0029-corners-an-upload-drops-are-deleted.md)) when all of these hold:
+
+- every loaded way that held it is rewritten without it, or deleted, in the same upload, and no way
+  the upload writes lists it;
+- it has no tags;
+- its version is in the loaded data, and the upload does not move it.
+
+The delete is sent `if-unused`, so OSM keeps a node that a fence, a path or anything else outside
+the loaded data still uses. The review says on each outline how many corners go, and counts them as
+deleted elements. A tagged node, such as an entrance, always stays, even when no way holds it any
+more. Nodes left behind by earlier uploads are not looked for.
+
 ## Sending the changeset
 
 Three upstream calls, all server-side because the token is in an httpOnly cookie: create the changeset,
 upload the `osmChange` into it, close it. Deletes come after every create and modify: a deleted
-relation in a plain `<delete>`, deleted member ways in `<delete if-unused="true">`, so OSM keeps a
-way that a relation outside the loaded data still lists. A diff upload is atomic — everything lands or nothing does —
+relation in a plain `<delete>`, deleted member ways and then unused nodes in
+`<delete if-unused="true">`, so OSM keeps any that something outside the loaded data still lists. A diff upload is atomic — everything lands or nothing does —
 so there is no partial state to reconcile.
 
 - **A review cannot be closed or acted on while it uploads.** The upload clears what is pending when

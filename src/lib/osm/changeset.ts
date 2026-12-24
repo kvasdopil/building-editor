@@ -86,8 +86,8 @@ interface ChangesetRelation {
 }
 
 /**
- * An element the upload removes. Ways are deleted `if-unused`, so OSM keeps any
- * that a relation outside the loaded data still lists.
+ * An element the upload removes. Ways and nodes are deleted `if-unused`, so OSM keeps
+ * any that something outside the loaded data still lists.
  */
 interface ChangesetDeletion {
   type: OsmElementType;
@@ -138,7 +138,8 @@ export interface ChangesetPlan {
   nodes: ChangesetNode[];
   ways: ChangesetWay[];
   relations: ChangesetRelation[];
-  /** Elements removed: a relation left with one ring, and member ways no ring uses any more. */
+  /** Elements removed: a relation left with one ring, member ways no ring uses any more, and
+   * the untagged nodes the rewritten ways dropped. */
   deletions: ChangesetDeletion[];
   entries: ChangesetEntry[];
   /** Vertices resolved onto a node that already exists in OSM. */
@@ -1371,6 +1372,7 @@ export function buildChangeset(input: ChangesetInput): ChangesetPlan {
     groupOf,
   });
   dropUnchangedWays({ ways, entries, rawById, dropped });
+  deleteUnusedNodes({ index, nodes, ways, deletedWays, deletions, entries });
 
   return {
     nodes,
@@ -1427,6 +1429,47 @@ function dropUnchangedWays(context: {
       "Its corners move with their nodes, so the way itself is unchanged and is not resent.",
     );
   }
+}
+
+/**
+ * Delete the existing nodes the rewritten ways no longer list.
+ *
+ * OSM keeps a node when a way stops using it, so a corner taken off an outline would
+ * stay behind as a loose point. Only an untagged node goes, and only when every loaded
+ * way that held it is rewritten without it or deleted. What the loaded data cannot show,
+ * such as a fence on the same corner, is left to OSM: nodes are deleted `if-unused`.
+ */
+function deleteUnusedNodes(context: {
+  index: ReturnType<typeof buildNodeIndex>;
+  nodes: ChangesetNode[];
+  ways: Map<string, ChangesetWay>;
+  deletedWays: Set<number>;
+  deletions: ChangesetDeletion[];
+  entries: Map<string, ChangesetEntry>;
+}) {
+  const { index, nodes, ways, deletedWays, deletions, entries } = context;
+  const rewritten = new Set([...deletedWays].map((id) => `way/${id}`));
+  const kept = new Set(nodes.map((node) => node.id));
+  for (const way of ways.values()) {
+    if (way.action === "modify") rewritten.add(`way/${way.id}`);
+    for (const id of way.nodes) kept.add(id);
+  }
+  if (rewritten.size === 0) return;
+  const deletedFrom = new Map<ChangesetEntry, number>();
+  for (const node of index.byId.values()) {
+    if (kept.has(node.id) || node.version <= 0 || Object.keys(node.tags).length > 0) continue;
+    const holders = node.ownerIds.filter((id) => id.startsWith("way/"));
+    if (holders.length === 0 || !holders.every((id) => rewritten.has(id))) continue;
+    deletions.push({ type: "node", id: node.id, version: node.version });
+    for (const id of node.ownerIds) {
+      const entry = entries.get(id);
+      if (entry) deletedFrom.set(entry, (deletedFrom.get(entry) ?? 0) + 1);
+    }
+  }
+  for (const [entry, count] of deletedFrom)
+    entry.notes.push(
+      `${count} corner${count === 1 ? "" : "s"} no loaded outline uses any more ${count === 1 ? "is" : "are"} deleted, unless something else in OSM still uses ${count === 1 ? "it" : "them"}.`,
+    );
 }
 
 /**
@@ -1716,16 +1759,18 @@ export function toOsmChangeXml(plan: ChangesetPlan, changesetId?: number): strin
   }
 
   // Deletes come last, once nothing written above still lists them. The
-  // relation goes first and unconditionally; its ways only if nothing outside
-  // the loaded data still uses them.
+  // relation goes first and unconditionally; ways, then the nodes they held, only
+  // if nothing outside the loaded data still uses them.
   const deletion = (element: ChangesetDeletion) =>
     `    <${element.type} id="${element.id}" version="${element.version}"${attribute}/>`;
   const relationDeletions = plan.deletions.filter((element) => element.type === "relation");
-  const memberDeletions = plan.deletions.filter((element) => element.type !== "relation");
+  const unusedDeletions = (["way", "node"] as const).flatMap((type) =>
+    plan.deletions.filter((element) => element.type === type),
+  );
   if (relationDeletions.length > 0)
     lines.push(`  <delete>`, ...relationDeletions.map(deletion), `  </delete>`);
-  if (memberDeletions.length > 0)
-    lines.push(`  <delete if-unused="true">`, ...memberDeletions.map(deletion), `  </delete>`);
+  if (unusedDeletions.length > 0)
+    lines.push(`  <delete if-unused="true">`, ...unusedDeletions.map(deletion), `  </delete>`);
 
   lines.push(`</osmChange>`);
   return lines.join("\n");

@@ -1163,7 +1163,8 @@ the pending overrides of an existing one); the first error rejects the batch wit
 
 Outline moves record shared OSM node identity through the same transaction planner as map
 gestures. To delete a node, hover a selected footprint's corner and press Delete or Alt/Option-click
-it. Deletion removes the way's reference and retains the OSM node. The editor keeps tagged nodes,
+it. Deletion removes the way's reference, and the upload deletes the OSM node when nothing
+uses it any more ([unused nodes](osm-submission.md#unused-nodes)). The editor keeps tagged nodes,
 nodes shared by loaded ways or rings, pending OSM moves and merges, and relation-member anchors.
 It also preserves simple rings with at least three vertices and the containment of their holes.
 
@@ -1182,8 +1183,8 @@ applies:
   neighbours (within 5 cm)
 
 A node kept by these rules stays in every other footprint that uses it, and a kept end also stays
-in the merged outline, so shared corners keep the parts joined. As with node deletion, an OSM node whose last reference is removed stays in OSM.
-The upload does not delete it. When an existing footprint ends up exactly as OSM has it,
+in the merged outline, so shared corners keep the parts joined. As with node deletion, the upload deletes an OSM node
+whose last reference is removed. When an existing footprint ends up exactly as OSM has it,
 regardless of ring start or winding, its override is dropped. Slicing and then merging back
 therefore leaves no pending change on the existing ways. The merge is one undo step, labelled
 "Merge parts". Two parts that both exist in OSM cannot be merged, because merging would mean

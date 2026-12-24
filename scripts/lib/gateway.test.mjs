@@ -6,7 +6,7 @@ import { rectangle } from "./test-geometry.mjs";
 register("./ts-hooks.mjs", import.meta.url);
 const { applyEditsToBuilding } = await import("../../src/lib/edits.ts");
 const { planGatewayEdits } = await import("../../src/lib/gateway-edits.ts");
-const { buildChangeset, toOsmChangeXml } = await import("../../src/lib/osm/changeset.ts");
+const { buildChangeset } = await import("../../src/lib/osm/changeset.ts");
 const { osmToBuildings } = await import("../../src/lib/osm/parse.ts");
 const { selectFromOsm } = await import("../../src/lib/osm/select.ts");
 const { applyGeometryEdits } = await import("../../src/lib/geometry-edits.ts");
@@ -851,7 +851,7 @@ test("rounds only written dimensions for the selected parts or the whole group",
   assert.deepEqual(state, copy);
 });
 
-test("deleting way vertices preserves node identity and protects tagged, shared and last ring corners", () => {
+test("deleting way vertices deletes the unused node and protects tagged, shared and last ring corners", () => {
   const pointList = [...nodes, [0.0005, 0], [0.00075, 0], [0.00075, -0.00025], [0.0005, -0.00025]];
   const sourceFor = ({ tagged = false, neighbour = false, triangle = false } = {}) =>
     osmToBuildings({
@@ -887,7 +887,7 @@ test("deleting way vertices preserves node identity and protects tagged, shared 
     geometryEdits: state.geometryEdits,
     createdParts: state.createdParts,
   });
-  assert.doesNotMatch(toOsmChangeXml(changeset), /<delete|<node id="5"/);
+  assert.deepEqual(changeset.deletions, [{ type: "node", id: 5, version: 1 }]);
   assert.equal(state.geometryEdits["way/12"].geometry.coordinates[0].length, 5);
   assert.throws(() => applyBatch(sourceFor({ tagged: true }), remove), /has tags/);
   assert.throws(

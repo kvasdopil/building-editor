@@ -377,6 +377,9 @@ export function SubmitDialog({
   );
   const ignoredCount = errors.length - blockingErrors.length;
   const warnings = issues.filter((found) => found.level === "warning");
+  // OSM answers a deleted element with no new id.
+  const uploadedDeletions =
+    uploaded?.diff.filter((entry) => entry.oldId > 0 && entry.newId === undefined).length ?? 0;
   const createdWays = plan.ways.filter((way) => way.action === "create").length;
   const modifiedWays = plan.ways.filter((way) => way.action === "modify").length;
   const createdRelations = plan.relations.filter((r) => r.action === "create").length;
@@ -495,8 +498,13 @@ export function SubmitDialog({
                 <strong className="font-semibold">Uploaded.</strong>{" "}
                 {pluralize(uploaded.diff.filter((entry) => entry.oldId < 0).length, "element")}{" "}
                 created,{" "}
-                {pluralize(uploaded.diff.filter((entry) => entry.oldId > 0).length, "element")}{" "}
-                updated.
+                {pluralize(
+                  uploaded.diff.filter((entry) => entry.oldId > 0 && entry.newId !== undefined)
+                    .length,
+                  "element",
+                )}{" "}
+                updated
+                {uploadedDeletions > 0 && `, ${pluralize(uploadedDeletions, "element")} deleted`}.
               </span>
             </p>
             <p className="text-sm text-slate-700">

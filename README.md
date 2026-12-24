@@ -490,6 +490,8 @@ Three things happen when the changeset is assembled (`src/lib/osm/changeset.ts`)
   negative id is what marks an element as not existing upstream.
 - **Versions travel with every modify**, so a stale edit comes back as a conflict instead of
   overwriting somebody's newer work.
+- **A dropped corner is deleted.** An untagged node that no loaded way lists any more goes with the
+  upload, `if-unused`, so OSM keeps one a fence or a path still uses. Tagged nodes always stay.
 - **A hole becomes a multipolygon.** A way holds one ring, so cutting a hole converts the way into
   the untagged `outer` member of a new `type=multipolygon` relation and moves the tags onto it —
   what the wiki prescribes and what JOSM's _create multipolygon_ does.
