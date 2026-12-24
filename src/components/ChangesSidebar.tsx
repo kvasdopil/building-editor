@@ -7,6 +7,11 @@ import type { CreatedPartMap, GeometryEditMap } from "@/lib/geometry-edits";
 import type { PendingTreeChanges } from "@/lib/trees/tree-mode";
 import { useEscapeKey } from "@/lib/use-escape-key";
 import { ConfirmDialog } from "./ConfirmDialog";
+import {
+  SavedChangesets,
+  type SavedChangesetQuestion,
+  type SavedChangesetsProps,
+} from "./SavedChangesets";
 import { ValueEditDialog } from "./ValueEditDialog";
 
 interface ChangeEntry {
@@ -187,6 +192,7 @@ export function ChangesSidebar({
   createdParts,
   geometryRevertReason,
   trees,
+  saved,
   onClose,
   onNavigate,
   onRevertEntity,
@@ -202,6 +208,8 @@ export function ChangesSidebar({
   createdParts: CreatedPartMap;
   geometryRevertReason: (entity: string) => string | null;
   trees: TreeChangesProps;
+  /** The changesets kept on the server, and what the pending changes are to them. */
+  saved: SavedChangesetsProps;
   onClose: () => void;
   onNavigate: (entity: string) => void;
   /** Discard everything pending on one entity, the drawn part itself included. */
@@ -215,6 +223,7 @@ export function ChangesSidebar({
 }) {
   // The confirm dialog covers either every change or one entity's changes.
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null);
+  const [savedQuestion, setSavedQuestion] = useState<SavedChangesetQuestion | null>(null);
   const [editing, setEditing] = useState<PropertyDraft | null>(null);
   const buildingEntries = useMemo(
     () => changeEntries(edits, geometryEdits, createdParts),
@@ -246,8 +255,9 @@ export function ChangesSidebar({
     open && editing === null,
     useCallback(() => {
       if (confirmTarget !== null) setConfirmTarget(null);
+      else if (savedQuestion !== null) setSavedQuestion(null);
       else onClose();
-    }, [confirmTarget, onClose]),
+    }, [confirmTarget, onClose, savedQuestion]),
   );
 
   if (!open) return null;
@@ -296,9 +306,11 @@ export function ChangesSidebar({
         </div>
       </header>
 
+      <SavedChangesets {...saved} question={savedQuestion} onAsk={setSavedQuestion} />
+
       <div className="flex-1 overflow-y-auto">
         {groups.length === 0 && newTreeCount === 0 && (
-          <p className="px-4 py-1.5 text-[11px] text-slate-500">Nothing is pending any more.</p>
+          <p className="px-4 py-1.5 text-[11px] text-slate-500">Nothing is pending.</p>
         )}
         {newTreeCount > 0 && (
           <section className="border-b border-slate-200">

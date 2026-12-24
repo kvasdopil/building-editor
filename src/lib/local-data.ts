@@ -1,7 +1,8 @@
 import path from "node:path";
 
 /**
- * Where the imported local datasets live — `lidar/`, produced by
+ * Where local data lives: the imported `lidar/`, and in development the
+ * `changesets/` saved without a Blob store. `lidar/` is produced by
  * `scripts/import-lidar.mjs` and gitignored.
  *
  * `data/` under the working directory by default. `BUILDING_DATA_DIR` points
@@ -14,7 +15,7 @@ import path from "node:path";
  *
  * Server-side only: nothing here is reachable from the browser bundle.
  */
-function localDataDir(): string {
+export function localDataDir(): string {
   return process.env.BUILDING_DATA_DIR ?? path.join(process.cwd(), "data");
 }
 

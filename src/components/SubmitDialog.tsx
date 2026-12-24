@@ -27,7 +27,7 @@ import { COMMENT_MIN_LENGTH, commentIssues, isUsableComment } from "@/lib/osm/va
 import { buildSubmissionReview } from "@/lib/osm/submission-review";
 import { OsmBuildingLookup } from "@/lib/osm/building-lookup";
 import type { UploadResult } from "@/lib/osm/upload";
-import { type OsmAuth, useOsmAuth } from "@/lib/osm/use-osm-auth";
+import type { OsmAuth } from "@/lib/osm/use-osm-auth";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useEscapeKey } from "@/lib/use-escape-key";
 import type { FeatureCollection } from "geojson";
@@ -47,7 +47,7 @@ import type { FeatureCollection } from "geojson";
  */
 export const DEFAULT_SOURCE = "Lantmateriet Laserdata, skog";
 
-function pluralize(count: number, noun: string): string {
+export function pluralize(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
@@ -357,6 +357,7 @@ export function Account({ auth }: { auth: OsmAuth }) {
 
 export function SubmitDialog({
   open,
+  auth,
   input,
   displayed,
   onClose,
@@ -366,6 +367,7 @@ export function SubmitDialog({
   onUploaded,
 }: {
   open: boolean;
+  auth: OsmAuth;
   input: ChangesetInput;
   /** Features with the edits applied, for the geometry and tagging checks. */
   displayed: FeatureCollection;
@@ -378,7 +380,6 @@ export function SubmitDialog({
   /** Called once a changeset has landed, so the pending changes can be dropped. */
   onUploaded: (result: UploadResult) => void;
 }) {
-  const auth = useOsmAuth();
   const [comment, setComment] = useState("");
   const [source, setSource] = useState(DEFAULT_SOURCE);
   const [showXml, setShowXml] = useState(false);
@@ -434,8 +435,10 @@ export function SubmitDialog({
   }, [open, suggestion]);
 
   // While the confirmation is up it owns Escape; otherwise one keypress would
-  // dismiss the confirmation and the whole review behind it.
-  useEscapeKey(open && !confirming, onClose);
+  // dismiss the confirmation and the whole review behind it. The review stays up
+  // during an upload, which clears what is pending when it lands: closed, other
+  // changes could take the place of the ones being sent.
+  useEscapeKey(open && !confirming && !uploading, onClose);
 
   if (!open || !plan || !validation) return null;
 
@@ -513,7 +516,7 @@ export function SubmitDialog({
       <button
         type="button"
         aria-label="Close submit review"
-        onClick={onClose}
+        onClick={uploading ? undefined : onClose}
         className="absolute inset-0 bg-slate-950/45"
       />
       <dialog
@@ -546,8 +549,9 @@ export function SubmitDialog({
           <button
             type="button"
             onClick={onClose}
+            disabled={uploading}
             aria-label="Close submit review"
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
           >
             <FiX className="h-5 w-5" aria-hidden />
           </button>
@@ -600,7 +604,7 @@ export function SubmitDialog({
             </p>
           </div>
         ) : (
-          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <div inert={uploading} className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
             {uploadError && (
               <div className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-900">
                 <FiXCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden />
@@ -807,7 +811,8 @@ export function SubmitDialog({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                disabled={uploading}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
                 Close
               </button>

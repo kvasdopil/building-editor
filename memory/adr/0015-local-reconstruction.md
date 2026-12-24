@@ -7,7 +7,9 @@ Status: Active (2026-12-13)
 Expose the same reconstruction operations through WebMCP and `window.mcp`.
 The [agent guide](../../public/RECONSTRUCTION.md) is served as a public Markdown
 file so both interfaces can return the same instructions before a building is selected.
-Keep submission under human control in the editor.
+Keep submission under human control in the editor. Saving the draft as a
+[changeset](0027-changesets-are-saved-in-the-blob-store.md) is not submission, so the tools may do
+that, but they refuse to drop unsaved work unless told to.
 
 Use the loaded building IDs, effective local state and editor geometry planners.
 Require revisions for multi-building transactions and for the metric geometry

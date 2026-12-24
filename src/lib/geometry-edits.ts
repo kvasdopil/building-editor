@@ -68,9 +68,12 @@ export interface NodeMove {
   to: LngLat;
 }
 
+/** Every way a footprint can have been changed. */
+export const GEOMETRY_KINDS = ["hole", "slice", "add-part", "add-node", "glue", "reshape"] as const;
+
 interface GeometryOverride {
   geometry: EditableGeometry;
-  kind: "hole" | "slice" | "add-part" | "add-node" | "glue" | "reshape";
+  kind: (typeof GEOMETRY_KINDS)[number];
   /**
    * Which vertices of this element were dragged. The edited geometry alone
    * cannot say: a corner in a new place looks exactly like a new corner, and an

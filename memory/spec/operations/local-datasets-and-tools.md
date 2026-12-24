@@ -26,6 +26,9 @@ Related documents:
   read and write the production Blob store instead, so leave it out locally unless that is the
   intent ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). A tile there is fresh for
   30 days by its file time; delete the file to force a new read.
+- `data/changesets` holds changesets saved in development, one folder per OSM host and account
+  ([saved changesets](../domain/saved-changesets.md)). They are somebody's work, not a dataset that can
+  be imported again.
 - `BUILDING_DATA_DIR` overrides that root. `localTilePath()` in `src/lib/local-data.ts` resolves it for the LiDAR tile route and for the measurement tool, defaulting to `data/` under the working directory.
 - A git worktree needs it: the import is tens of megabytes and belongs to the checkout rather than to the branch. Set it in the worktree's `.env`, which Next loads server-side.
 - **Never symlink the directory into the project tree instead.** Tailwind's source scan for `globals.css` follows the link, resolves a path above the project root, and Turbopack fails every build with `FileSystemPath("").join("../../../data") leaves the filesystem root`. The error names the stylesheet, not the link; an absolute target does not help, because the offending path is computed relative to the project either way; and it persists in the `.next` cache, so clear that before concluding a fix failed.

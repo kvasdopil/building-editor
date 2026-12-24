@@ -50,6 +50,9 @@ next-env.d.ts
 # imported laser point cloud tiles, regenerate with scripts/import-lidar.mjs
 /data/lidar/
 
+# changesets saved in development, where there is no Blob store
+/data/changesets/
+
 # generated local investigation artifacts
 /analysis/
 

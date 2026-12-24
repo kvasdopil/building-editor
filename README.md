@@ -222,6 +222,19 @@ per-building checks. Both block tools recheck loaded IDs and revisions at the en
   residual grid and `includeImage: false` to skip PNG generation. Missing evidence is reported
   per building. Both evaluation and fitting use LiDAR and leave the draft unchanged.
 
+### Saved changesets
+
+Five tools keep the pending changes, trees included, as
+[saved changesets](memory/spec/domain/saved-changesets.md#agent-tools). They need the user's OSM
+sign-in and submit nothing:
+
+- `list_changesets()` returns the saved changesets, the open one, and whether the pending changes
+  are saved.
+- `save_changeset({name})` saves a new one; without a name it saves over the open one.
+- `open_changeset({id, discard?})` and `close_changeset({discard?})` replace or clear everything
+  pending. Both refuse to drop unsaved changes unless `discard` is `true`.
+- `delete_changeset({id, revision})` deletes one for good.
+
 ### Building coordinates
 
 The local frame uses the outline centre and its dominant edge direction. For `[u,v]` metres, compute
@@ -417,7 +430,7 @@ register and offers no broken button.
 
 ## Submitting to OSM
 
-A purple **X changes** button opens the pending-change sidebar; **Review & submit to OSM** at its
+The **X changes** button opens the pending-change sidebar; **Review & submit to OSM** at its
 foot (**Review & submit buildings** when tree changes are pending too) builds the changeset and opens the review dialog, which is also where you sign in. **Upload**
 sends it: create changeset, upload, close, all through this app's own routes because the token is in an
 httpOnly cookie. It is enabled only with a signed-in account, zero unignored errors and a comment; writing to the
@@ -426,6 +439,11 @@ erased. Once a changeset lands, the pending changes are dropped and
 the submitted comment is cleared, and the affected tiles are refetched past every cache, so the map
 shows what OSM now holds. The next review regenerates its description from its new changes. The rules
 behind all of it live in [the submission spec](memory/spec/domain/osm-submission.md).
+
+The sidebar also lists **saved changesets**: signed in to OSM, you can save the pending
+changes, buildings and trees, on the server under a name without submitting them, and open them again
+later or in another browser. In development they are files under `data/changesets/`. See
+[the saved changesets spec](memory/spec/domain/saved-changesets.md).
 
 For every building with parts involved in the upload, its parent outline must have a positive
 `height` or `building:levels`. Missing parent height or an unloaded/unresolved parent blocks upload unless explicitly ignored;

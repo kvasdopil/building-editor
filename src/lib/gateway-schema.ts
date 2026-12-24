@@ -1,6 +1,7 @@
 import { MAX_BUILDINGS, MAX_FIT_PARTS } from "./gateway-limits";
 import { statistics } from "./gateway-survey";
 import { ROOF_SHAPES } from "./part-tags";
+import { MAX_NAME_LENGTH } from "./changesets/meta";
 const point = {
   type: "array",
   minItems: 2,
@@ -11,6 +12,17 @@ const point = {
 
 export const building = { type: "string", description: "Loaded parent ID, e.g. way/24210110." };
 export const revision = { type: "string", description: "Revision from get_building or get_area." };
+export const changesetName = { type: "string", minLength: 1, maxLength: MAX_NAME_LENGTH };
+export const changesetId = { type: "string", description: "Changeset id from list_changesets." };
+export const changesetRevision = {
+  type: "integer",
+  minimum: 1,
+  description: "The changeset's revision from list_changesets.",
+};
+export const discard = {
+  type: "boolean",
+  description: "True loses pending changes that are not saved. Only when the user asked for it.",
+};
 export const path = { type: "array", minItems: 2, maxItems: 200, items: point };
 export const closed = {
   type: "boolean",
