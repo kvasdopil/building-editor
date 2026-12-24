@@ -3,8 +3,10 @@ import { register } from "node:module";
 import test from "node:test";
 
 register("./ts-hooks.mjs", import.meta.url);
-const { geometryHasVertex } = await import("../../src/lib/geometry-edits.ts");
-const { mergePartsAcrossEdge } = await import("../../src/lib/merge-parts.ts");
+const { applyGeometryEdits, geometryHasVertex } = await import("../../src/lib/geometry-edits.ts");
+const { mergeableParts, mergePartsAcrossEdge, mergeSelectedPart } =
+  await import("../../src/lib/merge-parts.ts");
+const { selectFromOsm } = await import("../../src/lib/osm/select.ts");
 const { gatewayLookup, gatewayRevision, gatewayTarget, planGatewayBatch } =
   await import("../../src/lib/gateway-edits.ts");
 const { applyEditsToBuilding } = await import("../../src/lib/edits.ts");
@@ -42,6 +44,17 @@ function way(id, tags, role, coordinates = square, nodes = squareNodes) {
 }
 const collection = (...features) => ({ type: "FeatureCollection", features });
 const building = () => way(1, { building: "yes", height: "10" }, "building");
+
+/** A building whose left and right halves are both parts in OSM. */
+function twoOsmParts() {
+  const left = [[0, 0], bottom, top, [0, 0.001], [0, 0]];
+  const right = [bottom, [0.001, 0], [0.001, 0.001], top, bottom];
+  return collection(
+    building(),
+    way(2, { "building:part": "yes" }, "part", left, [101, 301, 302, 104, 101]),
+    way(3, { "building:part": "yes" }, "part", right, [301, 102, 103, 302, 301]),
+  );
+}
 
 const slice = (features, state, target, cut = [bottom, top]) =>
   sliceDraft(features, state, target, cut);
@@ -145,13 +158,7 @@ test("a cut end another part uses as a corner stays", () => {
 });
 
 test("two parts that both exist in OSM are not merged", () => {
-  const left = [[0, 0], bottom, top, [0, 0.001], [0, 0]];
-  const right = [bottom, [0.001, 0], [0.001, 0.001], top, bottom];
-  const features = collection(
-    building(),
-    way(2, { "building:part": "yes" }, "part", left, [101, 301, 302, 104, 101]),
-    way(3, { "building:part": "yes" }, "part", right, [301, 102, 103, 302, 301]),
-  );
+  const features = twoOsmParts();
   assert.throws(
     () => mergePartsAcrossEdge(features, empty(), "way/2", [bottom, top]),
     /both of these are in OSM/,
@@ -188,4 +195,45 @@ test("a bent cut goes as one wall, its inner corner included, and undo brings it
   const merged = appendHistory(opened, merge.state, "b", 2, "Merge parts");
   assert.equal(merged.entries[1].label, "Merge parts");
   assert.deepEqual(historyStateAt(merged, 1), sliced);
+});
+
+const neighboursOf = (features, state, id) =>
+  mergeableParts(
+    selectFromOsm(applyGeometryEdits(features, state.geometryEdits, state.createdParts), id),
+    state.createdParts,
+  );
+
+test("the merge button offers a drawn neighbour and merges as the wall gesture does", () => {
+  const features = collection(building());
+  const sliced = slice(features, empty(), "way/1");
+  assert.deepEqual(neighboursOf(features, sliced, "way/-1"), ["way/-2"]);
+  assert.deepEqual(
+    mergeSelectedPart(features, sliced, "way/-1", "way/-2"),
+    mergePartsAcrossEdge(features, sliced, "way/-1", [bottom, top]),
+  );
+});
+
+test("the merge button works from either side of a slice and keeps the OSM part", () => {
+  const features = collection(building(), way(2, { "building:part": "yes" }, "part"));
+  const sliced = slice(features, empty(), "way/2");
+  const [drawn] = Object.keys(sliced.createdParts);
+  for (const [selected, neighbour] of [
+    [drawn, "way/2"],
+    ["way/2", drawn],
+  ]) {
+    assert.deepEqual(neighboursOf(features, sliced, selected), [neighbour]);
+    assert.equal(mergeSelectedPart(features, sliced, selected, neighbour).survivor, "way/2");
+  }
+});
+
+test("the merge button offers neither two OSM parts nor a tower over the selected part", () => {
+  const features = twoOsmParts();
+  assert.deepEqual(neighboursOf(features, empty(), "way/2"), []);
+
+  // The tower stands on way/2 and has its wall towards way/3 in common with it.
+  const tower = [bottom, top, [0.0002, 0.0005], bottom];
+  const selection = selectFromOsm(features, "way/2");
+  const drawn = { id: "way/-1", properties: {}, polygons: [{ outer: tower, holes: [] }] };
+  const parts = [...selection.parts, drawn];
+  assert.deepEqual(mergeableParts({ ...selection, parts }, { "way/-1": {} }), []);
 });

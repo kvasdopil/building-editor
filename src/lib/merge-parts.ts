@@ -1,7 +1,7 @@
 import type { FeatureCollection } from "geojson";
-import type { BuildingProperties, LngLat } from "./buildings";
+import type { BuildingProperties, BuildingSelection, LngLat } from "./buildings";
 import type { MaterializedEditState } from "./edit-history";
-import { closeRing, openRing } from "./geometry";
+import { closeRing, openRing, orientRing } from "./geometry";
 import {
   applyGeometryEdits,
   geometryHasVertex,
@@ -171,6 +171,59 @@ function sameGeometry(a: EditableGeometry, b: EditableGeometry): boolean {
   return keys(a) === keys(b);
 }
 
+/** Which of two parts stays: the one in OSM, or the selected one when both are drawn. */
+function mergeRoles(
+  { createdParts }: Pick<MaterializedEditState, "createdParts">,
+  selectedId: string,
+  neighbour: string,
+): [survivor: string, absorbed: string] {
+  if (neighbour in createdParts) return [selectedId, neighbour];
+  if (selectedId in createdParts) return [neighbour, selectedId];
+  throw Error("Only a part drawn in this session can be merged away; both of these are in OSM.");
+}
+
+/** The outer walls of a part as `from|to` keys, every ring wound the same way. */
+function outerWalls({ polygons }: BuildingSelection["selected"]): [string, string][] {
+  return polygons.flatMap(({ outer }) => {
+    const keys = orientRing(outer, "ccw").map(coordinateKey);
+    return keys.map((key, index): [string, string] => [key, keys[(index + 1) % keys.length]]);
+  });
+}
+
+/**
+ * The parts of the same building the selected part can be merged with: they
+ * share an outer wall and at least one of the two was drawn in this session.
+ * Neighbours run a shared wall in opposite directions. A part running it in the
+ * same direction lies on the same side of it, as a tower does on its base, and
+ * is not a neighbour.
+ */
+export function mergeableParts(
+  { selected, parts }: Pick<BuildingSelection, "selected" | "parts">,
+  createdParts: MaterializedEditState["createdParts"],
+): string[] {
+  const walls = new Set(outerWalls(selected).map(([from, to]) => `${from}|${to}`));
+  return parts
+    .filter(({ id }) => id !== selected.id && (id in createdParts || selected.id in createdParts))
+    .filter((part) => {
+      const theirs = outerWalls(part);
+      return (
+        theirs.some(([from, to]) => walls.has(`${to}|${from}`)) &&
+        !theirs.some(([from, to]) => walls.has(`${from}|${to}`))
+      );
+    })
+    .map(({ id }) => id);
+}
+
+/** Merge the selected part with a neighbour from `mergeableParts`. */
+export function mergeSelectedPart(
+  features: FeatureCollection,
+  before: MaterializedEditState,
+  selectedId: string,
+  neighbour: string,
+): PartMerge {
+  return mergeAdjacentParts(features, before, ...mergeRoles(before, selectedId, neighbour));
+}
+
 /**
  * Delete the wall between two building parts, folding one into the other.
  *
@@ -210,12 +263,7 @@ export function mergePartsAcrossEdge(
   if (neighbours.length > 1) throw Error("More than one other part shares this wall.");
   const [neighbour] = neighbours;
 
-  const selectedDrawn = selectedId in before.createdParts;
-  const neighbourDrawn = neighbour in before.createdParts;
-  if (!selectedDrawn && !neighbourDrawn)
-    throw Error("Only a part drawn in this session can be merged away; both of these are in OSM.");
-  const [survivor, absorbed] =
-    selectedDrawn && !neighbourDrawn ? [neighbour, selectedId] : [selectedId, neighbour];
+  const [survivor, absorbed] = mergeRoles(before, selectedId, neighbour);
   return spliceParts(features, before, geometries, survivor, absorbed, a, b);
 }
 

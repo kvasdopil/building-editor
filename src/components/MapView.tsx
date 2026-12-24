@@ -16,14 +16,25 @@ import {
 } from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { FiCornerUpLeft, FiCornerUpRight, FiMove } from "react-icons/fi";
-import { PiExcludeBold, PiKnifeBold, PiPlusCircleBold, PiSelectionPlusBold } from "react-icons/pi";
+import {
+  PiExcludeBold,
+  PiKnifeBold,
+  PiPlusCircleBold,
+  PiSelectionPlusBold,
+  PiUniteBold,
+} from "react-icons/pi";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { BuildingPanel } from "./BuildingPanel";
 import { ChangesSidebar } from "./ChangesSidebar";
 import { useAiGateway } from "@/lib/use-ai-gateway";
 import { gatewayRevision, planGatewayBatch } from "@/lib/gateway-edits";
 import { deleteOutlineNode, edgeId, metricFrame } from "@/lib/gateway-geometry";
-import { mergePartsAcrossEdge } from "@/lib/merge-parts";
+import {
+  mergeableParts,
+  mergePartsAcrossEdge,
+  mergeSelectedPart,
+  type PartMerge,
+} from "@/lib/merge-parts";
 import { movePartBoundary, partAcrossEdge, preparePartBoundary } from "@/lib/part-boundary";
 import { SubmitDialog } from "./SubmitDialog";
 import {
@@ -47,6 +58,7 @@ import {
   planSliceGeometry,
 } from "@/lib/geometry-transaction";
 import { installDevRafShim } from "@/lib/dev-raf-shim";
+import { useEscapeKey } from "@/lib/use-escape-key";
 import {
   applyEditsToBuilding,
   applyEditsToFeatureCollection,
@@ -1430,11 +1442,29 @@ export function MapView() {
   const [sliceActive, setSliceActive] = useState(false);
   const [addPartActive, setAddPartActive] = useState(false);
   const [addNodeActive, setAddNodeActive] = useState(false);
+  /** The part whose merge waits for a click on one of several neighbours. */
+  const [mergeSource, setMergeSource] = useState<string | null>(null);
   const [geometryEdits, setGeometryEdits] = useState<GeometryEditMap>({});
   const [createdParts, setCreatedParts] = useState<CreatedPartMap>({});
   const [selection, setSelection] = useState<BuildingSelection | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(storedSidebarWidth);
   const selectionBuildingId = selection?.building.id ?? null;
+  const mergeNeighbours = useMemo(
+    () =>
+      selection?.selected.properties.role === "part" ? mergeableParts(selection, createdParts) : [],
+    [selection, createdParts],
+  );
+  const canMerge = live && !submitOpen && mergeNeighbours.length > 0;
+  // Starting any other tool, or selecting something else, ends the merge.
+  const mergeActive =
+    canMerge &&
+    mergeSource === selection?.selected.id &&
+    !changesOpen &&
+    !cutHoleActive &&
+    !sliceActive &&
+    !addPartActive &&
+    !addNodeActive &&
+    !photoAdjustActive;
   /** What the view-wide scan is doing, for the line under the LiDAR controls. */
   const [lidarViewNote, setLidarViewNote] = useState<string | null>(null);
   const lidarColourModes = LIDAR_COLOUR_MODES.filter(
@@ -1478,6 +1508,7 @@ export function MapView() {
   const sliceActiveRef = useRef(sliceActive);
   const addPartActiveRef = useRef(addPartActive);
   const addNodeActiveRef = useRef(addNodeActive);
+  const mergeActiveRef = useRef(mergeActive);
   const addNodeTargetRef = useRef<string | null>(null);
   const photoAdjustActiveRef = useRef(photoAdjustActive);
   const suppressSelectionClickRef = useRef(false);
@@ -1529,6 +1560,7 @@ export function MapView() {
   sliceActiveRef.current = sliceActive;
   addPartActiveRef.current = addPartActive;
   addNodeActiveRef.current = addNodeActive;
+  mergeActiveRef.current = mergeActive;
   photoAdjustActiveRef.current = photoAdjustActive;
   treeBrushRef.current = treeBrushActive;
   selectionRef.current = selection;
@@ -1682,6 +1714,7 @@ export function MapView() {
         !cutHoleActiveRef.current &&
         !sliceActiveRef.current &&
         !addPartActiveRef.current &&
+        !mergeActiveRef.current &&
         !photoAdjustActiveRef.current
       )
         instance.getCanvas().style.cursor = cursor;
@@ -1702,6 +1735,7 @@ export function MapView() {
         cutHoleActiveRef.current ||
         sliceActiveRef.current ||
         addPartActiveRef.current ||
+        mergeActiveRef.current ||
         photoAdjustActiveRef.current
       )
         return;
@@ -3217,6 +3251,98 @@ export function MapView() {
     setNotice("Drag an existing node, or press and drag an edge to add one");
   }, [cancelAddNode, cancelAddPartDrawing, cancelHoleDrawing, cancelSliceDrawing]);
 
+  const applyMerge = useCallback(
+    ({ state, survivor, absorbed, removedNodes }: PartMerge) => {
+      labelNextEdit("Merge parts", state);
+      applyHistoryState(state);
+      setSelection(
+        selectFromLocalGeometry(
+          liveFeaturesRef.current,
+          survivor,
+          state.geometryEdits,
+          state.createdParts,
+        ),
+      );
+      setNotice(
+        `Merged ${absorbed} into ${survivor}` +
+          (removedNodes
+            ? `; ${removedNodes} stray ${removedNodes === 1 ? "node" : "nodes"} removed`
+            : ""),
+      );
+    },
+    [applyHistoryState, labelNextEdit],
+  );
+
+  const cancelMerge = useCallback(() => setMergeSource(null), []);
+
+  const mergeWith = useCallback(
+    (neighbour: string) => {
+      const selected = selectionRef.current?.selected.id;
+      if (!selected) return;
+      cancelMerge();
+      try {
+        const before = {
+          edits: editsRef.current,
+          geometryEdits: geometryEditsRef.current,
+          createdParts: createdPartsRef.current,
+        };
+        applyMerge(mergeSelectedPart(liveFeaturesRef.current, before, selected, neighbour));
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not merge the parts.");
+      }
+    },
+    [applyMerge, cancelMerge],
+  );
+
+  /** One neighbour merges at once; with several, the next click on the map picks one. */
+  const toggleMerge = () => {
+    if (mergeActive) {
+      cancelMerge();
+      return;
+    }
+    if (!selection || !canMerge) return;
+    cancelAddNode();
+    cancelAddPartDrawing();
+    cancelHoleDrawing();
+    cancelSliceDrawing();
+    setPhotoAdjustActive(false);
+    if (mergeNeighbours.length === 1) mergeWith(mergeNeighbours[0]);
+    else setMergeSource(selection.selected.id);
+  };
+
+  useEscapeKey(mergeActive, cancelMerge);
+
+  useEffect(() => {
+    // Whatever ended the merge, coming back to the same part must not resume it.
+    if (!mergeActive) {
+      cancelMerge();
+      return;
+    }
+    const map = mapRef.current;
+    if (!map) return;
+    const canvas = map.getCanvas();
+    const neighbourAt = (event: MapMouseEvent) =>
+      map
+        .queryRenderedFeatures(event.point, { layers: ["live-part-fill"] })
+        .map((feature): unknown => feature.properties.id)
+        .find((id): id is string => typeof id === "string" && mergeNeighbours.includes(id));
+    const onMove = (event: MapMouseEvent) => {
+      canvas.style.cursor = neighbourAt(event) ? "pointer" : "not-allowed";
+    };
+    const onClick = (event: MapMouseEvent) => {
+      const neighbour = neighbourAt(event);
+      if (neighbour) mergeWith(neighbour);
+      else setNotice("Click a part that shares a wall with the selected one");
+    };
+    map.on("mousemove", onMove);
+    map.on("click", onClick);
+    return () => {
+      map.off("mousemove", onMove);
+      map.off("click", onClick);
+      canvas.style.cursor = "";
+    };
+  }, [cancelMerge, mergeActive, mergeNeighbours, mergeWith]);
+
   useEffect(() => {
     if (!cutHoleActive || !mapReady) return;
     const map = mapRef.current;
@@ -4172,6 +4298,7 @@ export function MapView() {
       !sliceActiveRef.current &&
       !addPartActiveRef.current &&
       !addNodeActiveRef.current &&
+      !mergeActiveRef.current &&
       !photoAdjustActiveRef.current &&
       !editHistory.grouping &&
       !submitOpen &&
@@ -4199,24 +4326,9 @@ export function MapView() {
           selection.selected.id,
           edge,
         );
-        labelNextEdit("Merge parts", merge.state);
-        applyHistoryState(merge.state);
-        setSelection(
-          selectFromLocalGeometry(
-            liveFeaturesRef.current,
-            merge.survivor,
-            merge.state.geometryEdits,
-            merge.state.createdParts,
-          ),
-        );
+        applyMerge(merge);
         hoveredEdge = null;
         setEdgeHover(null);
-        setNotice(
-          `Merged ${merge.absorbed} into ${merge.survivor}` +
-            (merge.removedNodes
-              ? `; ${merge.removedNodes} stray ${merge.removedNodes === 1 ? "node" : "nodes"} removed`
-              : ""),
-        );
       } catch (error) {
         setNotice(error instanceof Error ? error.message : "Could not merge the parts.");
       }
@@ -4245,6 +4357,7 @@ export function MapView() {
         cutHoleActiveRef.current ||
         sliceActiveRef.current ||
         addPartActiveRef.current ||
+        mergeActiveRef.current ||
         photoAdjustActiveRef.current
       )
         return;
@@ -4359,6 +4472,7 @@ export function MapView() {
         sliceActiveRef.current ||
         addPartActiveRef.current ||
         addNodeActiveRef.current ||
+        mergeActiveRef.current ||
         photoAdjustActiveRef.current
       )
         return;
@@ -4404,6 +4518,7 @@ export function MapView() {
         cutHoleActiveRef.current ||
         sliceActiveRef.current ||
         addPartActiveRef.current ||
+        mergeActiveRef.current ||
         photoAdjustActiveRef.current
       )
         return;
@@ -4481,9 +4596,9 @@ export function MapView() {
     addNodeActive,
     addPartActive,
     applyHistoryState,
+    applyMerge,
     cutHoleActive,
     editHistory.grouping,
-    labelNextEdit,
     live,
     mapReady,
     photoAdjustActive,
@@ -5094,6 +5209,32 @@ export function MapView() {
                   Add node
                 </span>
               </span>
+              <span className="group relative flex">
+                <button
+                  type="button"
+                  onClick={toggleMerge}
+                  disabled={!canMerge}
+                  aria-label="Merge parts"
+                  aria-describedby="merge-parts-tooltip"
+                  aria-pressed={mergeActive}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-md transition-colors ${
+                    mergeActive
+                      ? "border-violet-700 bg-violet-700 text-white hover:bg-violet-800"
+                      : canMerge
+                        ? "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  <PiUniteBold className="h-5 w-5" aria-hidden />
+                </button>
+                <span
+                  id="merge-parts-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2 rounded-md bg-slate-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-md transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+                >
+                  {canMerge ? "Merge parts" : "Merge parts: select a new part or its neighbour"}
+                </span>
+              </span>
             </>
           )}
         </div>
@@ -5121,6 +5262,12 @@ export function MapView() {
       {addNodeActive && (
         <div className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-violet-700 px-4 py-1.5 text-sm font-medium text-white shadow-lg">
           Drag a node or a wall handle, or press and drag an edge to add a node · Esc exits
+        </div>
+      )}
+
+      {mergeActive && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-violet-700 px-4 py-1.5 text-sm font-medium text-white shadow-lg">
+          Click the neighbouring part to merge with · Esc cancels
         </div>
       )}
 
