@@ -85,3 +85,7 @@ Related documents:
   Why tree changes are counted and listed in the Changes sidebar, why accepted trees are one
   group, and why the two changesets stay apart. Read before changing the sidebar or where a
   review is opened from.
+- [0027 - Changesets are saved in the Blob store, per OSM account](0027-changesets-are-saved-in-the-blob-store.md):
+  Why pending changes saved without submitting are documents in the private Blob store, owned by the
+  OSM account and replaced only at the revision read. Read before changing how or where they are
+  stored, or adding a database.

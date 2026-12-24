@@ -21,6 +21,16 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { BuildingPanel } from "./BuildingPanel";
 import { ChangesSidebar } from "./ChangesSidebar";
 import { useAiGateway } from "@/lib/use-ai-gateway";
+import {
+  type ChangesetContent,
+  contentBounds,
+  contentFingerprint,
+  countBuildingChanges,
+  countTreeChanges,
+  EMPTY_CONTENT,
+} from "@/lib/changesets/content";
+import { useChangesets } from "@/lib/changesets/use-changesets";
+import { useOsmAuth } from "@/lib/osm/use-osm-auth";
 import { gatewayRevision, planGatewayBatch } from "@/lib/gateway-edits";
 import { deleteOutlineNode, edgeId, metricFrame } from "@/lib/gateway-geometry";
 import { mergePartsAcrossEdge } from "@/lib/merge-parts";
@@ -1494,6 +1504,8 @@ export function MapView() {
   /** The accepted trees under review for upload, or null while that is closed. */
   const [treeSubmission, setTreeSubmission] = useState<TreeUploadCandidates | null>(null);
   const treeBrushRef = useRef(false);
+  /** Either review is open, and may be uploading what is pending. */
+  const reviewOpenRef = useRef(false);
   const treeBrushActive = treeBrush && editorMode === "trees" && mapReady;
   const onTreeBrushStroke = useCallback(({ accepted, returned, retyped }: BrushStroke) => {
     const said = [
@@ -1531,23 +1543,12 @@ export function MapView() {
   addNodeActiveRef.current = addNodeActive;
   photoAdjustActiveRef.current = photoAdjustActive;
   treeBrushRef.current = treeBrushActive;
+  reviewOpenRef.current = submitOpen || treeSubmission !== null;
   selectionRef.current = selection;
   geometryEditsRef.current = geometryEdits;
   createdPartsRef.current = createdParts;
   editsRef.current = edits.edits;
-  const createdPartChangeCount = Object.values(createdParts).reduce(
-    (count, feature) => count + 1 + Object.keys(feature.properties.tags ?? {}).length,
-    0,
-  );
-  const distinctTagEditCount = Object.entries(edits.edits).reduce((count, [entity, edit]) => {
-    const createdTags = createdParts[entity]?.properties.tags as Record<string, string> | undefined;
-    return (
-      count +
-      Object.keys(edit.changed).filter((key) => !createdTags || !(key in createdTags)).length
-    );
-  }, 0);
-  const changeCount =
-    distinctTagEditCount + Object.keys(geometryEdits).length + createdPartChangeCount;
+  const changeCount = countBuildingChanges({ edits: edits.edits, geometryEdits, createdParts });
   // The trees side of the same counter: each accepted tree, and each changed tag of one in OSM.
   const treeChangeCount =
     treeState.accepted + treeState.pending.edits.reduce((sum, { rows }) => sum + rows.length, 0);
@@ -2252,7 +2253,122 @@ export function MapView() {
     ready: edits.ready && geometryReady,
     apply: applyHistoryState,
   });
-  const { clear: clearEditHistory, labelNext: labelNextEdit } = editHistory;
+  const {
+    clear: clearEditHistory,
+    labelNext: labelNextEdit,
+    restart: restartEditHistory,
+  } = editHistory;
+
+  // One sign-in for the page: two would both answer the popup, and the second
+  // finds its code already used.
+  const auth = useOsmAuth();
+  /** Everything pending, as a saved changeset holds it. */
+  const pendingContent = (): ChangesetContent => ({
+    schemaVersion: 1,
+    edits: editsRef.current,
+    geometryEdits: geometryEditsRef.current,
+    createdParts: createdPartsRef.current,
+    compoundEdits: editHistory.compoundEdits(),
+    trees: treeModeRef.current?.pendingTrees() ?? EMPTY_CONTENT.trees,
+  });
+  /** Put other pending changes in place of all the present ones. */
+  const replacePending = (content: ChangesetContent) => {
+    const state: MaterializedEditState = {
+      edits: content.edits,
+      geometryEdits: content.geometryEdits,
+      createdParts: content.createdParts,
+    };
+    // What was selected may be a part that exists only in the changes put away.
+    selectionRef.current = null;
+    pendingSelectRef.current = null;
+    setSelection(null);
+    setValidationLocation(null);
+    restartEditHistory(state, content.compoundEdits);
+    applyHistoryState(state);
+    treeModeRef.current?.replacePending(content.trees);
+  };
+  /** A drag or a drawing tool is under way. Read when asked, as it can start between renders. */
+  const isDrawing = useCallback(
+    () =>
+      dragActiveRef.current ||
+      cutHoleActiveRef.current ||
+      sliceActiveRef.current ||
+      addPartActiveRef.current ||
+      addNodeActiveRef.current,
+    [],
+  );
+  /**
+   * Pending changes are only read or replaced whole, never under a half-made
+   * drawing that would land on whatever took their place.
+   */
+  const requireIdleEditor = () => {
+    if (!editHistory.ready || !treeModeRef.current)
+      throw new Error("The local draft is still loading.");
+    if (isDrawing()) throw new Error("Finish the active edit first.");
+  };
+  const changesets = useChangesets({
+    account: auth.status === "signed-in" ? (auth.user?.id ?? null) : null,
+    listing: changesOpen,
+    capture: (previousBounds) => {
+      requireIdleEditor();
+      const content = pendingContent();
+      return {
+        content,
+        summary: {
+          buildings: countBuildingChanges(content),
+          trees: countTreeChanges(content.trees),
+          bounds: contentBounds(
+            content,
+            liveFeaturesRef.current,
+            (id) => treeModeRef.current?.positionOf(id) ?? null,
+            previousBounds,
+          ),
+        },
+      };
+    },
+    apply: (content, meta) => {
+      requireIdleEditor();
+      // An upload from the review clears everything pending once it lands. Reading
+      // stays allowed: that is how what was uploaded leaves the open changeset.
+      if (reviewOpenRef.current) throw new Error("Close the review first.");
+      replacePending(content);
+      if (!meta) return;
+      const { name, bounds, buildings, trees } = meta;
+      if (buildings === 0 || trees === 0) chooseEditorMode(trees > 0 ? "trees" : "buildings");
+      if (bounds) mapRef.current?.fitBounds(padBounds(bounds, 30), { maxZoom: 18 });
+      setNotice(`Opened “${name}”`);
+    },
+  });
+  // Reads every pending change, so only when something is compared with it.
+  const comparing = changesOpen && changesets.active !== null && pendingCount > 0;
+  const pendingTrees = treeState.pending;
+  const pendingFingerprint = useMemo(
+    () =>
+      comparing && pendingTrees
+        ? contentFingerprint({
+            edits: edits.edits,
+            geometryEdits,
+            createdParts,
+            trees: treeModeRef.current?.pendingTrees() ?? EMPTY_CONTENT.trees,
+          })
+        : "",
+    [comparing, edits.edits, geometryEdits, createdParts, pendingTrees],
+  );
+  // Once everything is reverted, discarded or undone, what is made next is not a
+  // new version of the open changeset, and uploading it must not delete that one.
+  // An upload empties the changes too, with its review open, and settles it itself.
+  const hadPendingRef = useRef(false);
+  const detachChangeset = changesets.detach;
+  useEffect(() => {
+    if (pendingCount === 0 && hadPendingRef.current && !reviewOpenRef.current) detachChangeset();
+    hadPendingRef.current = pendingCount > 0;
+  }, [pendingCount, detachChangeset]);
+  /** What was uploaded must not be offered again when its changeset is opened. */
+  const updateSavedAfterUpload = () => {
+    void changesets.afterUpload().then((said) => {
+      if (said) setNotice(said);
+    });
+  };
   const geometryRevertReason = editHistory.geometryRevertReason;
   const acceptGeometryTransaction = useCallback(
     (nextGeometryEdits: GeometryEditMap, nextCreatedParts: CreatedPartMap) => {
@@ -2351,6 +2467,7 @@ export function MapView() {
       setNotice("Applied local building edits");
       return results;
     },
+    changesets: changesets.tools,
   });
 
   const roundSelectedHeights = (step: number): string | null => {
@@ -2391,15 +2508,7 @@ export function MapView() {
         (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
       )
         return;
-      if (
-        dragActiveRef.current ||
-        cutHoleActiveRef.current ||
-        sliceActiveRef.current ||
-        addPartActiveRef.current ||
-        addNodeActiveRef.current ||
-        editHistory.grouping
-      )
-        return;
+      if (isDrawing() || editHistory.grouping) return;
       const key = event.key.toLowerCase();
       const redo = key === "y" || (key === "z" && event.shiftKey);
       if (key !== "z" && key !== "y") return;
@@ -2410,7 +2519,7 @@ export function MapView() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editHistory]);
+  }, [editHistory, isDrawing]);
 
   /**
    * Drop tag overrides whose drawn element is gone. Storage can be unavailable,
@@ -4977,12 +5086,12 @@ export function MapView() {
               setTreeBrush(false);
               setChangesOpen(true);
             }}
-            disabled={pendingCount === 0}
+            title="Pending changes and saved changesets"
             aria-controls="changes-sidebar"
             className={`rounded-lg px-3 py-2 text-sm font-semibold shadow-md transition-colors ${
               pendingCount > 0
                 ? "bg-violet-700 text-white hover:bg-violet-800"
-                : "cursor-not-allowed bg-slate-200 text-slate-500"
+                : "bg-white text-slate-700 hover:bg-violet-50 hover:text-violet-800"
             }`}
           >
             {pendingCount} {pendingCount === 1 ? "change" : "changes"}
@@ -5132,6 +5241,13 @@ export function MapView() {
 
       <ChangesSidebar
         open={changesOpen}
+        saved={{
+          auth,
+          changesets,
+          pendingCount,
+          fingerprint: pendingFingerprint,
+          ready: editHistory.ready && mapReady,
+        }}
         selectedId={
           (editorMode === "trees" ? treeState.selected?.key : selection?.selected.id) ?? null
         }
@@ -5174,6 +5290,7 @@ export function MapView() {
 
       {treeSubmission && (
         <TreeSubmitDialog
+          auth={auth}
           candidates={treeSubmission}
           onClose={() => setTreeSubmission(null)}
           onRefused={() => {
@@ -5184,6 +5301,7 @@ export function MapView() {
           }}
           onUploaded={(uploaded, edited) => {
             treeModeRef.current?.markUploaded(uploaded, edited);
+            updateSavedAfterUpload();
             // Read each tile a written tree stands in again, past every cache,
             // so the map has them from OSM rather than from this browser's memory.
             const keys = new Set([
@@ -5202,6 +5320,7 @@ export function MapView() {
 
       <SubmitDialog
         open={submitOpen}
+        auth={auth}
         input={submitInput}
         displayed={displayedFeatures}
         onClose={() => setSubmitOpen(false)}
@@ -5211,7 +5330,10 @@ export function MapView() {
         }}
         onLocate={locateValidationIssue}
         onFix={fixValidationIssue}
-        onUploaded={onUploaded}
+        onUploaded={() => {
+          onUploaded();
+          updateSavedAfterUpload();
+        }}
       />
 
       <BuildingPanel

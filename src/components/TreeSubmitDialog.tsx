@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { FiUploadCloud, FiX } from "react-icons/fi";
-import { useOsmAuth } from "@/lib/osm/use-osm-auth";
+import { errorIn } from "@/lib/json-request";
+import type { OsmAuth } from "@/lib/osm/use-osm-auth";
 import type { UploadResult } from "@/lib/osm/upload";
 import { isUsableComment } from "@/lib/osm/validate";
 import { useEscapeKey } from "@/lib/use-escape-key";
@@ -18,6 +19,7 @@ import type { TreeUploadCandidates } from "@/lib/trees/tree-mode";
 import { Account, DEFAULT_SOURCE } from "./SubmitDialog";
 
 interface TreeSubmitDialogProps {
+  auth: OsmAuth;
   /** The accepted trees, sorted for upload. The dialog is mounted for one review of them. */
   candidates: TreeUploadCandidates;
   onClose: () => void;
@@ -46,16 +48,6 @@ const KIND_LABELS = {
   palm: "palm",
 } as const;
 
-/** The reason the upload route gave, when it gave one. */
-function errorIn(value: unknown): string | null {
-  return typeof value === "object" &&
-    value !== null &&
-    "error" in value &&
-    typeof value.error === "string"
-    ? value.error
-    : null;
-}
-
 const plural = (count: number) => `${count} ${count === 1 ? "tree" : "trees"}`;
 
 /** "3 new trees and 2 changed trees", with whichever part is empty left out. */
@@ -72,13 +64,13 @@ function summary(added: number, changed: number): string {
  * account they will be attributed to, and the changeset's comment and source.
  */
 export function TreeSubmitDialog({
+  auth,
   candidates,
   onClose,
   onRefused,
   onUploaded,
 }: TreeSubmitDialogProps) {
   const trees = candidates.ready;
-  const auth = useOsmAuth();
   const changeset = useMemo(
     () => buildTreeChangeset(trees, candidates.edits),
     [trees, candidates.edits],

@@ -33,7 +33,8 @@ Every secret is a Vercel Production environment variable:
   user arrived on, so a deployment reached under any other host cannot complete a sign-in.
 - `GEOTORGET_LOGIN`, `GEOTORGET_PASSWORD` — server-only national laser-data credentials.
 - `BLOB_READ_WRITE_TOKEN` — server-only token of the project's **private** Vercel Blob store
-  `building-editor-point-tiles` (`iad1`, beside the functions), which Vercel sets when the store is
+  `building-editor-point-tiles` (`iad1`, beside the functions), which also holds the saved
+  changesets and which Vercel sets when the store is
   connected to the project. It is connected to **Production only**, so neither preview deployments
   nor local development write tiles into the production store: previews keep tiles in per-instance
   memory only, and log a warning saying so; local development uses the disk cache. `vercel blob
@@ -84,6 +85,11 @@ The laser point tiles (`/api/skog`, `/api/ign`) do have one: a private Vercel Bl
 after the response ([ADR 0014](../../adr/0014-point-tiles-cached-in-vercel-blob.md)). Because the
 store outlives deployments, a change to how a tile is produced or encoded bumps the `v1`. Its disk
 fallback is for development only.
+
+The same store keeps the changesets users save, under `changesets/v1/`
+([ADR 0027](../../adr/0027-changesets-are-saved-in-the-blob-store.md)). Those are somebody's work and
+cannot be produced again: **never empty or replace the store** to clear tiles; delete
+`point-tiles/` alone.
 
 ## What the CDN may keep
 

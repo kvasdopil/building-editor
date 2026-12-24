@@ -1596,3 +1596,54 @@ test("autosuggest cannot win by hiding difficult returns behind a taller tower",
   assert.deepEqual(base.autosuggestWins, []);
   assert.ok(report.flags.some((f) => f.kind === "visibility_changed" && f.part === "$base"));
 });
+
+test("changeset tools reach the editor and give up unsaved work only when told to", async () => {
+  const calls = [];
+  const record =
+    (name) =>
+    async (...args) => {
+      calls.push([name, ...args]);
+      return { id: "a", revision: 1 };
+    };
+  const changesets = Object.fromEntries(
+    ["list", "save", "open", "close", "remove"].map((name) => [name, record(name)]),
+  );
+  const { bridge, tools } = testGateway(
+    undefined,
+    features,
+    undefined,
+    undefined,
+    undefined,
+    changesets,
+  );
+  await bridge.list_changesets();
+  await bridge.save_changeset({ name: " Block 3 " });
+  await bridge.save_changeset();
+  await bridge.open_changeset({ id: "a" });
+  await bridge.open_changeset({ id: "a", discard: true });
+  await bridge.close_changeset({ discard: "yes" });
+  await bridge.delete_changeset({ id: "a", revision: 2 });
+  assert.deepEqual(calls, [
+    ["list"],
+    ["save", "Block 3"],
+    ["save", undefined],
+    ["open", "a", false],
+    ["open", "a", true],
+    ["close", false],
+    ["remove", "a", 2],
+  ]);
+  await assert.rejects(bridge.save_changeset({ name: " " }), /Provide a name/);
+  await assert.rejects(bridge.open_changeset({}), /changeset id/);
+  await assert.rejects(bridge.delete_changeset({ id: "a" }), /revision/);
+  assert.equal(calls.length, 7);
+
+  const names = Object.keys(bridge).filter((name) => name.endsWith("_changeset"));
+  assert.equal(names.length, 4);
+  for (const name of [...names, "list_changesets"])
+    assert.ok(
+      tools.some((tool) => tool.name === name),
+      name,
+    );
+  const save = tools.find(({ name }) => name === "save_changeset");
+  assert.deepEqual(JSON.parse(await save.execute({ name: "x" })), { id: "a", revision: 1 });
+});

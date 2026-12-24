@@ -277,6 +277,8 @@ relation in a plain `<delete>`, deleted member ways in `<delete if-unused="true"
 way that a relation outside the loaded data still lists. A diff upload is atomic — everything lands or nothing does —
 so there is no partial state to reconcile.
 
+- **A review cannot be closed or acted on while it uploads.** The upload clears what is pending when
+  it lands, so nothing else may take its place meanwhile ([saved changesets](saved-changesets.md)).
 - **The document is rendered on the server from the reviewed plan**, not posted as text by the browser,
   so the review and the upload come from the same function. The only difference is the changeset id,
   which does not exist until the create call returns.
@@ -292,7 +294,8 @@ so there is no partial state to reconcile.
   is a pending-refresh marker, so a reload or a run of failed retries still reads it fresh rather than
   from a copy that predates the upload (ADR 0002).
 - **Pending changes are dropped once the changeset lands.** Keeping them would re-propose an edit that
-  has already been made, and a drawn part would keep its placeholder id forever.
+  has already been made, and a drawn part would keep its placeholder id forever. For the same reason
+  the upload is taken out of the open saved changeset ([saved-changesets.md](saved-changesets.md#after-an-upload)).
 - **A signed-in account is the whole permission to write.** This is an authoring tool: an account that
   granted `write_api` may upload to whichever host `OSM_OAUTH_BASE` names, real map included. No
   deployment-level setting stands between the two. What remains is a confirmation before writing to a

@@ -37,6 +37,7 @@ import { fetchBuildingTerrain } from "./terrain";
 import { objectSchema } from "./gateway-schema";
 import { fitStructure } from "./gateway-structure";
 import { splitWings, wingsSchema, type WingsInput } from "./gateway-wings";
+import type { ChangesetTools } from "./changesets/use-changesets";
 
 type EditInput = GatewayBatch | { batches: GatewayBatch[] };
 type ToolInput<Action> = Omit<
@@ -51,6 +52,7 @@ type RoundHeightsInput = ToolInput<"round_heights">;
 interface Editor {
   read: () => Draft;
   apply: (batches: GatewayBatch[]) => ReturnType<typeof planGatewayBatch>["results"];
+  changesets: ChangesetTools;
 }
 interface ModelContext {
   registerTool(tool: object, options: { signal: AbortSignal }): Promise<void>;
@@ -99,6 +101,9 @@ export function useAiGateway(editor: Editor) {
       {
         read: () => latest.current.read(),
         apply: (batches) => latest.current.apply(batches),
+        get changesets() {
+          return latest.current.changesets;
+        },
       },
       controller.signal,
     );
@@ -307,21 +312,52 @@ export function createGateway(
     id: schema.target,
     geometry: schema.operations.items.properties.geometry,
   };
-  function analysisTool<T>(
+  function asyncTool<T>(
     name: string,
     description: string,
     inputSchema: object,
     run: (input: T, signal?: AbortSignal) => Promise<unknown>,
+    annotations: object = { readOnlyHint: true },
   ) {
     return {
       name,
       description,
       inputSchema,
-      annotations: { readOnlyHint: true },
+      annotations,
       execute: async (input: T, { signal }: { signal?: AbortSignal } = {}) =>
         JSON.stringify(await run(input, signal)),
     };
   }
+  const savedChangesets = () => {
+    lifetime.throwIfAborted();
+    return editor.changesets;
+  };
+  const changesetId = (id: unknown): string => {
+    if (typeof id !== "string" || id === "")
+      throw Error("Provide a changeset id from list_changesets.");
+    return id;
+  };
+  // Only a literal true gives up unsaved work. What the editor keeps is handed out as a copy.
+  const changesets = {
+    list_changesets: async () => structuredClone(await savedChangesets().list()),
+    save_changeset: async ({ name }: { name?: string } = {}) => {
+      if (name !== undefined && (typeof name !== "string" || name.trim() === ""))
+        throw Error("Provide a name, or omit it to save over the open changeset.");
+      return structuredClone(await savedChangesets().save(name?.trim()));
+    },
+    open_changeset: async ({ id, discard }: { id: string; discard?: boolean }) =>
+      structuredClone(await savedChangesets().open(changesetId(id), discard === true)),
+    close_changeset: async ({ discard }: { discard?: boolean } = {}) => {
+      await savedChangesets().close(discard === true);
+      return { closed: true };
+    },
+    delete_changeset: async ({ id, revision }: { id: string; revision: number }) => {
+      if (!Number.isInteger(revision))
+        throw Error("Provide the changeset's revision from list_changesets.");
+      await savedChangesets().remove(changesetId(id), revision);
+      return { deleted: id };
+    },
+  };
   const getInstructions = async () => {
     const response = await fetch("/RECONSTRUCTION.md", { signal: lifetime });
     if (!response.ok)
@@ -359,97 +395,97 @@ export function createGateway(
       {},
       repairs.revert_building,
     ),
-    analysisTool(
+    asyncTool(
       "get_survey",
       "Read a north-up block grid of absolute elevations, counts, ground and missing cells.",
       schema.surveyGrid,
       grid,
     ),
-    analysisTool(
+    asyncTool(
       "sample_heights",
       "Sample a bbox or line across buildings, including ground outside footprints.",
       schema.heights,
       survey,
     ),
-    analysisTool(
+    asyncTool(
       "sample_profile",
       "Measure a line profile with distance, coordinates, elevation and count per bin.",
       schema.profile,
       profile,
     ),
-    analysisTool(
+    asyncTool(
       "render_heightmap",
       "Render a north-up elevation PNG with metric grid, legend and local boundaries.",
       schema.heightmap,
       render,
     ),
-    analysisTool(
+    asyncTool(
       "detect_features",
       "Survey a loaded block for pointed and flat towers, courtyard features and repeated façade details. Review candidates before modelling.",
       schema.detectFeatures,
       detect,
     ),
-    analysisTool(
+    asyncTool(
       "review_block",
       "Review current or staged buildings together, including unexplained features, footprint checks and per-part autosuggest comparisons.",
       schema.reviewBlock,
       review,
     ),
-    analysisTool(
+    asyncTool(
       "fit_tower",
       "Compare square, circular, oval and diamond tower footprints around a measured center. Returns proposals without changing the draft.",
       towerFitSchema,
       tower,
     ),
-    analysisTool(
+    asyncTool(
       "round_corner",
       "Plan a tangent façade arc around an outline node, optionally sharing the curve with an oval tower. Preview the returned operations before applying.",
       roundCornerSchema,
       corner,
     ),
-    analysisTool(
+    asyncTool(
       "courtyard_tower",
       "Plan a round stair tower in the inner corner of an undivided L-shaped building, curving the yard wall around it. Preview the returned operations before applying.",
       courtyardTowerSchema,
       yardTower,
     ),
-    analysisTool(
+    asyncTool(
       "split_wings",
       "Compare one roof over an L- or U-shaped footprint with diagonal cuts and a roof for each wing. Returns ranked proposals without changing the draft.",
       wingsSchema,
       wings,
     ),
-    analysisTool(
+    asyncTool(
       "render_comparison",
       "Compare the model and LiDAR from above or from the four cardinal directions, including proposed edits.",
       renderComparisonSchema,
       views,
     ),
-    analysisTool(
+    asyncTool(
       "analyze_outline",
       "Inspect both sides of walls for clipped corners, recesses and projections. Review evidence before editing.",
       schema.outlineAnalysis,
       outline,
     ),
-    analysisTool(
+    asyncTool(
       "fit_structure",
       "Compare gable, gambrel and measured balcony setbacks. Choose a part for divided buildings.",
       schema.structure,
       structure,
     ),
-    analysisTool(
+    asyncTool(
       "compare_models",
       "Score current, autosuggest on proposed geometry, and proposed models with per-part errors.",
       schema.comparison,
       compare,
     ),
-    analysisTool(
+    asyncTool(
       "fit_tags",
       "Fit one target or several parts against LiDAR, optionally after staging operations. Use $refs for proposed parts. `recommended` is the side panel's ridge reading, scored and ready to apply; start heights from it.",
       schema.fit,
       fit,
     ),
-    analysisTool(
+    asyncTool(
       "evaluate_area",
       "Dry-run revisioned building batches over a loaded block. Returns scores and a combined signed residual map.",
       schema.areaEvaluation,
@@ -616,6 +652,44 @@ export function createGateway(
       execute: async (input: EvaluationInput, { signal }: { signal?: AbortSignal } = {}) =>
         JSON.stringify(await evaluateModel(input, signal)),
     },
+    asyncTool(
+      "list_changesets",
+      "List the signed-in account's saved changesets, which one is open, and whether the pending building and tree changes are saved.",
+      objectSchema({}),
+      changesets.list_changesets,
+      { readOnlyHint: true, untrustedContentHint: true },
+    ),
+    asyncTool(
+      "save_changeset",
+      "Save all pending building and tree changes on the server without submitting them to OSM. Give a name for a new changeset; omit it to save over the open one.",
+      objectSchema({ name: schema.changesetName }),
+      changesets.save_changeset,
+      {},
+    ),
+    asyncTool(
+      "open_changeset",
+      "Replace all pending changes with a saved changeset's and move the map to it. Refused while pending changes are unsaved unless discard is true. Not undoable.",
+      objectSchema({ id: schema.changesetId, discard: schema.discard }, ["id"]),
+      changesets.open_changeset,
+      { destructiveHint: true },
+    ),
+    asyncTool(
+      "close_changeset",
+      "Clear all pending changes and leave the saved changeset as it is. Refused while pending changes are unsaved unless discard is true. Not undoable.",
+      objectSchema({ discard: schema.discard }),
+      changesets.close_changeset,
+      { destructiveHint: true },
+    ),
+    asyncTool(
+      "delete_changeset",
+      "Permanently delete a saved changeset at the given revision. Pending changes stay in the editor.",
+      objectSchema({ id: schema.changesetId, revision: schema.changesetRevision }, [
+        "id",
+        "revision",
+      ]),
+      changesets.delete_changeset,
+      { destructiveHint: true },
+    ),
   ];
 
   // Clone results so callers on either surface cannot mutate editor state.
@@ -652,6 +726,7 @@ export function createGateway(
     move_part_boundary: (input: BoundaryInput) => structuredClone(movePartBoundary(input)),
     round_heights: (input: RoundHeightsInput) => structuredClone(roundHeights(input)),
     evaluate_model: async (input: EvaluationInput) => structuredClone(await evaluateModel(input)),
+    ...changesets,
   });
   return { bridge, tools };
 }

@@ -276,7 +276,7 @@ function isConfidence(value: unknown): value is TreeConfidence {
   return TREE_CONFIDENCES.some((confidence) => confidence === value);
 }
 
-function isAcceptedTree(value: unknown): value is AcceptedTree {
+export function isAcceptedTree(value: unknown): value is AcceptedTree {
   if (typeof value !== "object" || value === null) return false;
   return (
     "key" in value &&
@@ -326,12 +326,18 @@ function writeStored(storageKey: string, trees: Iterable<unknown>): void {
   }
 }
 
-function readAccepted(): Map<string, AcceptedTree> {
-  const trees = readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree);
-  // A length stored before the limits existed is held to them too, so nothing
-  // over a limit can be uploaded.
+/**
+ * Stored trees by key. A length stored before the limits existed is held to
+ * them too, so nothing over a limit can be uploaded.
+ */
+function acceptedByKey(trees: AcceptedTree[]): Map<string, AcceptedTree> {
   for (const tree of trees) patchAcceptedTree(tree, { height: tree.height, crown: tree.crown });
   return new Map(trees.map((tree) => [tree.key, tree]));
+}
+
+function readAccepted(): Map<string, AcceptedTree> {
+  const trees = readStored(ACCEPTED_STORAGE_KEY, isAcceptedTree);
+  return acceptedByKey(trees);
 }
 
 function writeAccepted(accepted: Map<string, AcceptedTree>): void {
@@ -339,14 +345,20 @@ function writeAccepted(accepted: Map<string, AcceptedTree>): void {
 }
 
 /** A pending change to a tree in OSM, kept until it is uploaded or discarded. */
-interface StoredEdit extends TreeEdit {
+export interface StoredTreeEdit extends TreeEdit {
   /** The OSM element id, `node/123`. */
   id: string;
 }
 
 const isLength = (value: unknown) => value === undefined || typeof value === "number";
 
-function isStoredEdit(value: unknown): value is StoredEdit {
+/** Everything pending in Trees mode, to keep somewhere else. */
+export interface PendingTrees {
+  accepted: AcceptedTree[];
+  edits: StoredTreeEdit[];
+}
+
+export function isPendingTreeEdit(value: unknown): value is StoredTreeEdit {
   if (typeof value !== "object" || value === null) return false;
   return (
     "id" in value &&
@@ -559,7 +571,7 @@ export class TreeMode {
   private readonly results = new Map<string, TileSearch>();
   private readonly running = new Set<string>();
   private readonly waiting: TileId[] = [];
-  private readonly accepted = readAccepted();
+  private accepted = readAccepted();
   private uploaded = readStored(UPLOADED_STORAGE_KEY, isUploadedTree);
   /** Proposals as last drawn, for a click to find the one it landed on. */
   private drawn = new Map<string, DetectedTree>();
@@ -572,7 +584,7 @@ export class TreeMode {
   private mappedById = new Map<string, MappedTreeFeature>();
   /** Changes to trees in OSM, by id, waiting to be uploaded. */
   private edits = new Map(
-    readStored(EDITS_STORAGE_KEY, isStoredEdit).map((edit) => [edit.id, edit]),
+    readStored(EDITS_STORAGE_KEY, isPendingTreeEdit).map((edit) => [edit.id, edit]),
   );
   /** What trees in OSM became in uploads from here, until the loaded data shows it. */
   private saved = new Map(
@@ -806,6 +818,31 @@ export class TreeMode {
     if (!this.edits.delete(id)) return;
     this.saveAccepted();
     this.publish();
+  }
+
+  /** Copies of the accepted trees and pending changes, to save them elsewhere. */
+  pendingTrees(): PendingTrees {
+    return {
+      accepted: [...this.accepted.values()].map((tree) => ({ ...tree })),
+      edits: [...this.edits.values()].map((edit) => ({ ...edit })),
+    };
+  }
+
+  /** Put other accepted trees and pending changes in place of the present ones. */
+  replacePending({ accepted, edits }: PendingTrees): void {
+    this.accepted = acceptedByKey(accepted.map((tree) => ({ ...tree })));
+    // Merged with itself, which holds each length to its limit.
+    this.edits = new Map(edits.map((edit) => [edit.id, mergeTreeEdit(edit, edit)]));
+    this.selectedKey = null;
+    this.dropSettledEdits();
+    this.saveAccepted();
+    this.publish();
+  }
+
+  /** Where a tree in OSM stands, or null while its node is not loaded. */
+  positionOf(id: string): [number, number] | null {
+    const tree = this.mappedById.get(id);
+    return tree ? [tree.lon, tree.lat] : null;
   }
 
   /** Take one accepted tree back to the proposals. */

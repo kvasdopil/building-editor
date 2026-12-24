@@ -9,3 +9,13 @@ export async function readJsonBody<T>(request: Request): Promise<T | null> {
     return null;
   }
 }
+
+/** The reason a route gave for refusing, when it gave one. */
+export function errorIn(value: unknown): string | null {
+  return typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    typeof value.error === "string"
+    ? value.error
+    : null;
+}

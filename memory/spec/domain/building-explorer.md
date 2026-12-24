@@ -401,7 +401,8 @@ The laser is the only source of advice. Stockholm's LOD1 model, which once took 
 had a confident value and also estimated `building:levels`, was removed
 ([ADR 0021](../../adr/0021-lod1-is-removed.md)); no level count is suggested now.
 
-The whole pending change set is local only and persists in IndexedDB, so a reload keeps it: tag
+The working copy of the pending changes is local and persists in IndexedDB, so a reload keeps it; it
+reaches the server only when saved as a changeset ([saved-changesets.md](saved-changesets.md)). It is tag
 overrides keyed per OSM element, footprint overrides and drawn parts under their own store. Both
 halves must persist together — a tag override that outlives the part it describes is a pending
 change pointing at nothing, and reused part ids would let it attach itself to the next drawn part.
@@ -413,7 +414,8 @@ confirmed action is one atomic history entry, including all tag, geometry, share
 created-part effects committed in that render. Undo and redo restore the complete entry together and
 survive reload with their cursor and redo tail intact; a new edit after undo discards that tail.
 Generated part ids stored in a redo entry are reused exactly. Upload success clears the history and
-cannot itself be undone. An active draw or drag owns its gesture until completion or cancellation,
+cannot itself be undone. Opening or closing a saved changeset starts the history again from what it
+put in place. An active draw or drag owns its gesture until completion or cancellation,
 so editor undo is disabled while one is in progress. Cmd/Ctrl+Z undoes, Cmd/Ctrl+Shift+Z and Ctrl+Y
 redo, except while a text-editing control owns the shortcut. Property removal, entity discard, and
 Revert all are normal undoable history entries. Revert all also returns accepted trees and drops

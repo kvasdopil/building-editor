@@ -254,5 +254,8 @@ sends one changeset through the same `/api/osm/changeset` route and sign-in as b
   refuses to send again and asks the user to check their changesets first, because a second
   upload would add every tree twice.
 
+Accepted trees and pending changes are also part of a changeset saved on the server
+([saved-changesets.md](saved-changesets.md)).
+
 Tree changes are not part of the edit history or the building changeset: they are listed in the
 Changes sidebar, but trees and buildings are uploaded separately.

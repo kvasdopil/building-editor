@@ -19,8 +19,20 @@ export interface EditHistoryEntry {
   after: MaterializedEditState;
 }
 
+/** One edit that changed several footprints together, so they are reverted together. */
+export interface CompoundEdit {
+  label: string;
+  entities: string[];
+}
+
 export interface EditHistoryDocument {
   schemaVersion: 1;
+  /**
+   * What the history starts from when that is not nothing: a saved changeset
+   * that was opened. It comes without its own history, so undo stops at it, but
+   * says which footprints it changed together.
+   */
+  base?: { state: MaterializedEditState; compoundEdits: CompoundEdit[] };
   entries: EditHistoryEntry[];
   cursor: number;
 }
@@ -47,7 +59,7 @@ export function historyStateAt(
   document: EditHistoryDocument,
   cursor: number,
 ): MaterializedEditState {
-  if (cursor === 0) return document.entries[0]?.before ?? emptyState();
+  if (cursor === 0) return document.entries[0]?.before ?? document.base?.state ?? emptyState();
   return document.entries[cursor - 1]?.after ?? emptyState();
 }
 
@@ -68,7 +80,7 @@ export function appendHistory(
     after,
   };
   return {
-    schemaVersion: 1,
+    ...document,
     entries: [...document.entries.slice(0, document.cursor), entry],
     cursor: document.cursor + 1,
   };
@@ -88,14 +100,15 @@ function changedKeys<T>(before: Record<string, T>, after: Record<string, T>): st
   );
 }
 
-/** A footprint cannot be discarded independently of a compound geometry edit. */
-export function geometryRevertReason(
-  document: EditHistoryDocument | null,
-  state: MaterializedEditState,
-  entity: string,
-): string | null {
-  if (!state.geometryEdits[entity] && !state.createdParts[entity]) return null;
-  for (const entry of document?.entries.slice(0, document.cursor) ?? []) {
+/** Kept per document, which is replaced and never changed: comparing its footprints is slow. */
+const compoundEditsByDocument = new WeakMap<EditHistoryDocument, CompoundEdit[]>();
+
+/** Every edit up to the cursor that changed more than one footprint. */
+export function compoundEditsOf(document: EditHistoryDocument | null): CompoundEdit[] {
+  if (!document) return [];
+  const known = compoundEditsByDocument.get(document);
+  if (known) return known;
+  const made = document.entries.slice(0, document.cursor).flatMap((entry) => {
     const affected = new Set([
       ...changedKeys(entry.before.geometryEdits, entry.after.geometryEdits),
       ...changedKeys(entry.before.createdParts, entry.after.createdParts).filter(
@@ -104,9 +117,27 @@ export function geometryRevertReason(
           JSON.stringify(entry.after.createdParts[id]?.geometry),
       ),
     ]);
-    if (affected.has(entity) && affected.size > 1) {
-      return `This footprint belongs to “${entry.label}”, which changed ${affected.size} footprints together. Close Changes and use Undo to revert the complete edit, or Revert all.`;
-    }
+    return affected.size > 1 ? [{ label: entry.label, entities: [...affected] }] : [];
+  });
+  const all = [...(document.base?.compoundEdits ?? []), ...made];
+  compoundEditsByDocument.set(document, all);
+  return all;
+}
+
+/** A footprint cannot be discarded independently of a compound geometry edit. */
+export function geometryRevertReason(
+  document: EditHistoryDocument | null,
+  state: MaterializedEditState,
+  entity: string,
+): string | null {
+  if (!state.geometryEdits[entity] && !state.createdParts[entity]) return null;
+  const compound = compoundEditsOf(document).find(({ entities }) => entities.includes(entity));
+  if (compound) {
+    const changed = `This footprint belongs to “${compound.label}”, which changed ${compound.entities.length} footprints together.`;
+    // An edit made before the changeset was opened is not in the undo history.
+    return document?.base?.compoundEdits.includes(compound)
+      ? `${changed} It was made before this changeset was opened, so only Revert all can discard it.`
+      : `${changed} Close Changes and use Undo to revert the complete edit, or Revert all.`;
   }
   // Imported snapshots may not describe the operation, but parent links still
   // prove that removing only one footprint would split the pending topology.
@@ -247,7 +278,7 @@ export function useEditHistory({
         return;
       }
       persist({
-        schemaVersion: 1,
+        ...group.base,
         entries: [
           ...group.base.entries.slice(0, group.base.cursor),
           {
@@ -300,6 +331,21 @@ export function useEditHistory({
     void idbDelete(EDIT_HISTORY_STORE, HISTORY_KEY);
   }, []);
 
+  /**
+   * Start again from a state that was not edited into being, such as a saved
+   * changeset that was opened. The caller puts the state itself in place.
+   */
+  const restart = useCallback(
+    (state: MaterializedEditState, compoundEdits: CompoundEdit[]) => {
+      applyingRef.current = null;
+      nextLabelRef.current = null;
+      groupRef.current = null;
+      setGrouping(false);
+      persist({ schemaVersion: 1, base: { state, compoundEdits }, entries: [], cursor: 0 });
+    },
+    [persist],
+  );
+
   const beginGroup = useCallback((label: string) => {
     const active = documentRef.current;
     if (!active || groupRef.current) return;
@@ -350,9 +396,11 @@ export function useEditHistory({
       endGroup,
       labelNext,
       clear,
+      restart,
+      compoundEdits: () => compoundEditsOf(documentRef.current),
       geometryRevertReason: (entity: string) =>
         geometryRevertReason(documentRef.current, currentRef.current, entity),
     }),
-    [beginGroup, clear, document, endGroup, grouping, labelNext, moveTo],
+    [beginGroup, clear, document, endGroup, grouping, labelNext, moveTo, restart],
   );
 }

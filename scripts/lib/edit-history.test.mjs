@@ -3,8 +3,14 @@ import { register } from "node:module";
 import test from "node:test";
 
 register("./ts-hooks.mjs", import.meta.url);
-const { appendHistory, describeEdit, historyStateAt, moveHistoryCursor } =
-  await import("../../src/lib/edit-history.ts");
+const {
+  appendHistory,
+  compoundEditsOf,
+  describeEdit,
+  geometryRevertReason,
+  historyStateAt,
+  moveHistoryCursor,
+} = await import("../../src/lib/edit-history.ts");
 
 const empty = { edits: {}, geometryEdits: {}, createdParts: {} };
 
@@ -98,4 +104,21 @@ test("editing after undo truncates the redo branch", () => {
   assert.equal(document.entries.length, 2);
   assert.equal(document.entries[1].id, "entry-3");
   assert.deepEqual(historyStateAt(document, document.cursor), replacement);
+});
+
+test("a history that starts from an opened changeset undoes back to it", () => {
+  const geometry = { type: "Polygon", coordinates: [] };
+  const state = {
+    ...empty,
+    geometryEdits: { "way/1": { kind: "glue", geometry }, "way/2": { kind: "glue", geometry } },
+  };
+  const compoundEdits = [{ label: "Edit geometry", entities: ["way/1", "way/2"] }];
+  const opened = { schemaVersion: 1, base: { state, compoundEdits }, entries: [], cursor: 0 };
+  assert.deepEqual(historyStateAt(opened, 0), state);
+  assert.match(geometryRevertReason(opened, state, "way/1"), /only Revert all/);
+
+  const edited = appendHistory(opened, empty);
+  assert.deepEqual(historyStateAt(moveHistoryCursor(edited, 0), 0), state);
+  // Still known after an edit, so saving again keeps it.
+  assert.deepEqual(compoundEditsOf(edited).slice(0, 1), compoundEdits);
 });
